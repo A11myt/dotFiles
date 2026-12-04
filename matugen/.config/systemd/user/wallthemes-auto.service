@@ -1,5 +1,6 @@
 [Unit]
 Description=Hell/Dunkel nach Sonnenstand (wallthemes auto)
+OnFailure=notify-failure@%n.service
 # erst, wenn die Hyprland-Sitzung läuft (sonst scheitert z. B. hyprctl reload mitten im Start)
 After=graphical-session.target
 

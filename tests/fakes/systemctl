@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# systemctl-Attrappe: „show -P Description“ liefert $FAKE_DESCRIPTION, alles andere wird protokolliert.
+if [[ "$*" == *"show -P Description"* ]]; then printf '%s\n' "${FAKE_DESCRIPTION:-}"; exit 0; fi
+printf '%s\n' "$*" >> "$HOME/systemctl.log"

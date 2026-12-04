@@ -1,0 +1,7 @@
+[Unit]
+Description=Fehlschlag von %i melden (Benachrichtigung)
+# Eingebunden per OnFailure=notify-failure@%n.service in allen eigenen Diensten
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/unit-failed %i

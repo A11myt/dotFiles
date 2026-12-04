@@ -21,7 +21,7 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
 - [x] 1. `backup verify`: `restic check` mit Daten-Stichprobe + Stichproben-Wiederherstellung einzelner Dateien
       (Vergleich mit dem Original, wenn unverändert), Ergebnis als JSON in `~/.local/state/backup/last-verify`.
       Tests mit restic-/secret-tool-Attrappen (`tests/test_backup.py`).
-- [ ] 2. Ausfälle melden: `notify-failure@.service` + `unit-failed` (Benachrichtigung mit letzten Log-Zeilen),
+- [x] 2. Ausfälle melden: `notify-failure@.service` + `unit-failed` (Benachrichtigung mit letzten Log-Zeilen),
       `OnFailure=` an allen eigenen User-Diensten, `backup-verify.timer` (monatlich). Statischer Test der Units
       (`tests/test_units.py`: OnFailure gesetzt, Timer↔Service, ExecStart-Ziele existieren).
 - [ ] 3. `dotdoctor`: Abschnitt „Backup“ (Alter, Prüf-Ergebnis + Alter, Timer aktiv, fehlgeschlagene Units) als

@@ -1,0 +1,11 @@
+[Unit]
+Description=Monatliche Prüfung des Backups
+
+[Timer]
+OnCalendar=monthly
+# war der Laptop aus, wird die Prüfung beim nächsten Start nachgeholt
+Persistent=true
+RandomizedDelaySec=2h
+
+[Install]
+WantedBy=timers.target

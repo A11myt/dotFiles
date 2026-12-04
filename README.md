@@ -18,11 +18,11 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `nvim` | `~/.config/nvim` | AstroNvim v5 |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk`, `qt` | `~/.config/…` | GTK-3/4- und Qt-5/6-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
-| `scripts` | `~/.config/scripts` | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/` |
+| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste |
 | `pacman` | `~/.config/pacman` | `makepkg.conf`: keine `-debug`-Pakete bei AUR-Builds |
 | `zsh`, `git` | `~` | Shell, Git |
 | `bin` | `~/.local/bin` | eigene Werkzeuge, siehe unten |
-| `backup` | `~/.config/backup`, systemd | restic-Backup von `~` (Timer) |
+| `backup` | `~/.config/backup`, systemd | restic-Backup von `~` (täglich), Prüfung per Stichproben-Wiederherstellung (monatlich) |
 | `session` | `~/.config/session`, systemd | offene Programme merken und nach dem Login wiederherstellen |
 
 Nicht gestowt:
@@ -32,7 +32,7 @@ Nicht gestowt:
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
-| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) und von `backup` gegen Attrappen in `tests/fakes/` – laufen in `./check.sh` |
+| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, statische Prüfung der systemd-Units – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
 
@@ -74,6 +74,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `dotdoctor` | Gesundheits-Check des ganzen Setups (`--json` fürs Dashboard, `--updates`) |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
+| `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
 | `akku` | Akku-Ladegrenzen (`schonen` 75–80 %, `voll`) |
 | `lock` | Sperren: Quickshell, wenn bereit – sonst hyprlock |
 | `dropdown` | Drop-down-Terminal ein-/ausblenden |

@@ -1,5 +1,6 @@
 [Unit]
 Description=Hyprland-Protokoll nach ~/.logs/hyprland spiegeln (übersteht Abstürze und Neustarts)
+OnFailure=notify-failure@%n.service
 
 [Service]
 ExecStart=%h/.local/bin/hyprlog-mirror

@@ -53,6 +53,7 @@ if [[ " $* " == *" --system "* ]]; then
     systemctl --user enable wallthemes-auto.timer   # Hell/Dunkel nach Sonnenstand (wallthemes auto)
     systemctl --user enable nightlight.timer        # Nachtlicht nach Sonnenstand (hyprsunset)
     systemctl --user enable backup.timer   # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
+    systemctl --user enable backup-verify.timer   # monatlich: Backup probeweise wiederherstellen (backup verify)
 fi
 
 log "Start-Farbschema erzeugen (bis ein Wallpaper gewählt wird)"

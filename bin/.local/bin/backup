@@ -22,8 +22,8 @@ mkdir -p "$STAMP"
 
 die() {
     log_error "$*"; echo "backup: $*" >&2
-    # Benachrichtigung nur beim unbeaufsichtigten Lauf (Timer), im Terminal reicht die Meldung
-    [[ -t 2 ]] || notify-send -u critical -a Backup "Backup fehlgeschlagen" "$*" 2>/dev/null || true
+    # Im Terminal reicht die Meldung; unter systemd meldet OnFailure=notify-failure@ (mit Log-Zeilen)
+    [[ -t 2 || -n ${INVOCATION_ID:-} ]] || notify-send -u critical -a Backup "Backup fehlgeschlagen" "$*" 2>/dev/null || true
     exit 1
 }
 
