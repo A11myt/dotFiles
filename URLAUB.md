@@ -28,7 +28,7 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
       testbare Funktionen + Unit-Tests; erscheint auch in `--json`.
 - [x] 4. Wache: `dotdoctor --notify` + täglicher Timer – benachrichtigt nur bei *neuen* ✗/⚠ zu Backup und Diensten
       (Zustand in `~/.local/state/dotdoctor/`), kein Spam. Tests.
-- [ ] 5. `docs/WIEDERHERSTELLUNG.md`: Neuinstallation von Null (Arch, Schlüsselbund, restic-Restore, Timeshift-Rollback,
+- [x] 5. `docs/WIEDERHERSTELLUNG.md`: Neuinstallation von Null (Arch, Schlüsselbund, restic-Restore, Timeshift-Rollback,
       greetd-Login-Probleme), verlinkt aus README.
 - [ ] 6. `install.sh` idempotent + `--dry-run`, belegt durch einen Test mit Fake-`$HOME` und stow-/sudo-Attrappen;
       Tests für `log.sh`.
@@ -47,9 +47,35 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
 - **Wie viel Daten soll `backup verify` monatlich nachladen?** Annahme: `VERIFY_DATA_SUBSET=1%` des Repos pro Lauf
   (änderbar in `~/.config/backup/config`). Bei B2 kostet Download Geld (aber erst über dem Freikontingent).
 - **Monatlich prüfen** (Annahme) oder öfter?
+- **dotdoctor: Backup älter als 14 Tage ist jetzt ✗** (Exit-Code 1), vorher nur ⚠. Annahme: zwei Wochen ohne
+  Backup ist ein echter Fehler. Schwelle: `BACKUP_FAIL_DAYS` in `bin/.local/bin/dotdoctor`.
+- **Wache alle 12 h** (`dotdoctor-watch.timer`, 10 min nach dem Start) – passt der Rhythmus?
 - Welches Backup-Ziel nutzt du tatsächlich (B2 / Storage Box / Drive)? Für die Wiederherstellungs-Anleitung nehme ich
   alle drei aus `config.example` auf.
 
 ## Stand
 
-Lauf 1 (2026-12-04): Plan angelegt.
+Lauf 1 (2026-12-04): Plan angelegt, Meilensteine 1–5 erledigt.
+
+- `backup verify` (M1): `restic check --read-data-subset` + zufällige Dateien (≤ 20 MB) mit `--verify` zurückholen
+  und, wenn das Original seit dem Backup unverändert ist (gleiche mtime), Byte für Byte vergleichen. Ergebnis als
+  JSON in `~/.local/state/backup/last-verify`. 14 Tests gegen Attrappen in `tests/fakes/` (restic, secret-tool,
+  notify-send, journalctl, systemctl).
+- Ausfälle melden (M2): `unit-failed` + `notify-failure@.service` (Paket `scripts`), `OnFailure=` an allen eigenen
+  Diensten, `backup-verify.timer` monatlich. `backup` meldet unter systemd nicht mehr selbst (sonst doppelt).
+  `tests/test_units.py` prüft die Units statisch und mit `systemd-analyze verify` (zählt auch Warnungen).
+- dotdoctor (M3): neuer Abschnitt „Backup“ (`backup_findings()`, testbar), ersetzt die alte Backup-Zeile in „System“.
+- Wache (M4): `dotdoctor --notify` + `dotdoctor-watch.timer`, meldet nur neue ⚠/✗ (Zahlen im Text zählen nicht).
+- Doku (M5): `docs/WIEDERHERSTELLUNG.md`, aus README verlinkt. Nicht auf echter Hardware durchgespielt.
+
+**Nächstes:** M6 (`install.sh` idempotent + `--dry-run`, Test mit Fake-`$HOME` und stow-/sudo-Attrappen; Tests für
+`log.sh`). Danach ggf. aufräumen/Feinschliff.
+
+**Stolpersteine:**
+- restic darf auf der claude-box nicht heruntergeladen werden → alles nur gegen die Attrappe getestet. Annahmen
+  über restic: `ls latest --json` liefert pro Zeile einen Knoten mit `type`, `path`, `size`, `mtime` (RFC 3339 mit
+  Nanosekunden); `restore --include <abs. pfad> --verify` legt die Datei unter `<target>/<abs. pfad>` ab;
+  `check --retry-lock` gibt es ab restic 0.16.
+- Nach dem Merge auf dem ThinkPad: `stow` neu laufen lassen (neue Dateien in `scripts/`, `backup/`, `bin/`), dann
+  `systemctl --user daemon-reload && systemctl --user enable --now backup-verify.timer dotdoctor-watch.timer`
+  und einmal `backup verify` von Hand.
