@@ -18,7 +18,7 @@ jobs:
       - name: Werkzeuge
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck lua-check stow pyflakes3
+          sudo apt-get install -y -qq shellcheck lua-check stow pyflakes3 python3-dateutil
       - run: ./check.sh
 ```
 

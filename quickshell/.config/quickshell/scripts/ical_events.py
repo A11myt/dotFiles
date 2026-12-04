@@ -19,11 +19,14 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from dateutil import tz
 from dateutil.rrule import rrulestr
 
 CACHE = Path.home() / ".cache/quickshell/ics"
 CACHE_S = 15 * 60
-LOCAL = datetime.now().astimezone().tzinfo
+# Ortszeit mit Sommer-/Winterzeit-Regeln ($TZ bzw. /etc/localtime). Nicht datetime.now().astimezone().tzinfo:
+# das ist ein fester Versatz (z. B. +01:00) und verschiebt Termine jenseits der Zeitumstellung um eine Stunde.
+LOCAL = tz.gettz() or tz.tzlocal()
 
 
 def fetch(url: str, refresh: bool) -> str:
@@ -59,13 +62,16 @@ def unfold(text: str) -> list[str]:
 
 def prop(line: str) -> tuple[str, dict, str]:
     """'DTSTART;TZID=Europe/Berlin:2026…' → ('DTSTART', {'TZID': …}, '2026…')"""
-    head, _, value = line.partition(":")
-    name, *params = head.split(";")
+    # erster Doppelpunkt außerhalb von Anführungszeichen (ALTREP="https://…" o. Ä.)
+    m = re.match(r'((?:[^:"]|"[^"]*")*):(.*)', line, re.S)
+    head, value = m.groups() if m else line.partition(":")[::2]
+    name, *params = re.findall(r'(?:[^;"]|"[^"]*"|")+', head) or [""]
     return name.upper(), dict(p.split("=", 1) for p in params if "=" in p), value
 
 
 def text(v: str) -> str:
-    return v.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").strip()
+    """iCal-Escapes in einem Durchgang auflösen (sonst wird aus „\\\\n“ fälschlich ein Zeilenumbruch)."""
+    return re.sub(r"\\([nN,;\\])", lambda m: "\n" if m.group(1) in "nN" else m.group(1), v).strip()
 
 
 def zone(tzid: str | None):
