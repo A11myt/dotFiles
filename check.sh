@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Statische Prüfung des ganzen Repos – vor jedem Commit/PR ausführen:  ./check.sh
-# Fehlende optionale Werkzeuge (shellcheck, luacheck, pyflakes, stow) werden übersprungen, nicht als Fehler gewertet.
+# Fehlende optionale Werkzeuge (shellcheck, luacheck, pyflakes, stow, python-dateutil) werden übersprungen, nicht als Fehler gewertet.
 set -uo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
@@ -62,8 +62,14 @@ for f in sys.stdin.read().split():
         print(f"{f}: {e}"); bad = 1
 sys.exit(bad)' 2>&1); then ok "JSON/TOML gültig"; else echo "$out"; bad "JSON/TOML"; fi
 
+# ── Unit-Tests (tests/, Python-Skripte der Oberfläche) ───────────
+if python3 -c 'import dateutil' 2>/dev/null; then
+    if out=$(python3 -m unittest discover -s tests 2>&1); then ok "Unit-Tests ($(grep -oE '^Ran [0-9]+' <<<"$out" | cut -d' ' -f2) Tests)"
+    else echo "$out"; bad "Unit-Tests"; fi
+else skip "Unit-Tests: python-dateutil fehlt"; fi
+
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
-NOT_STOWED=" system packages hooks docs "
+NOT_STOWED=" system packages hooks docs tests "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
     [[ -d $d && $d != .* && $NOT_STOWED != *" $d "* ]] && echo "$d"; done)
 listed=$(sed -nE 's/^STOW_PKGS=\((.*)\)/\1/p' install.sh | tr ' ' '\n' | sort)
