@@ -71,7 +71,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups (`--json` fürs Dashboard, `--updates`) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`) |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |

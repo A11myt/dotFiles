@@ -24,7 +24,7 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
 - [x] 2. Ausfälle melden: `notify-failure@.service` + `unit-failed` (Benachrichtigung mit letzten Log-Zeilen),
       `OnFailure=` an allen eigenen User-Diensten, `backup-verify.timer` (monatlich). Statischer Test der Units
       (`tests/test_units.py`: OnFailure gesetzt, Timer↔Service, ExecStart-Ziele existieren).
-- [ ] 3. `dotdoctor`: Abschnitt „Backup“ (Alter, Prüf-Ergebnis + Alter, Timer aktiv, fehlgeschlagene Units) als
+- [x] 3. `dotdoctor`: Abschnitt „Backup“ (Alter, Prüf-Ergebnis + Alter, Timer aktiv, fehlgeschlagene Units) als
       testbare Funktionen + Unit-Tests; erscheint auch in `--json`.
 - [ ] 4. Wache: `dotdoctor --notify` + täglicher Timer – benachrichtigt nur bei *neuen* ✗/⚠ zu Backup und Diensten
       (Zustand in `~/.local/state/dotdoctor/`), kein Spam. Tests.
