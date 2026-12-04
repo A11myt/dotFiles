@@ -95,6 +95,14 @@ class Verify(BackupTest):
         self.assertEqual(len(restores), 1)
         self.assertIn("klein.txt", restores[0])
 
+    def test_musterzeichen_nicht_in_stichprobe(self):
+        self.file("a[1].txt", "x")
+        self.file("stern*.txt", "y")
+        self.file("normal.txt", "z")
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.verify_state()["files"], 1)
+
     def test_dateinamen_mit_leerzeichen(self):
         self.file("Mein Ordner/eine Datei.txt", "x")
         r = self.run_backup("verify")

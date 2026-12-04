@@ -124,7 +124,8 @@ for line in open(sys.argv[1], encoding="utf-8"):
     except ValueError:
         continue
     p = n.get("path", "")
-    if n.get("type") != "file" or not 0 < n.get("size", 0) <= 20 << 20 or re.search(r"[\t\n]", p):
+    # --include ist ein Muster: Namen mit *?[]\ würden nicht (nur) sich selbst treffen → auslassen
+    if n.get("type") != "file" or not 0 < n.get("size", 0) <= 20 << 20 or re.search(r"[\t\n*?\[\]\\]", p):
         continue
     # restic: RFC 3339 mit Nanosekunden → ganze Sekunden (für den Vergleich mit stat %Y)
     m = re.sub(r"\.\d+", "", n.get("mtime", "")).replace("Z", "+00:00")
