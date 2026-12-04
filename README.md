@@ -99,3 +99,11 @@ stow --target="$HOME" <paket>        # verlinken  ·  stow --target="$HOME" -D <
 pacman -Qqen > packages/pkglist.txt && pacman -Qqem | grep -v -- -debug$ > packages/aur.txt   # Paketlisten aktualisieren
 qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
 ```
+
+## Prüfen
+
+```bash
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, Selbsttest des Secret-Hooks
+```
+
+Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.

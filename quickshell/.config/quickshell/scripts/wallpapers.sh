@@ -9,6 +9,6 @@ find "$WALL_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -in
 while IFS= read -r -d '' img; do
     key="$(printf '%s%s' "$img" "$(stat -c %Y "$img")" | md5sum | cut -c1-16)"
     thumb="$THUMB_DIR/$key.png"
-    [[ -f "$thumb" ]] || magick "$img[0]" -thumbnail 320x180^ -gravity center -extent 320x180 "$thumb" 2>/dev/null
+    [[ -f "$thumb" ]] || magick "${img}[0]" -thumbnail 320x180^ -gravity center -extent 320x180 "$thumb" 2>/dev/null
     printf '%s\t%s\n' "$img" "$thumb"
 done

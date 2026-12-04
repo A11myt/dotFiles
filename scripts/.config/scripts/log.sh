@@ -13,7 +13,8 @@ fi
 
 _log() {
     local level="$1"; shift
-    local file="$_LOG_ROOT/$_LOG_TOOL/$(date +%Y-%m-%d).log"
+    local file
+    file="$_LOG_ROOT/$_LOG_TOOL/$(date +%Y-%m-%d).log"
     mkdir -p "${file%/*}"
     printf '%s [%-5s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$level" "$*" >> "$file"
 }
