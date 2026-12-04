@@ -6,8 +6,10 @@
 #   backup status     letzter Stand, Anzahl, Größe
 #   backup snapshots  alle Stände auflisten
 #   backup restore <pfad> [ziel]   Datei/Ordner aus dem letzten Stand zurückholen (Standard-Ziel: ~/restore)
+#   backup verify     Backup prüfen: restic check mit Daten-Stichprobe + einzelne Dateien probeweise
+#                     wiederherstellen und mit dem Original vergleichen (läuft monatlich über backup-verify.timer)
 #
-# Konfiguration: ~/.config/backup/config   (RESTIC_REPOSITORY=…, SECRET_VARS=(…))
+# Konfiguration: ~/.config/backup/config   (RESTIC_REPOSITORY=…, SECRET_VARS=(…), optional VERIFY_DATA_SUBSET, VERIFY_SAMPLES)
 # Ausschlüsse:   ~/.config/backup/excludes
 # Geheimnisse:   im GNOME-Schlüsselbund (secret-tool), nie in Dateien
 set -euo pipefail
@@ -85,6 +87,74 @@ status)
     restic snapshots --latest 1 --compact
     restic stats --mode raw-data --quiet | grep -E "Total Size|Snapshots" || true
     [[ -f $STAMP/last-success ]] && echo "Letzter erfolgreicher Lauf: $(cat "$STAMP/last-success")"
+    [[ -f $STAMP/last-verify ]] && echo "Letzte Prüfung: $(cat "$STAMP/last-verify")"
+    ;;
+verify)
+    load
+    subset="${VERIFY_DATA_SUBSET:-1%}"
+    samples="${VERIFY_SAMPLES:-5}"
+    t0=$(date +%s)
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    restored=0 compared=0
+
+    # Ergebnis für dotdoctor festhalten (JSON), bei Fehlern zusätzlich abbrechen + melden
+    record() {
+        python3 -c 'import json, sys, time
+ok, msg, files, cmp, subset, secs = sys.argv[1:]
+print(json.dumps({"time": int(time.time()), "ok": ok == "1", "msg": msg, "files": int(files),
+                  "compared": int(cmp), "subset": subset, "seconds": int(secs)}, ensure_ascii=False))' \
+            "$1" "$2" "$restored" "$compared" "$subset" "$(( $(date +%s) - t0 ))" > "$STAMP/last-verify"
+    }
+    fail() { record 0 "$*"; die "Prüfung: $*"; }
+
+    # 1) Struktur + zufälliger Anteil der Daten-Pakete (lädt $subset des Repos herunter)
+    restic check --read-data-subset="$subset" --retry-lock 10m --quiet > "$tmp/check.log" 2>&1 \
+        || fail "restic check meldet Fehler (Exit $?): $(tail -1 "$tmp/check.log")"
+
+    # 2) Stichprobe: zufällige Dateien (≤ 20 MB) aus dem letzten Stand wiederherstellen
+    restic ls latest --json > "$tmp/ls.json" 2> "$tmp/ls.err" || fail "restic ls latest: $(tail -1 "$tmp/ls.err")"
+    python3 - "$tmp/ls.json" "$samples" > "$tmp/pick" <<'PYEOF' || fail "Stichprobe auswählen"
+import json, random, re, sys
+from datetime import datetime
+files = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        n = json.loads(line)
+    except ValueError:
+        continue
+    p = n.get("path", "")
+    if n.get("type") != "file" or not 0 < n.get("size", 0) <= 20 << 20 or re.search(r"[\t\n]", p):
+        continue
+    # restic: RFC 3339 mit Nanosekunden → ganze Sekunden (für den Vergleich mit stat %Y)
+    m = re.sub(r"\.\d+", "", n.get("mtime", "")).replace("Z", "+00:00")
+    try:
+        mtime = int(datetime.fromisoformat(m).timestamp())
+    except ValueError:
+        mtime = -1
+    files.append(f"{p}\t{n['size']}\t{mtime}")
+for f in random.sample(files, min(int(sys.argv[2]), len(files))):
+    print(f)
+PYEOF
+    [[ -s $tmp/pick ]] || fail "letzter Stand enthält keine Dateien"
+
+    while IFS=$'\t' read -r path size mtime; do
+        restic restore latest --target "$tmp/r" --include "$path" --verify --quiet > "$tmp/restore.log" 2>&1 \
+            || fail "Wiederherstellen fehlgeschlagen: $path ($(tail -1 "$tmp/restore.log"))"
+        got="$tmp/r$path"
+        [[ -f $got ]] || fail "nicht wiederhergestellt: $path"
+        [[ $(stat -c %s "$got") == "$size" ]] || fail "falsche Größe nach Wiederherstellung: $path"
+        restored=$((restored + 1))
+        # Original seit dem Backup unverändert? Dann muss der Inhalt Byte für Byte gleich sein
+        if [[ -f $path && $(stat -c %Y "$path") == "$mtime" ]]; then
+            cmp -s "$got" "$path" || fail "Inhalt weicht vom Original ab: $path"
+            compared=$((compared + 1))
+        fi
+    done < "$tmp/pick"
+
+    record 1 "ok"
+    log_info "Prüfung ok: check ($subset der Daten), $restored Dateien wiederhergestellt, $compared mit Original verglichen"
+    echo "Backup geprüft: restic check ($subset der Daten) ok, $restored Dateien wiederhergestellt, $compared mit Original verglichen."
     ;;
 snapshots) load; restic snapshots --compact ;;
 restore)
@@ -94,5 +164,5 @@ restore)
     restic restore latest --include "$(realpath -m "$2")" --target "$target"
     echo "Wiederhergestellt nach $target"
     ;;
-*) sed -n '2,12p' "$0"; exit 1 ;;
+*) sed -n '2,14p' "$0"; exit 1 ;;
 esac

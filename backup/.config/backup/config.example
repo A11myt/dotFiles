@@ -14,3 +14,9 @@
 # RESTIC_REPOSITORY="rclone:gdrive:restic-thinkpad"
 # SECRET_VARS=()
 # export RESTIC_PACK_SIZE=64   # weniger, größere Dateien → deutlich schneller bei Drive
+
+# backup verify (monatlich, backup-verify.timer): Anteil der Daten-Pakete, den `restic check` herunterlädt
+# und prüft, und Anzahl Dateien, die probeweise wiederhergestellt werden. Bei B2 kostet Download über dem
+# Freikontingent Geld – also klein halten.
+# VERIFY_DATA_SUBSET=1%
+# VERIFY_SAMPLES=5

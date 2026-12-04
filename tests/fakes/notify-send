@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# notify-send-Attrappe: hängt jede Benachrichtigung an $HOME/notify.log an.
+printf '%s\n' "$*" >> "$HOME/notify.log"

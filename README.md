@@ -32,7 +32,7 @@ Nicht gestowt:
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
-| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) – laufen in `./check.sh` |
+| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) und von `backup` gegen Attrappen in `tests/fakes/` – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
 
@@ -73,7 +73,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
 | `dotdoctor` | Gesundheits-Check des ganzen Setups (`--json` fürs Dashboard, `--updates`) |
 | `session` | offene Programme merken/wiederherstellen |
-| `backup` | restic-Backup von `~` |
+| `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `akku` | Akku-Ladegrenzen (`schonen` 75–80 %, `voll`) |
 | `lock` | Sperren: Quickshell, wenn bereit – sonst hyprlock |
 | `dropdown` | Drop-down-Terminal ein-/ausblenden |

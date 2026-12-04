@@ -1,0 +1,177 @@
+"""bin/backup gegen restic-/secret-tool-/notify-send-Attrappen (tests/fakes/) in einem Wegwerf-$HOME."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import _env
+
+BACKUP = _env.ROOT / "bin/.local/bin/backup"
+FAKES = _env.ROOT / "tests/fakes"
+
+
+class BackupTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name) / "home"
+        self.repo = Path(d.name) / "repo"
+        (self.home / ".config/scripts").mkdir(parents=True)
+        (self.home / ".config/backup").mkdir(parents=True)
+        (self.home / ".config/scripts/log.sh").symlink_to(_env.ROOT / "scripts/.config/scripts/log.sh")
+        (self.home / ".config/backup/excludes").write_text("")
+        (self.repo / "latest").mkdir(parents=True)
+        self.config(f'RESTIC_REPOSITORY="{self.repo}"\nSECRET_VARS=()\n')
+        self.env = {"HOME": str(self.home), "PATH": f"{FAKES}:{os.environ['PATH']}", "FAKE_SECRET": "pw",
+                    "TZ": os.environ.get("TZ", "Europe/Berlin")}
+
+    def config(self, text: str) -> None:
+        (self.home / ".config/backup/config").write_text(text)
+
+    def file(self, rel: str, content: str, in_backup: bool = True, changed: bool = False) -> Path:
+        """Datei in ~ anlegen und (optional) in den letzten Stand der Attrappe übernehmen."""
+        p = self.home / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+        os.utime(p, (1_700_000_000, 1_700_000_000))
+        if in_backup:
+            snap = self.repo / "latest" / str(p).lstrip("/")
+            snap.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, snap)
+        if changed:   # nach dem Backup bearbeitet → anderer Inhalt, neuere mtime
+            p.write_text(content + " neu")
+        return p
+
+    def run_backup(self, *args: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(BACKUP), *args], env={**self.env, **env}, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60)
+
+    def verify_state(self) -> dict:
+        return json.loads((self.home / ".local/state/backup/last-verify").read_text())
+
+    def calls(self) -> list[str]:
+        return (self.repo / "calls.log").read_text().splitlines()
+
+    def notifications(self) -> str:
+        p = self.home / "notify.log"
+        return p.read_text() if p.exists() else ""
+
+
+class Verify(BackupTest):
+    def test_ok_vergleicht_unveraenderte_dateien(self):
+        self.file("docs/a.txt", "alpha")
+        self.file("docs/b.txt", "beta")
+        self.file("docs/c.txt", "gamma", changed=True)
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.verify_state()
+        self.assertTrue(st["ok"])
+        self.assertEqual((st["files"], st["compared"]), (3, 2))   # c.txt wurde nach dem Backup geändert
+        self.assertEqual(st["subset"], "1%")
+        self.assertIn("check --read-data-subset=1% --retry-lock 10m --quiet", self.calls())
+        self.assertEqual(self.notifications(), "")
+
+    def test_stichprobe_und_subset_aus_config(self):
+        self.config(f'RESTIC_REPOSITORY="{self.repo}"\nVERIFY_DATA_SUBSET=5%\nVERIFY_SAMPLES=2\n')
+        for i in range(6):
+            self.file(f"f{i}.txt", f"inhalt {i}")
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.verify_state()["files"], 2)
+        self.assertEqual(sum(c.startswith("restore latest") for c in self.calls()), 2)
+        self.assertTrue(any(c.startswith("check --read-data-subset=5%") for c in self.calls()))
+
+    def test_leere_und_grosse_dateien_nicht_in_stichprobe(self):
+        self.file("leer.txt", "")
+        self.file("gross.bin", "x" * (20 << 20 | 1))
+        self.file("klein.txt", "k")
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.verify_state()["files"], 1)
+        restores = [c for c in self.calls() if c.startswith("restore")]
+        self.assertEqual(len(restores), 1)
+        self.assertIn("klein.txt", restores[0])
+
+    def test_dateinamen_mit_leerzeichen(self):
+        self.file("Mein Ordner/eine Datei.txt", "x")
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.verify_state()["compared"], 1)
+
+    def test_verfaelschter_inhalt_faellt_auf(self):
+        self.file("docs/a.txt", "alpha")
+        r = self.run_backup("verify", FAKE_RESTIC_CORRUPT="1")
+        self.assertEqual(r.returncode, 1)
+        st = self.verify_state()
+        self.assertFalse(st["ok"])
+        self.assertIn("Inhalt weicht vom Original ab", st["msg"])
+        self.assertIn("Backup fehlgeschlagen", self.notifications())
+
+    def test_check_fehler(self):
+        self.file("a.txt", "a")
+        r = self.run_backup("verify", FAKE_RESTIC_FAIL="check")
+        self.assertEqual(r.returncode, 1)
+        st = self.verify_state()
+        self.assertFalse(st["ok"])
+        self.assertIn("restic check", st["msg"])
+        self.assertIn("simulierter Fehler", st["msg"])
+        self.assertFalse(any(c.startswith("restore") for c in self.calls()))
+
+    def test_restore_fehler(self):
+        self.file("a.txt", "a")
+        r = self.run_backup("verify", FAKE_RESTIC_FAIL="restore")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Wiederherstellen fehlgeschlagen", self.verify_state()["msg"])
+
+    def test_leerer_stand(self):
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("keine Dateien", self.verify_state()["msg"])
+
+    def test_ohne_passwort(self):
+        r = self.run_backup("verify", FAKE_SECRET="")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Kein restic-Passwort", r.stderr)
+        self.assertFalse((self.home / ".local/state/backup/last-verify").exists())
+
+    def test_nicht_eingerichtet(self):
+        (self.home / ".config/backup/config").unlink()
+        r = self.run_backup("verify")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("noch nicht eingerichtet", r.stdout)
+        self.assertFalse((self.home / ".local/state/backup/last-verify").exists())
+
+    def test_temp_ordner_wird_aufgeraeumt(self):
+        self.file("a.txt", "a")
+        tmp = self.home / "tmp"
+        tmp.mkdir()
+        self.run_backup("verify", TMPDIR=str(tmp))
+        self.assertEqual(list(tmp.iterdir()), [])
+
+
+class Run(BackupTest):
+    def test_erfolg_setzt_stempel_und_duennt_woechentlich_aus(self):
+        r = self.run_backup("run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.home / ".local/state/backup/last-success").exists())
+        self.assertEqual(sum(c.startswith("forget") for c in self.calls()), 1)
+        self.run_backup("run")
+        self.assertEqual(sum(c.startswith("forget") for c in self.calls()), 1)   # erst wieder nach 7 Tagen
+
+    def test_fehler_meldet_und_setzt_keinen_stempel(self):
+        r = self.run_backup("run", FAKE_RESTIC_FAIL="backup")
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse((self.home / ".local/state/backup/last-success").exists())
+        self.assertIn("Backup fehlgeschlagen", self.notifications())
+
+    def test_unbekannter_befehl_zeigt_hilfe(self):
+        r = self.run_backup("quatsch")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("backup verify", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
