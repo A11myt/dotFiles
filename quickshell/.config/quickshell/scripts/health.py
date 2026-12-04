@@ -15,13 +15,14 @@ from pathlib import Path
 HOME = Path.home()
 HERE = Path(__file__).resolve().parent
 OUT = HOME / ".cache/quickshell/health.json"
+PACMAN_LOG = Path("/var/log/pacman.log")
 ARCH_FEED = [{"name": "Arch Linux", "url": "https://archlinux.org/feeds/news/"}]
 
 
-def last_upgrade() -> int:
+def last_upgrade(log: Path = PACMAN_LOG) -> int:
     """Zeitpunkt des letzten `pacman -Syu` aus /var/log/pacman.log (0 = unbekannt)."""
     try:
-        lines = Path("/var/log/pacman.log").read_text(errors="replace").splitlines()
+        lines = log.read_text(errors="replace").splitlines()
     except OSError:
         return 0
     for line in reversed(lines):
