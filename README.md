@@ -18,7 +18,7 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `nvim` | `~/.config/nvim` | AstroNvim v5 |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk`, `qt` | `~/.config/…` | GTK-3/4- und Qt-5/6-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
-| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste |
+| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer` |
 | `pacman` | `~/.config/pacman` | `makepkg.conf`: keine `-debug`-Pakete bei AUR-Builds |
 | `zsh`, `git` | `~` | Shell, Git |
 | `bin` | `~/.local/bin` | eigene Werkzeuge, siehe unten |
@@ -71,7 +71,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |

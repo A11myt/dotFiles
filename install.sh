@@ -54,6 +54,7 @@ if [[ " $* " == *" --system "* ]]; then
     systemctl --user enable nightlight.timer        # Nachtlicht nach Sonnenstand (hyprsunset)
     systemctl --user enable backup.timer   # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
     systemctl --user enable backup-verify.timer   # monatlich: Backup probeweise wiederherstellen (backup verify)
+    systemctl --user enable dotdoctor-watch.timer  # neue Probleme (Backup zu alt, Dienste gescheitert) melden
 fi
 
 log "Start-Farbschema erzeugen (bis ein Wallpaper gewählt wird)"

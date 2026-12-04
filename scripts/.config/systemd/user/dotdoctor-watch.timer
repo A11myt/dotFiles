@@ -1,0 +1,10 @@
+[Unit]
+Description=dotdoctor-Wache zweimal täglich
+
+[Timer]
+# nicht direkt beim Login (Benachrichtigungsdienst/Quickshell muss laufen), dann alle 12 Stunden
+OnStartupSec=10min
+OnUnitActiveSec=12h
+
+[Install]
+WantedBy=timers.target

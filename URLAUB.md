@@ -26,7 +26,7 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
       (`tests/test_units.py`: OnFailure gesetzt, Timer↔Service, ExecStart-Ziele existieren).
 - [x] 3. `dotdoctor`: Abschnitt „Backup“ (Alter, Prüf-Ergebnis + Alter, Timer aktiv, fehlgeschlagene Units) als
       testbare Funktionen + Unit-Tests; erscheint auch in `--json`.
-- [ ] 4. Wache: `dotdoctor --notify` + täglicher Timer – benachrichtigt nur bei *neuen* ✗/⚠ zu Backup und Diensten
+- [x] 4. Wache: `dotdoctor --notify` + täglicher Timer – benachrichtigt nur bei *neuen* ✗/⚠ zu Backup und Diensten
       (Zustand in `~/.local/state/dotdoctor/`), kein Spam. Tests.
 - [ ] 5. `docs/WIEDERHERSTELLUNG.md`: Neuinstallation von Null (Arch, Schlüsselbund, restic-Restore, Timeshift-Rollback,
       greetd-Login-Probleme), verlinkt aus README.

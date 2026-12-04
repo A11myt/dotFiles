@@ -4,6 +4,8 @@
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup + fehlgeschlagene Dienste prüfen und
+                       NEUE Probleme per Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
 Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht.
 """
@@ -323,8 +325,7 @@ def check_system(updates: bool) -> None:
                "Akku-Ladegrenzen gesetzt (" + ", ".join(f"{n} bis {e} %" for n, e in ends.items()) + ")" if not full
                else f"Akku lädt bis 100 % ({', '.join(full)}) – Ladegrenze nicht aktiv (akku schonen)")
 
-    rc, out = sh("systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain")
-    report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
+    check_failed_units()
 
     rc, out = sh("find /etc -name '*.pacnew' 2>/dev/null")
     report("warn" if out else "ok", "keine .pacnew-Dateien" if not out else ".pacnew-Dateien prüfen", out)
@@ -415,6 +416,52 @@ def check_backup() -> None:
         report(state, msg, detail)
 
 
+def check_failed_units() -> None:
+    rc, out = sh("systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain")
+    report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
+
+
+# ── Wache (--notify) ───────────────────────────────────────────────────────
+WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
+
+
+def _problem_key(r: dict) -> str:
+    """Stabiler Schlüssel je Befund: Zahlen (Alter in Tagen …) zählen nicht, ⚠→✗ dagegen schon."""
+    text = r["msg"] + "\n" + "\n".join(r.get("detail", []))
+    return f"{r['section']}|{r['state']}|" + re.sub(r"\d+(?:\.\d+)?", "#", text)
+
+
+def new_problems(results: list[dict], state_file: Path) -> list[dict]:
+    """⚠/✗, die beim letzten Lauf noch nicht da waren – und den aktuellen Stand für den nächsten Lauf merken.
+
+    Verschwindet ein Problem und kommt später wieder, wird es erneut gemeldet.
+    """
+    current = {_problem_key(r): r for r in results if r["state"] in ("warn", "fail")}
+    try:
+        seen = set(json.loads(state_file.read_text()))
+    except (OSError, ValueError, TypeError):
+        seen = set()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps(sorted(current), ensure_ascii=False))
+    return [r for k, r in current.items() if k not in seen]
+
+
+def watch() -> int:
+    global JSON
+    JSON = True   # report() schreibt nichts aus
+    check_backup()
+    section("Dienste")
+    check_failed_units()
+    for r in new_problems(RESULTS, WATCH_STATE):
+        body = "\n".join(r["detail"]) or "Details: dotdoctor"
+        try:
+            subprocess.run(["notify-send", "-u", "critical" if r["state"] == "fail" else "normal",
+                            "-a", "dotdoctor", f"{r['section']}: {r['msg']}", body], check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return 0
+
+
 def check_desktop() -> None:
     section("Oberfläche & Dienste")
     # Programme, ohne die einzelne Funktionen still nicht gehen
@@ -470,6 +517,8 @@ def check_desktop() -> None:
 
 
 def main() -> int:
+    if "--notify" in sys.argv:
+        return watch()
     check_matugen()
     check_hyprland()
     check_toolkits()
