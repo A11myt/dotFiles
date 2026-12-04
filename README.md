@@ -33,7 +33,7 @@ Nicht gestowt:
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
-| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, statische Prüfung der systemd-Units – laufen in `./check.sh` |
+| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, statische Prüfung der systemd-Units – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
 
@@ -87,14 +87,15 @@ Windows-PC: eigenes Repo [dotfiles-windows](https://github.com/A11myt/dotfiles-w
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles
 cd ~/Workspace/Github/dotfiles
-./install.sh --packages --system     # ohne Flags: nur stow + Hook + Timer
+./install.sh --dry-run --packages --system   # Probelauf: zeigt Konflikte und geänderte Systemdateien
+./install.sh --packages --system     # ohne Flags: nur stow + Hook + Farbschema; darf beliebig oft laufen
 dotdoctor                            # danach: ist alles grün?
 ```
 
 Platte tot, Update kaputt, Login hängt: **[docs/WIEDERHERSTELLUNG.md](docs/WIEDERHERSTELLUNG.md)** (Neuinstallation,
 restic-Restore, Timeshift-Rollback, greetd/Schlüsselbund).
 
-Matugen-Farbdateien sind nicht versioniert (ändern sich mit jedem Wallpaper); `install.sh` erzeugt ein Startschema,
+Matugen-Farbdateien sind nicht versioniert (ändern sich mit jedem Wallpaper); `install.sh` erzeugt ein Startschema (nur, wenn noch keins da ist),
 danach Wallpaper mit `SUPER+W` wählen. Kalender, Postfächer und Twitch einmal unter SUPER+I einrichten.
 
 ## Alltag

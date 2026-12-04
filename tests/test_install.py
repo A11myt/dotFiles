@@ -1,0 +1,234 @@
+"""install.sh in einem Wegwerf-$HOME: Probelauf, Konflikte, Wiederholbarkeit (idempotent), Systemdateien.
+
+Läuft auf einer Kopie des Repos (Attrappen schreiben durch gefaltete Ordner-Links ins Repo, z. B. matugen nach
+quickshell/…/colors.json) mit einem eigenen PATH aus Attrappen (tests/fakes/install: stow mit Ordner-Falten, sudo, git, matugen, yay,
+flatpak) und den nötigen Grundwerkzeugen – echtes stow, git oder sudo wird nie aufgerufen. /etc liegt unter
+$INSTALL_SYSROOT im Wegwerf-Ordner.
+"""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import _env
+
+FAKES = _env.ROOT / "tests/fakes"
+TOOLS = ["bash", "env", "realpath", "dirname", "find", "sort", "grep", "xargs", "cat", "date", "mkdir", "mv", "cmp",
+         "install", "rm", "mktemp", "python3", "basename", "head", "tr"]
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        base = Path(d.name)
+        self.home = base / "home"
+        self.root = base / "root"
+        self.bin = base / "bin"
+        self.repo = base / "repo"
+        files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=_env.ROOT,
+                               capture_output=True, text=True, check=True).stdout.split("\0")
+        for f in filter(None, files):
+            src = _env.ROOT / f
+            if src.is_file():
+                (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, self.repo / f)
+        for p in (self.home, self.root, self.bin):
+            p.mkdir()
+        for f in (FAKES / "install").iterdir():
+            (self.bin / f.name).symlink_to(f)
+        (self.bin / "systemctl").symlink_to(FAKES / "systemctl")
+        for t in TOOLS:
+            if (w := shutil.which(t)) and not (self.bin / t).exists():
+                (self.bin / t).symlink_to(w)
+        self.env = {"HOME": str(self.home), "PATH": str(self.bin), "USER": "jason", "INSTALL_SYSROOT": str(self.root),
+                    "LANG": "C.UTF-8"}
+
+    def run_install(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.repo / "install.sh"), *args], env=self.env, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=120)
+
+    def ok(self, *args: str) -> str:
+        r = self.run_install(*args)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def log(self, name: str) -> list[str]:
+        p = self.home / f"{name}.log"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def tree(self) -> dict[str, str]:
+        """Alle Einträge unter $HOME (ohne Protokolle der Attrappen) mit Linkziel."""
+        out = {}
+        for p in sorted(self.home.rglob("*")):
+            rel = str(p.relative_to(self.home))
+            if rel.endswith(".log") or rel == ".fake-hookspath":
+                continue
+            out[rel] = os.readlink(p) if p.is_symlink() else ("dir" if p.is_dir() else p.read_text())
+        return out
+
+    def assert_linked(self, rel: str) -> None:
+        p = self.home / rel
+        self.assertTrue(p.exists(), rel)
+        self.assertEqual(p.resolve(), (self.repo / self.pkg_of(rel) / rel).resolve())
+
+    @staticmethod
+    def pkg_of(rel: str) -> str:
+        return {".zshrc": "zsh", ".local/bin/dotdoctor": "bin",
+                ".config/alacritty/alacritty.toml": "alacritty"}[rel]
+
+    # ── Grundlauf ─────────────────────────────────────────────────
+    def test_frisches_home(self):
+        out = self.ok()
+        self.assertIn("keine Konflikte", out)
+        for rel in (".zshrc", ".local/bin/dotdoctor", ".config/alacritty/alacritty.toml"):
+            self.assert_linked(rel)
+        stow = self.log("stow")
+        self.assertEqual(len(stow), 2)
+        self.assertTrue(stow[0].startswith("--simulate"))
+        self.assertEqual((self.home / ".fake-hookspath").read_text().strip(), "hooks")
+        self.assertEqual(self.log("matugen"), ["color hex #ff6a00"])
+        self.assertEqual(self.log("sudo"), [])
+
+    def test_zweiter_lauf_aendert_nichts(self):
+        self.ok()
+        before = self.tree()
+        git_calls = len(self.log("git"))
+        out = self.ok()
+        self.assertEqual(self.tree(), before)
+        self.assertIn("keine Konflikte", out)
+        self.assertIn("schon aktiv", out)
+        self.assertIn("schon vorhanden", out)
+        self.assertEqual(len(self.log("matugen")), 1, "Farbschema darf nicht neu erzeugt werden")
+        new_git = self.log("git")[git_calls:]
+        self.assertFalse([c for c in new_git if "config core.hooksPath" in c], new_git)
+
+    def test_hilfe_und_unbekannte_option(self):
+        self.assertIn("--dry-run", self.ok("--help"))
+        r = self.run_install("--sytem")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Unbekannte Option: --sytem", r.stderr)
+        self.assertEqual(self.log("stow"), [])
+
+    # ── Konflikte ─────────────────────────────────────────────────
+    def test_konflikt_bricht_ab(self):
+        (self.home / ".zshrc").write_text("alt")
+        r = self.run_install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("~/.zshrc", r.stdout)
+        self.assertIn("--move-conflicts", r.stdout)
+        self.assertEqual(self.log("stow"), [], "stow darf bei Konflikt gar nicht erst laufen")
+        self.assertEqual((self.home / ".zshrc").read_text(), "alt")
+
+    def test_konflikte_wegsichern(self):
+        (self.home / ".zshrc").write_text("alt")
+        (self.home / ".config/alacritty").mkdir(parents=True)
+        (self.home / ".config/alacritty/alacritty.toml").write_text("alt-toml")
+        (self.home / ".config/alacritty/eigenes.toml").write_text("bleibt")
+        out = self.ok("--move-conflicts")
+        self.assertIn("2 Datei(en)", out)
+        self.assert_linked(".zshrc")
+        self.assert_linked(".config/alacritty/alacritty.toml")
+        self.assertEqual((self.home / ".config/alacritty/eigenes.toml").read_text(), "bleibt")
+        [saved] = list((self.home / ".dotfiles-backup").iterdir())
+        self.assertEqual((saved / ".zshrc").read_text(), "alt")
+        self.assertEqual((saved / ".config/alacritty/alacritty.toml").read_text(), "alt-toml")
+
+    def test_fremder_ordner_link_ist_konflikt(self):
+        elsewhere = self.home / "woanders"
+        elsewhere.mkdir()
+        (self.home / ".config").mkdir()
+        (self.home / ".config/alacritty").symlink_to(elsewhere)
+        r = self.run_install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("~/.config/alacritty\n", r.stdout)
+
+    def test_datei_statt_ordner_ist_konflikt(self):
+        (self.home / ".local").write_text("keine Ordner")
+        r = self.run_install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("~/.local\n", r.stdout)
+
+    def test_eigene_dateien_in_echtem_ordner_stoeren_nicht(self):
+        (self.home / ".config/fremd").mkdir(parents=True)
+        (self.home / ".config/fremd/x.conf").write_text("x")
+        self.ok()
+        self.assert_linked(".config/alacritty/alacritty.toml")
+        self.assertEqual((self.home / ".config/fremd/x.conf").read_text(), "x")
+
+    # ── Probelauf ─────────────────────────────────────────────────
+    def test_probelauf_aendert_nichts(self):
+        out = self.ok("--dry-run", "--system", "--packages")
+        self.assertEqual(self.tree(), {})
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertIn("[probe] stow --target=", out)
+        self.assertIn("[probe] sudo pacman -S --needed", out)
+        self.assertIn("[probe] git -C", out)
+        self.assertIn("[probe] systemctl --user enable backup.timer", out)
+        self.assertIn("[probe] matugen color hex", out)
+        self.assertIn("neu: /etc/greetd/config.toml", out)
+        self.assertIn("Probelauf beendet", out)
+        self.assertEqual([c for c in self.log("stow") if not c.startswith("--simulate")], [])
+        for tool in ("sudo", "yay", "flatpak", "matugen", "systemctl"):
+            self.assertEqual(self.log(tool), [], tool)
+        self.assertFalse((self.home / ".fake-hookspath").exists())
+
+    def test_probelauf_zeigt_konflikte_ohne_abbruch(self):
+        (self.home / ".zshrc").write_text("alt")
+        out = self.ok("-n")
+        self.assertIn("~/.zshrc", out)
+        self.assertIn("würden sie nach ~/.dotfiles-backup/ verschoben", out)
+        self.assertEqual(self.log("stow"), [], "stow --simulate würde am bekannten Konflikt scheitern")
+        self.assertEqual((self.home / ".zshrc").read_text(), "alt")
+
+    def test_probelauf_ohne_stow(self):
+        (self.bin / "stow").unlink()
+        out = self.ok("--dry-run")
+        self.assertIn("[probe] sudo pacman -S --needed --noconfirm stow", out)
+        self.assertIn("keine Konflikte", out)
+
+    # ── Systemdateien ─────────────────────────────────────────────
+    def installs(self) -> list[str]:
+        return [c for c in self.log("sudo") if c.startswith("install -Dm644")]
+
+    def test_system_zweimal(self):
+        out = self.ok("--system")
+        self.assertIn("neu: /etc/pacman.conf", out)
+        conf = self.root / "etc/pacman.conf"
+        self.assertEqual(conf.read_bytes(), (_env.ROOT / "system/pacman/pacman.conf").read_bytes())
+        self.assertTrue((self.root / "etc/timeshift/timeshift.json").exists())
+        self.assertIn("systemctl enable greetd.service", self.log("sudo"))
+        self.assertIn("--user enable backup-verify.timer", self.log("systemctl"))
+        first = len(self.installs())
+        self.assertEqual(first, 8)
+
+        out = self.ok("--system")
+        self.assertEqual(len(self.installs()), first, "zweiter Lauf darf keine Systemdatei neu schreiben")
+        self.assertIn("unverändert: /etc/pacman.conf", out)
+
+    def test_system_aktualisiert_mit_sicherung_timeshift_bleibt(self):
+        self.ok("--system")
+        conf = self.root / "etc/pacman.conf"
+        conf.write_text("lokal geändert\n")
+        ts = self.root / "etc/timeshift/timeshift.json"
+        ts.write_text('{"backup_device_uuid": "neu"}\n')
+        out = self.ok("--system")
+        self.assertIn("aktualisiert: /etc/pacman.conf", out)
+        self.assertEqual(conf.read_bytes(), (_env.ROOT / "system/pacman/pacman.conf").read_bytes())
+        self.assertEqual((self.root / "etc/pacman.conf.vor-install").read_text(), "lokal geändert\n")
+        self.assertEqual(ts.read_text(), '{"backup_device_uuid": "neu"}\n')
+        self.assertIn("vorhanden, bleibt: /etc/timeshift/timeshift.json", out)
+
+    # ── Pakete ────────────────────────────────────────────────────
+    def test_pakete(self):
+        (self.bin / "makepkg").write_text("#!/bin/sh\nexit 1\n")   # darf nicht nötig sein: yay ist da
+        self.ok("--packages")
+        self.assertTrue(any(c.startswith("pacman -S --needed --noconfirm -") for c in self.log("sudo")))
+        self.assertEqual(self.log("yay"), ["-S --needed --noconfirm -"])
+        self.assertTrue(self.log("flatpak")[0].startswith("install -y flathub"))
+
+
+if __name__ == "__main__":
+    unittest.main()

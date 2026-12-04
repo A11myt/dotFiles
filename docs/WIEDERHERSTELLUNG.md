@@ -38,8 +38,11 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
    Das installiert Pakete (Repos, AUR über `yay`, Flatpak), verlinkt alle stow-Pakete, aktiviert den Secret-Hook,
    kopiert die Systemdateien nach `/etc` (greetd/ReGreet, PAM, Timeshift, pacman, reflector, Akku-Ladegrenzen) und
    aktiviert die Timer (Sitzung, Hell/Dunkel, Nachtlicht, Backup, Backup-Prüfung, dotdoctor-Wache).
-   Bricht `stow` mit Konflikt ab: die genannte Datei in `~` liegt schon da (z. B. eine Standard-`.zshrc`) –
-   wegverschieben und `./install.sh` erneut aufrufen.
+   Vorher zeigt `./install.sh --dry-run --packages --system`, was passieren würde. Liegen in `~` schon Dateien, wo
+   Links hin sollen (z. B. eine Standard-`.zshrc`), bricht `install.sh` ab und listet sie;
+   `./install.sh --move-conflicts …` verschiebt sie nach `~/.dotfiles-backup/<Zeit>/`. Das Skript darf beliebig oft
+   laufen: Was schon stimmt, bleibt; geänderte Dateien in `/etc` werden als `<datei>.vor-install` gesichert,
+   `/etc/timeshift/timeshift.json` wird nur beim ersten Mal kopiert.
 4. **Neu starten.** greetd zeigt den ReGreet-Login; mit dem Login-Passwort anmelden. Beim ersten Login legt
    `pam_gnome_keyring` den Schlüsselbund „login“ mit genau diesem Passwort an.
 5. **Timeshift**: `timeshift.json` enthält die UUID der *alten* Root-Partition. Einmal `sudo timeshift-gtk`

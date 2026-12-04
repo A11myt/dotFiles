@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# flatpak-Attrappe: protokolliert nach $HOME/flatpak.log
+printf '%s\n' "$*" >> "$HOME/flatpak.log"

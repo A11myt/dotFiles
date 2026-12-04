@@ -30,7 +30,7 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
       (Zustand in `~/.local/state/dotdoctor/`), kein Spam. Tests.
 - [x] 5. `docs/WIEDERHERSTELLUNG.md`: Neuinstallation von Null (Arch, Schlüsselbund, restic-Restore, Timeshift-Rollback,
       greetd-Login-Probleme), verlinkt aus README.
-- [ ] 6. `install.sh` idempotent + `--dry-run`, belegt durch einen Test mit Fake-`$HOME` und stow-/sudo-Attrappen;
+- [x] 6. `install.sh` idempotent + `--dry-run`, belegt durch einen Test mit Fake-`$HOME` und stow-/sudo-Attrappen;
       Tests für `log.sh`.
 
 ## Risiken
@@ -44,6 +44,9 @@ und ein Timer, der still scheitert, fällt erst auf, wenn es zu spät ist.
 
 ## Fragen an Jason
 
+- **install.sh überschreibt geänderte Dateien in `/etc`** (z. B. `pacman.conf`) mit der Repo-Fassung und legt die alte
+  als `<datei>.vor-install` daneben (Annahme: das Repo ist die Wahrheit). Nur `timeshift.json` wird nie überschrieben.
+  Lieber bei Abweichung nachfragen/abbrechen?
 - **Wie viel Daten soll `backup verify` monatlich nachladen?** Annahme: `VERIFY_DATA_SUBSET=1%` des Repos pro Lauf
   (änderbar in `~/.config/backup/config`). Bei B2 kostet Download Geld (aber erst über dem Freikontingent).
 - **Monatlich prüfen** (Annahme) oder öfter?
@@ -68,10 +71,30 @@ Lauf 1 (2026-12-04): Plan angelegt, Meilensteine 1–5 erledigt.
 - Wache (M4): `dotdoctor --notify` + `dotdoctor-watch.timer`, meldet nur neue ⚠/✗ (Zahlen im Text zählen nicht).
 - Doku (M5): `docs/WIEDERHERSTELLUNG.md`, aus README verlinkt. Nicht auf echter Hardware durchgespielt.
 
-**Nächstes:** M6 (`install.sh` idempotent + `--dry-run`, Test mit Fake-`$HOME` und stow-/sudo-Attrappen; Tests für
-`log.sh`). Danach ggf. aufräumen/Feinschliff.
+Lauf 2 (2026-12-04): Meilenstein 6 erledigt – Vorhaben komplett.
+
+- `install.sh` (M6): saubere Optionen (`--dry-run`/`-n`, `--move-conflicts`, `--help`, unbekannte Option → Exit 2).
+  Eigene Konfliktsuche wie stow (mit Ordner-Falten), läuft auch ohne installiertes stow und *vor* jeder Änderung:
+  Konflikte werden gelistet (Abbruch) oder mit `--move-conflicts` nach `~/.dotfiles-backup/<Zeit>/` verschoben.
+  Wiederholbar: Systemdateien nur bei Unterschied kopieren (alte Fassung als `.vor-install`), `timeshift.json` nur
+  beim ersten Mal (sonst überschreibt jeder Lauf die auf dem Rechner gewählte Partition), Hook nur setzen, wenn er
+  fehlt, Farbschema nur erzeugen, wenn `~/.config/quickshell/colors.json` fehlt (vorher setzte jeder Lauf das
+  Wallpaper-Schema auf Orange zurück). `--noconfirm` bei pacman/yay, Temp-Ordner von yay wird aufgeräumt.
+- `tests/test_install.py` (14 Tests): Repo-Kopie + Wegwerf-`$HOME` + `/etc` unter `INSTALL_SYSROOT`, eigener PATH
+  nur aus Attrappen (`tests/fakes/install/`: stow mit Ordner-Falten/Entfalten, sudo, git, matugen, yay, flatpak) und
+  Grundwerkzeugen. Belegt u. a.: zweiter Lauf ändert nichts, Probelauf schreibt nichts, Konflikte (Datei, fremder
+  Ordner-Link, Datei statt Ordner), Sichern mit `--move-conflicts`.
+- `tests/test_log_sh.py` (6 Tests): Werkzeugname, Format, Anhängen, `set -u`, Sonderzeichen.
+
+**Nächstes (nur auf echter Hardware):** `./install.sh --dry-run --packages --system` auf dem ThinkPad – sollte
+„keine Konflikte“ und lauter „unverändert“ zeigen (außer timeshift.json: „vorhanden, bleibt“). Weicht `/etc` ab,
+zeigt der Probelauf genau welche Datei. Danach `backup verify` einmal echt laufen lassen.
 
 **Stolpersteine:**
+- Die stow-Attrappe faltet Ordner wie das echte stow → Attrappen, die nach `~/.config/...` schreiben (matugen),
+  landen im Repo. Darum laufen die install-Tests auf einer Kopie des Repos.
+- Echtes stow fehlt auf der claude-box: Die eigene Konfliktsuche ist nur gegen die Attrappe geprüft. Auf dem echten
+  System läuft danach zusätzlich `stow --simulate` als Gegenprobe (bricht bei Abweichung weiterhin ab).
 - restic darf auf der claude-box nicht heruntergeladen werden → alles nur gegen die Attrappe getestet. Annahmen
   über restic: `ls latest --json` liefert pro Zeile einen Knoten mit `type`, `path`, `size`, `mtime` (RFC 3339 mit
   Nanosekunden); `restore --include <abs. pfad> --verify` legt die Datei unter `<target>/<abs. pfad>` ab;

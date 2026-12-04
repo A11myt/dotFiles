@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# git-Attrappe für install.sh: merkt sich core.hooksPath in $HOME/.fake-hookspath, protokolliert nach $HOME/git.log.
+printf '%s\n' "$*" >> "$HOME/git.log"
+if [[ "$*" == *"config --get core.hooksPath"* ]]; then cat "$HOME/.fake-hookspath" 2>/dev/null; exit 0; fi
+if [[ "$*" == *"config core.hooksPath "* ]]; then printf '%s\n' "${!#}" > "$HOME/.fake-hookspath"; fi
