@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# yay-Attrappe: protokolliert nach $HOME/yay.log
+printf '%s\n' "$*" >> "$HOME/yay.log"

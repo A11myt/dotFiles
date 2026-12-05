@@ -1,5 +1,6 @@
 [Unit]
 Description=Offene Programme merken (session save)
+OnFailure=notify-failure@%n.service
 
 [Service]
 Type=oneshot

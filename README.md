@@ -18,11 +18,11 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `nvim` | `~/.config/nvim` | AstroNvim v5 |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk`, `qt` | `~/.config/…` | GTK-3/4- und Qt-5/6-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
-| `scripts` | `~/.config/scripts` | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/` |
+| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer` |
 | `pacman` | `~/.config/pacman` | `makepkg.conf`: keine `-debug`-Pakete bei AUR-Builds |
 | `zsh`, `git` | `~` | Shell, Git |
 | `bin` | `~/.local/bin` | eigene Werkzeuge, siehe unten |
-| `backup` | `~/.config/backup`, systemd | restic-Backup von `~` (Timer) |
+| `backup` | `~/.config/backup`, systemd | restic-Backup von `~` (täglich), Prüfung per Stichproben-Wiederherstellung (monatlich) |
 | `session` | `~/.config/session`, systemd | offene Programme merken und nach dem Login wiederherstellen |
 
 Nicht gestowt:
@@ -32,7 +32,8 @@ Nicht gestowt:
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
-| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) – laufen in `./check.sh` |
+| `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
+| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, statische Prüfung der systemd-Units – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
 
@@ -71,9 +72,10 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups (`--json` fürs Dashboard, `--updates`) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
 | `session` | offene Programme merken/wiederherstellen |
-| `backup` | restic-Backup von `~` |
+| `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
+| `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
 | `akku` | Akku-Ladegrenzen (`schonen` 75–80 %, `voll`) |
 | `lock` | Sperren: Quickshell, wenn bereit – sonst hyprlock |
 | `dropdown` | Drop-down-Terminal ein-/ausblenden |
@@ -85,11 +87,15 @@ Windows-PC: eigenes Repo [dotfiles-windows](https://github.com/A11myt/dotfiles-w
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles
 cd ~/Workspace/Github/dotfiles
-./install.sh --packages --system     # ohne Flags: nur stow + Hook + Timer
+./install.sh --dry-run --packages --system   # Probelauf: zeigt Konflikte und geänderte Systemdateien
+./install.sh --packages --system     # ohne Flags: nur stow + Hook + Farbschema; darf beliebig oft laufen
 dotdoctor                            # danach: ist alles grün?
 ```
 
-Matugen-Farbdateien sind nicht versioniert (ändern sich mit jedem Wallpaper); `install.sh` erzeugt ein Startschema,
+Platte tot, Update kaputt, Login hängt: **[docs/WIEDERHERSTELLUNG.md](docs/WIEDERHERSTELLUNG.md)** (Neuinstallation,
+restic-Restore, Timeshift-Rollback, greetd/Schlüsselbund).
+
+Matugen-Farbdateien sind nicht versioniert (ändern sich mit jedem Wallpaper); `install.sh` erzeugt ein Startschema (nur, wenn noch keins da ist),
 danach Wallpaper mit `SUPER+W` wählen. Kalender, Postfächer und Twitch einmal unter SUPER+I einrichten.
 
 ## Alltag

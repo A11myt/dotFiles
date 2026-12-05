@@ -1,0 +1,8 @@
+[Unit]
+Description=dotdoctor-Wache: neue Probleme bei Backup und Diensten melden
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dotdoctor --notify
+Nice=19

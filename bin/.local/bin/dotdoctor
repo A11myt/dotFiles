@@ -4,6 +4,8 @@
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup + fehlgeschlagene Dienste prüfen und
+                       NEUE Probleme per Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
 Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht.
 """
@@ -313,19 +315,6 @@ def check_system(updates: bool) -> None:
                else "ACPI-Interrupt-Sturm (kostet dauerhaft CPU) → acpi_mask_gpe=0x.. als Kernel-Parameter",
                "\n".join(busy))
 
-    # Backup: eingerichtet und nicht älter als 3 Tage
-    if (HOME / ".config/backup/config").exists():
-        last = HOME / ".local/state/backup/last-success"
-        if not last.exists():
-            report("warn", "Backup eingerichtet, aber noch nie erfolgreich gelaufen (backup run)")
-        else:
-            age = (datetime.now().timestamp() - last.stat().st_mtime) / 86400
-            report("ok" if age < 3 else "warn",
-                   f"letztes Backup vor {age:.1f} Tagen" if age < 3
-                   else f"letztes Backup vor {age:.0f} Tagen (Timer aktiv? systemctl --user status backup.timer)")
-    else:
-        report("warn", "kein Backup von ~ eingerichtet (siehe ~/.config/backup/config.example)")
-
     # Akku-Ladegrenzen (ThinkPad): 100 % Dauerladung altert den Akku am stärksten
     bats = sorted(Path("/sys/class/power_supply").glob("BAT*"))
     if bats:
@@ -336,8 +325,7 @@ def check_system(updates: bool) -> None:
                "Akku-Ladegrenzen gesetzt (" + ", ".join(f"{n} bis {e} %" for n, e in ends.items()) + ")" if not full
                else f"Akku lädt bis 100 % ({', '.join(full)}) – Ladegrenze nicht aktiv (akku schonen)")
 
-    rc, out = sh("systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain")
-    report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
+    check_failed_units()
 
     rc, out = sh("find /etc -name '*.pacnew' 2>/dev/null")
     report("warn" if out else "ok", "keine .pacnew-Dateien" if not out else ".pacnew-Dateien prüfen", out)
@@ -361,6 +349,117 @@ def check_system(updates: bool) -> None:
             rc, out = sh(cmd + " 2>/dev/null")
             n = len(out.splitlines()) if out else 0
             report("warn" if n else "ok", f"{name}: {n} Updates" if n else f"{name}: aktuell")
+
+
+# ── Backup ─────────────────────────────────────────────────────────────────
+BACKUP_WARN_DAYS, BACKUP_FAIL_DAYS = 3, 14     # tägliches Backup (backup.timer)
+VERIFY_WARN_DAYS = 45                          # monatliche Prüfung (backup-verify.timer) + Puffer
+
+
+def _days(seconds: float) -> str:
+    d = seconds / 86400
+    return f"{d:.1f} Tagen" if d < 3 else f"{d:.0f} Tagen"
+
+
+def backup_findings(home: Path, now: float, timer_active) -> list[tuple[str, str, str]]:
+    """Befunde zu Backup und Backup-Prüfung als (state, msg, detail) – ohne Ausgabe, damit testbar.
+
+    timer_active(name) -> bool fragt systemd (im Test eine Attrappe).
+    """
+    if not (home / ".config/backup/config").exists():
+        return [("warn", "kein Backup von ~ eingerichtet (siehe ~/.config/backup/config.example)", "")]
+    out = []
+    state = home / ".local/state/backup"
+
+    last = state / "last-success"
+    if not last.exists():
+        out.append(("warn", "Backup eingerichtet, aber noch nie erfolgreich gelaufen (backup run)", ""))
+    else:
+        age = now - last.stat().st_mtime
+        hint = "Timer aktiv? systemctl --user status backup.timer · Log: ~/.logs/backup/"
+        if age < BACKUP_WARN_DAYS * 86400:
+            out.append(("ok", f"letztes Backup vor {_days(age)}", ""))
+        else:
+            out.append(("fail" if age >= BACKUP_FAIL_DAYS * 86400 else "warn",
+                        f"letztes Backup vor {_days(age)}", hint))
+
+    vfile = state / "last-verify"
+    try:
+        v = json.loads(vfile.read_text()) if vfile.exists() else None
+    except ValueError:
+        v = {}
+    if v is None:
+        out.append(("warn", "Backup wurde noch nie probeweise wiederhergestellt (backup verify)", ""))
+    elif not isinstance(v, dict) or "ok" not in v:
+        out.append(("warn", "Prüf-Ergebnis unlesbar (~/.local/state/backup/last-verify) → backup verify", ""))
+    else:
+        age = now - float(v.get("time", 0))
+        if not v["ok"]:
+            out.append(("fail", f"Backup-Prüfung vor {_days(age)} fehlgeschlagen",
+                        f"{v.get('msg', '')}\nerneut: backup verify · Log: ~/.logs/backup/"))
+        elif age >= VERIFY_WARN_DAYS * 86400:
+            out.append(("warn", f"letzte Backup-Prüfung vor {_days(age)} (Timer aktiv? backup-verify.timer)", ""))
+        else:
+            out.append(("ok", f"Backup geprüft vor {_days(age)}: {v.get('files', 0)} Dateien wiederhergestellt, "
+                              f"{v.get('compared', 0)} mit Original verglichen ({v.get('subset', '?')} der Daten)", ""))
+
+    off = [t for t in ("backup.timer", "backup-verify.timer") if not timer_active(t)]
+    out.append(("warn", "Timer nicht aktiv: " + ", ".join(off) + " → systemctl --user enable --now …", "")
+               if off else ("ok", "Backup-Timer aktiv (täglich sichern, monatlich prüfen)", ""))
+    return out
+
+
+def check_backup() -> None:
+    section("Backup")
+    for state, msg, detail in backup_findings(
+            HOME, time.time(), lambda t: sh(f"systemctl --user is-active --quiet {t}")[0] == 0):
+        report(state, msg, detail)
+
+
+def check_failed_units() -> None:
+    rc, out = sh("systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain")
+    report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
+
+
+# ── Wache (--notify) ───────────────────────────────────────────────────────
+WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
+
+
+def _problem_key(r: dict) -> str:
+    """Stabiler Schlüssel je Befund: Zahlen (Alter in Tagen …) zählen nicht, ⚠→✗ dagegen schon."""
+    text = r["msg"] + "\n" + "\n".join(r.get("detail", []))
+    return f"{r['section']}|{r['state']}|" + re.sub(r"\d+(?:\.\d+)?", "#", text)
+
+
+def new_problems(results: list[dict], state_file: Path) -> list[dict]:
+    """⚠/✗, die beim letzten Lauf noch nicht da waren – und den aktuellen Stand für den nächsten Lauf merken.
+
+    Verschwindet ein Problem und kommt später wieder, wird es erneut gemeldet.
+    """
+    current = {_problem_key(r): r for r in results if r["state"] in ("warn", "fail")}
+    try:
+        seen = set(json.loads(state_file.read_text()))
+    except (OSError, ValueError, TypeError):
+        seen = set()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps(sorted(current), ensure_ascii=False))
+    return [r for k, r in current.items() if k not in seen]
+
+
+def watch() -> int:
+    global JSON
+    JSON = True   # report() schreibt nichts aus
+    check_backup()
+    section("Dienste")
+    check_failed_units()
+    for r in new_problems(RESULTS, WATCH_STATE):
+        body = "\n".join(r["detail"]) or "Details: dotdoctor"
+        try:
+            subprocess.run(["notify-send", "-u", "critical" if r["state"] == "fail" else "normal",
+                            "-a", "dotdoctor", f"{r['section']}: {r['msg']}", body], check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return 0
 
 
 def check_desktop() -> None:
@@ -418,11 +517,14 @@ def check_desktop() -> None:
 
 
 def main() -> int:
+    if "--notify" in sys.argv:
+        return watch()
     check_matugen()
     check_hyprland()
     check_toolkits()
     check_dotfiles()
     check_system("--updates" in sys.argv)
+    check_backup()
     check_desktop()
     if JSON:
         print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# sudo-Attrappe: protokolliert nach $HOME/sudo.log; „install -Dm644 …“ wird wirklich ausgeführt (Ziel liegt unter
+# $INSTALL_SYSROOT), alles andere nicht.
+printf '%s\n' "$*" >> "$HOME/sudo.log"
+if [[ $1 == install && $2 == -Dm644 ]]; then exec "$@"; fi

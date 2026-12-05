@@ -1,61 +1,199 @@
 #!/usr/bin/env bash
 # Dotfiles von A11myt – Installation auf frischem Arch
 #   git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles
-#   cd ~/Workspace/Github/dotfiles && ./install.sh [--packages] [--system]
+#   cd ~/Workspace/Github/dotfiles && ./install.sh [--packages] [--system] [--dry-run] [--move-conflicts]
+#
+# Darf beliebig oft laufen: Was schon stimmt (Links, Systemdateien, Hook, Farbschema), bleibt unangetastet.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 REPO="$PWD"
 
 STOW_PKGS=(hypr quickshell alacritty nvim tmux matugen scripts pacman zsh git bin gtk qt fontgen backup session)
 
-log() { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
+# Nur für Tests: Wurzel für /etc und /var (Standard: echtes System)
+SYSROOT=${INSTALL_SYSROOT:-}
 
-if [[ " $* " == *" --packages "* ]]; then
-    log "Pakete aus offiziellen Repos"
-    sudo pacman -S --needed - < packages/pkglist.txt
+usage() {
+    cat <<'EOF'
+Aufruf: ./install.sh [Optionen]
+  (ohne)            stow-Pakete verlinken, Secret-Hook aktivieren, Start-Farbschema erzeugen
+  --packages        Pakete installieren (pacman, AUR über yay, Flatpak)
+  --system          Systemdateien nach /etc kopieren, Dienste und Timer aktivieren
+  --dry-run, -n     nichts ändern, nur zeigen, was passieren würde (Konflikte, geänderte Systemdateien)
+  --move-conflicts  Dateien in ~, die einem Link im Weg stehen, nach ~/.dotfiles-backup/<Zeit>/ verschieben
+  -h, --help        diese Hilfe
+EOF
+}
+
+PACKAGES=0 SYSTEM=0 DRY=0 MOVE=0
+for arg in "$@"; do
+    case $arg in
+        --packages)       PACKAGES=1 ;;
+        --system)         SYSTEM=1 ;;
+        --dry-run|-n)     DRY=1 ;;
+        --move-conflicts) MOVE=1 ;;
+        -h|--help)        usage; exit 0 ;;
+        *) printf 'Unbekannte Option: %s\n\n' "$arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+log()  { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
+note() { printf '   %s\n' "$*"; }
+# Befehl ausführen – im Probelauf nur anzeigen
+run() {
+    if (( DRY )); then printf '   [probe] %s\n' "$*"; else "$@"; fi
+}
+
+# ── stow-Konflikte selbst finden (geht auch ohne installiertes stow) ──
+# Gibt je Zeile einen Pfad relativ zu $HOME aus, der einem Link im Weg steht. Logik wie stow (mit Ordner-Falten):
+#   - Pfad fehlt                        → stow legt den Link an (ggf. für den ganzen Ordner), kein Konflikt
+#   - Link, der ins Repo zeigt          → schon verlinkt, kein Konflikt
+#   - echter Ordner (nicht am Ende)     → stow steigt hinein
+#   - Datei, fremder Link, Ordner statt Datei → Konflikt
+stow_ignored() {   # Standard-Ignorierliste von stow (gekürzt auf das, was hier vorkommen kann)
+    local rel=$1 base=${1##*/}
+    [[ $rel =~ ^(README|LICENSE|COPYING)(\..*)?$ ]] && return 0
+    [[ $base == .git || $base == .gitignore || $base == .gitmodules || $base == *~ || $base == \#*\# || $base == .\#* ]]
+}
+owned() { [[ $(realpath -m -- "$1") == "$REPO"/* ]]; }
+
+find_conflicts() {
+    local pkg f rel prefix t
+    for pkg in "${STOW_PKGS[@]}"; do
+        while IFS= read -r -d '' f; do
+            rel=${f#"$pkg"/}
+            stow_ignored "$rel" && continue
+            prefix=""
+            while :; do
+                prefix=${prefix:+$prefix/}${rel%%/*}
+                t="$HOME/$prefix"
+                if [[ -L $t ]]; then
+                    owned "$t" || echo "$prefix"
+                    break
+                elif [[ ! -e $t ]]; then
+                    break
+                elif [[ $prefix == "${f#"$pkg"/}" ]]; then   # Ziel selbst: liegt schon da, ist kein Link
+                    echo "$prefix"; break
+                elif [[ ! -d $t ]]; then                    # Datei, wo ein Ordner hin müsste
+                    echo "$prefix"; break
+                fi
+                rel=${rel#*/}
+            done
+        done < <(find "$pkg" -mindepth 1 \( -type f -o -type l \) -print0)
+    done | sort -u
+}
+
+# ── Pakete ────────────────────────────────────────────────────────
+if (( PACKAGES )); then
+    log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
+    run sudo pacman -S --needed --noconfirm - < packages/pkglist.txt
     if ! command -v yay >/dev/null; then
         log "yay bootstrappen"
-        tmp=$(mktemp -d); git clone https://aur.archlinux.org/yay-bin.git "$tmp/yay-bin"
-        (cd "$tmp/yay-bin" && makepkg -si --noconfirm)
+        if (( DRY )); then note "[probe] yay-bin aus dem AUR bauen (makepkg -si)"
+        else
+            tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+            git clone https://aur.archlinux.org/yay-bin.git "$tmp/yay-bin"
+            (cd "$tmp/yay-bin" && makepkg -si --noconfirm)
+        fi
     fi
     log "AUR-Pakete"
-    yay -S --needed - < packages/aur.txt
+    run yay -S --needed --noconfirm - < packages/aur.txt
     log "Flatpaks"
-    xargs -r flatpak install -y flathub < packages/flatpak.txt
+    if (( DRY )); then note "[probe] flatpak install -y flathub $(xargs < packages/flatpak.txt)"
+    else xargs -r flatpak install -y flathub < packages/flatpak.txt; fi
 fi
 
+# ── Dotfiles verlinken ────────────────────────────────────────────
 log "Dotfiles verlinken (stow)"
-command -v stow >/dev/null || sudo pacman -S --needed stow
-stow --simulate --verbose=1 --target="$HOME" "${STOW_PKGS[@]}"   # bricht bei Konflikten ab
-stow --target="$HOME" "${STOW_PKGS[@]}"
+mapfile -t conflicts < <(find_conflicts)
+if (( ${#conflicts[@]} )); then
+    if (( MOVE )); then
+        dest="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+        note "${#conflicts[@]} Datei(en) stehen im Weg → $dest"
+        for c in "${conflicts[@]}"; do
+            note "  ~/$c"
+            run mkdir -p "$(dirname "$dest/$c")"
+            run mv -- "$HOME/$c" "$dest/$c"
+        done
+    else
+        note "Diese Dateien in ~ stehen den Links im Weg:"
+        printf '     ~/%s\n' "${conflicts[@]}"
+        if (( DRY )); then note "[probe] mit --move-conflicts würden sie nach ~/.dotfiles-backup/ verschoben"
+        else
+            note "Wegverschieben oder ./install.sh --move-conflicts (sichert nach ~/.dotfiles-backup/<Zeit>/)."
+            exit 1
+        fi
+    fi
+else
+    note "keine Konflikte"
+fi
+
+if ! command -v stow >/dev/null; then
+    run sudo pacman -S --needed --noconfirm stow
+fi
+if command -v stow >/dev/null && ! (( DRY && ${#conflicts[@]} )); then
+    stow --simulate --target="$HOME" "${STOW_PKGS[@]}"   # Gegenprobe von stow selbst, bricht bei Konflikten ab
+fi
+run stow --target="$HOME" "${STOW_PKGS[@]}"   # schon gesetzte Links bleiben, wie sie sind
 
 log "Secret-Check-Hook aktivieren"
-git -C "$REPO" config core.hooksPath hooks
+if [[ $(git -C "$REPO" config --get core.hooksPath || true) == hooks ]]; then note "schon aktiv"
+else run git -C "$REPO" config core.hooksPath hooks; fi
 
-if [[ " $* " == *" --system "* ]]; then
+# ── Systemdateien ─────────────────────────────────────────────────
+# Kopiert nur, was sich unterscheidet; die vorige Fassung bleibt als <datei>.vor-install liegen.
+put() {
+    local src=$1 dst=$SYSROOT$2
+    if [[ -f $dst ]] && cmp -s "$src" "$dst"; then note "unverändert: $2"; return; fi
+    [[ -e $dst ]] && note "aktualisiert: $2 (alte Fassung: $2.vor-install)" || note "neu: $2"
+    run sudo install -Dm644 -b -S .vor-install "$src" "$dst"
+}
+# Nur beim ersten Mal kopieren: Datei wird danach auf dem Rechner angepasst
+put_once() {
+    if [[ -e $SYSROOT$2 ]]; then note "vorhanden, bleibt: $2"; else put "$1" "$2"; fi
+}
+
+if (( SYSTEM )); then
     log "Systemdateien nach /etc (greetd/ReGreet, PAM, Timeshift)"
-    sudo install -Dm644 system/greetd/config.toml          /etc/greetd/config.toml
-    sudo install -Dm644 system/greetd/regreet.toml         /etc/greetd/regreet.toml
-    sudo install -Dm644 system/greetd/hyprland-greeter.lua /etc/greetd/hyprland-greeter.lua
-    sudo install -Dm644 system/pam.d/greetd                /etc/pam.d/greetd
-    sudo install -Dm644 system/timeshift/timeshift.json    /etc/timeshift/timeshift.json
-    sudo install -Dm644 system/pacman/pacman.conf          /etc/pacman.conf
-    sudo install -Dm644 system/reflector/reflector.conf    /etc/xdg/reflector/reflector.conf
-    sudo systemctl enable reflector.timer paccache.timer
-    sudo install -Dm644 system/tmpfiles/battery-thresholds.conf /etc/tmpfiles.d/battery-thresholds.conf
-    sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
-    sudo install -d -o "$USER" -g greeter -m 755 /var/lib/greeter-theme
-    echo "   ⚠ timeshift.json enthält die UUID der alten Root-Partition → in Timeshift neu wählen"
-    sudo systemctl enable greetd.service
-    systemctl --user enable --now ssh-agent.socket
-    systemctl --user enable session-save.timer   # offene Programme merken (session)
-    systemctl --user enable hyprlog-mirror.service   # Hyprland-Protokoll übersteht Abstürze (~/.logs/hyprland)
-    systemctl --user enable wallthemes-auto.timer   # Hell/Dunkel nach Sonnenstand (wallthemes auto)
-    systemctl --user enable nightlight.timer        # Nachtlicht nach Sonnenstand (hyprsunset)
-    systemctl --user enable backup.timer   # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
+    put system/greetd/config.toml          /etc/greetd/config.toml
+    put system/greetd/regreet.toml         /etc/greetd/regreet.toml
+    put system/greetd/hyprland-greeter.lua /etc/greetd/hyprland-greeter.lua
+    put system/pam.d/greetd                /etc/pam.d/greetd
+    put system/pacman/pacman.conf          /etc/pacman.conf
+    put system/reflector/reflector.conf    /etc/xdg/reflector/reflector.conf
+    put system/tmpfiles/battery-thresholds.conf /etc/tmpfiles.d/battery-thresholds.conf
+    # timeshift.json enthält die UUID der alten Root-Partition; nach der Auswahl in Timeshift nicht wieder überschreiben
+    if [[ ! -e $SYSROOT/etc/timeshift/timeshift.json ]]; then
+        put system/timeshift/timeshift.json /etc/timeshift/timeshift.json
+        note "⚠ timeshift.json enthält die UUID der alten Root-Partition → in Timeshift neu wählen"
+    else
+        note "vorhanden, bleibt: /etc/timeshift/timeshift.json (Partition ist auf diesem Rechner gewählt)"
+    fi
+    run sudo systemctl enable reflector.timer paccache.timer
+    run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
+    run sudo install -d -o "$USER" -g greeter -m 755 "$SYSROOT/var/lib/greeter-theme"
+    run sudo systemctl enable greetd.service
+    run systemctl --user enable --now ssh-agent.socket
+    run systemctl --user enable session-save.timer   # offene Programme merken (session)
+    run systemctl --user enable hyprlog-mirror.service   # Hyprland-Protokoll übersteht Abstürze (~/.logs/hyprland)
+    run systemctl --user enable wallthemes-auto.timer   # Hell/Dunkel nach Sonnenstand (wallthemes auto)
+    run systemctl --user enable nightlight.timer        # Nachtlicht nach Sonnenstand (hyprsunset)
+    run systemctl --user enable backup.timer   # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
+    run systemctl --user enable backup-verify.timer   # monatlich: Backup probeweise wiederherstellen (backup verify)
+    run systemctl --user enable dotdoctor-watch.timer  # neue Probleme (Backup zu alt, Dienste gescheitert) melden
 fi
 
-log "Start-Farbschema erzeugen (bis ein Wallpaper gewählt wird)"
-matugen color hex "#ff6a00" >/dev/null 2>&1 || echo "   matugen noch nicht installiert – später: matugen color hex '#ff6a00'"
+# ── Farbschema ────────────────────────────────────────────────────
+log "Start-Farbschema (bis ein Wallpaper gewählt wird)"
+if [[ -e $HOME/.config/quickshell/colors.json ]]; then
+    note "schon vorhanden – bleibt (neues Wallpaper: SUPER+W)"
+elif ! command -v matugen >/dev/null; then
+    note "matugen noch nicht installiert – später: matugen color hex '#ff6a00'"
+elif (( DRY )); then
+    note "[probe] matugen color hex '#ff6a00'"
+else
+    matugen color hex "#ff6a00" >/dev/null 2>&1 || note "matugen fehlgeschlagen – später: matugen color hex '#ff6a00'"
+fi
 
-log "Fertig. Neu einloggen. Wallpaper: SUPER+W"
+if (( DRY )); then log "Probelauf beendet – nichts geändert."
+else log "Fertig. Neu einloggen. Wallpaper: SUPER+W"; fi

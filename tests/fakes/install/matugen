@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# matugen-Attrappe: protokolliert und legt ~/.config/quickshell/colors.json an (wie das echte Template).
+printf '%s\n' "$*" >> "$HOME/matugen.log"
+mkdir -p "$HOME/.config/quickshell" && echo '{}' > "$HOME/.config/quickshell/colors.json"

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# journalctl-Attrappe: gibt $FAKE_JOURNAL aus.
+printf '%s\n' "${FAKE_JOURNAL:-}"

@@ -1,0 +1,12 @@
+[Unit]
+Description=Backup prüfen (restic check + Stichproben-Wiederherstellung)
+OnFailure=notify-failure@%n.service
+# nur am Netzteil – lädt einen Teil des Repositorys herunter
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/backup verify
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle

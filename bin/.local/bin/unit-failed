@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Meldet einen fehlgeschlagenen systemd-User-Dienst per Benachrichtigung (mit den letzten Log-Zeilen).
+# Wird über OnFailure=notify-failure@%n.service von allen eigenen Diensten aufgerufen:
+#   unit-failed <unit>      z. B. unit-failed backup.service
+set -uo pipefail
+LOG_TOOL=unit-failed source "$HOME/.config/scripts/log.sh"
+
+unit="${1:?unit-failed <unit>}"
+desc=$(systemctl --user show -P Description "$unit" 2>/dev/null)
+[[ -n $desc ]] || desc="$unit"
+# letzte Zeilen des fehlgeschlagenen Laufs (stderr der Skripte landet im Journal)
+tail=$(journalctl --user -u "$unit" -n 4 -o cat --no-pager 2>/dev/null | cut -c1-160)
+
+log_error "$unit fehlgeschlagen: ${tail//$'\n'/ | }"
+notify-send -u critical -a systemd -i dialog-error "Fehlgeschlagen: $desc" \
+    "${tail:-keine Log-Zeilen}"$'\n'"journalctl --user -u $unit" 2>/dev/null || true

@@ -1,5 +1,6 @@
 [Unit]
 Description=Verschlüsseltes Backup von ~ (restic)
+OnFailure=notify-failure@%n.service
 # nur am Netzteil – unterwegs nicht den Akku leersaugen
 ConditionACPower=true
 
