@@ -139,6 +139,31 @@ def apply(cfg: dict) -> int:
     return 1 if errors else 0
 
 
+def section_span(text: str, header: str) -> tuple[int, int, int] | None:
+    """(Anfang Kopfzeile, Anfang Inhalt, Ende) des Abschnitts [header].
+
+    Kommentare und Leerzeilen direkt vor dem nächsten Abschnitt gehören zu diesem
+    (z. B. „# ── Templates …“) und bleiben beim Ersetzen erhalten."""
+    m = re.search(rf'(?ms)^\[{re.escape(header)}\][ \t]*(?:#[^\n]*)?\n(.*?)(?=^\[|\Z)', text)
+    if not m:
+        return None
+    end = m.end(1)
+    for line in reversed(m.group(1).splitlines(keepends=True)):
+        if line.strip() and not line.lstrip().startswith("#"):
+            break
+        end -= len(line)
+    return m.start(), m.start(1), end
+
+
+def number(v: str, lo: float, hi: float) -> str:
+    """Zahl begrenzen und ohne „.0“ ausgeben; ValueError bei Unsinn (auch nan/inf)."""
+    f = float(v)
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError(v)
+    f = max(lo, min(hi, f))
+    return str(int(f)) if f == int(f) else str(f)
+
+
 def use(name: str) -> int:
     text = CONFIG.read_text()
     if name not in tomllib.loads(text).get("profiles", {}):
@@ -153,17 +178,21 @@ def use(name: str) -> int:
 
 def size(ui: str, mono: str) -> int:
     """Ändert ui_size/mono_size im Abschnitt des aktiven Profils, der Rest der Datei bleibt."""
-    ui_v, mono_v = (max(7.0, min(20.0, float(x))) for x in (ui, mono))
-    fmt = lambda v: str(int(v)) if v == int(v) else str(v)
+    try:
+        ui_v, mono_v = (number(x, 7.0, 20.0) for x in (ui, mono))
+    except ValueError:
+        print(f"fontgen: ungültige Größe '{ui}' / '{mono}' (Zahl in pt erwartet)", file=sys.stderr)
+        return 2
     text = CONFIG.read_text()
     name = tomllib.loads(text).get("profile")
-    m = re.search(rf'(?ms)^\[profiles\.{re.escape(name)}\]\n(.*?)(?=^\[|\Z)', text)
-    if not m:
+    span = section_span(text, f"profiles.{name}") if isinstance(name, str) else None
+    if not span:
         print(f"fontgen: Profil '{name}' nicht gefunden", file=sys.stderr)
         return 1
-    body = re.sub(r'(?m)^(ui_size\s*=\s*)\S+', rf'\g<1>{fmt(ui_v)}', m.group(1))
-    body = re.sub(r'(?m)^(mono_size\s*=\s*)\S+', rf'\g<1>{fmt(mono_v)}', body)
-    text = text[:m.start(1)] + body + text[m.end(1):]
+    _, start, end = span
+    body = re.sub(r'(?m)^(ui_size\s*=\s*)\S+', rf'\g<1>{ui_v}', text[start:end])
+    body = re.sub(r'(?m)^(mono_size\s*=\s*)\S+', rf'\g<1>{mono_v}', body)
+    text = text[:start] + body + text[end:]
     CONFIG.write_text(text)
     return apply(tomllib.loads(text))
 
@@ -173,17 +202,21 @@ def define(name: str, ui: str, mono: str, accent: str, ui_size: str, mono_size: 
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", name):
         print(f"fontgen: ungültiger Profilname '{name}'", file=sys.stderr)
         return 2
-    fmt = lambda v: (lambda f: str(int(f)) if f == int(f) else str(f))(max(6.0, min(24.0, float(v))))
+    try:
+        sizes = [number(v, 6.0, 24.0) for v in (ui_size, mono_size)]
+    except ValueError:
+        print(f"fontgen: ungültige Größe '{ui_size}' / '{mono_size}' (Zahl in pt erwartet)", file=sys.stderr)
+        return 2
     q = lambda v: json.dumps(v, ensure_ascii=False)        # TOML-Strings = JSON-Strings
     block = (f"[profiles.{name}]\nui        = {q(ui)}\nmono      = {q(mono)}\naccent    = {q(accent)}\n"
-             f"ui_size   = {fmt(ui_size)}\nmono_size = {fmt(mono_size)}\n\n")
+             f"ui_size   = {sizes[0]}\nmono_size = {sizes[1]}\n")
     text = CONFIG.read_text()
-    m = re.search(rf'(?ms)^\[profiles\.{re.escape(name)}\]\n.*?(?=^\[|\Z)', text)
-    if m:
-        text = text[:m.start()] + block + text[m.end():]
+    span = section_span(text, f"profiles.{name}")
+    if span:    # Kommentare/Leerzeilen vor dem nächsten Abschnitt bleiben stehen
+        text = text[:span[0]] + block + text[span[2]:]
     else:   # vor den Templates einfügen, sonst ans Ende
         t = re.search(r'(?m)^# ── Templates|^\[templates\.', text)
-        text = text[:t.start()] + block + text[t.start():] if t else text.rstrip() + "\n\n" + block
+        text = text[:t.start()] + block + "\n" + text[t.start():] if t else text.rstrip() + "\n\n" + block
     tomllib.loads(text)                                     # bleibt gültiges TOML?
     CONFIG.write_text(text)
     return use(name)
