@@ -538,10 +538,19 @@ def recolor() -> int:
     return apply(img, refresh=False, set_wall=False)
 
 
+def contrast(value: str) -> float | None:
+    """Kontrast auf -1…1 begrenzt; None bei Unsinn (auch nan/inf)."""
+    try:
+        f = float(value)
+    except ValueError:
+        return None
+    return max(-1.0, min(1.0, f)) if math.isfinite(f) else None
+
+
 def set_option(key: str, value: str) -> int:
     allowed = {"scheme": SCHEMES, "mode": ["dark", "light"], "source": SOURCES}
-    if key == "contrast":
-        val = max(-1.0, min(1.0, float(value)))
+    if key == "contrast" and contrast(value) is not None:
+        val = contrast(value)
     elif key in allowed and value in allowed[key]:
         val = value
     else:
@@ -552,6 +561,9 @@ def set_option(key: str, value: str) -> int:
 
 
 def pick(value: str) -> int:
+    if value != "auto" and not re.fullmatch(r"-?\d+", value):
+        print(f"wallthemes: pick erwartet 0-3 oder auto, nicht {value}", file=sys.stderr)
+        return 2
     img = current_image()
     if not img:
         return 1
@@ -615,11 +627,14 @@ def studio_options(image: Path, argv: list[str]) -> int:
     if "scheme" in opts and opts["scheme"] not in SCHEMES or "mode" in opts and opts["mode"] not in ("dark", "light"):
         log("ERROR", f"ungültig: scheme={opts.get('scheme')} mode={opts.get('mode')}")
         return 2
+    if "contrast" in opts and contrast(opts["contrast"]) is None:
+        log("ERROR", f"--contrast erwartet eine Zahl von -1 bis 1, nicht {opts['contrast']}")
+        return 2
     for key in ("scheme", "mode"):
         if key in opts:
             edit_rules("matugen", key, opts[key])
     if "contrast" in opts:
-        edit_rules("matugen", "contrast", max(-1.0, min(1.0, float(opts["contrast"]))))
+        edit_rules("matugen", "contrast", contrast(opts["contrast"]))
     edit_rules("pick", image.name, opts["color"].lower())
     edit_rules("override", image.name, json.dumps(over, sort_keys=True) if over else None)
     return 0
