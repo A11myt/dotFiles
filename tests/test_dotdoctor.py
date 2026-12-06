@@ -128,6 +128,49 @@ class BackupFindings(unittest.TestCase):
         self.assertEqual(dotdoctor.RESULTS[0]["state"], "fail")
 
 
+class QtctFindings(unittest.TestCase):
+    """qt5ct/qt6ct: color_scheme_path ist absolut und muss unter dem aktuellen $HOME liegen."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+
+    def conf(self, name: str, scheme: str | None, create: bool = True) -> None:
+        p = self.home / f".config/{name}/{name}.conf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("[Appearance]\n" + (f"color_scheme_path={scheme}\n" if scheme else "") + "style=Fusion\n")
+        if scheme and create and Path(scheme).is_relative_to(self.home):
+            Path(scheme).parent.mkdir(parents=True, exist_ok=True)
+            Path(scheme).write_text("[ColorScheme]")
+
+    def states(self) -> list[tuple[str, str]]:
+        return [(s, m) for s, m, _ in dotdoctor.qtct_findings(self.home)]
+
+    def test_beide_ok(self):
+        for n in ("qt5ct", "qt6ct"):
+            self.conf(n, f"{self.home}/.config/{n}/colors/matugen.conf")
+        self.assertEqual([s for s, _ in self.states()], ["ok", "ok"])
+
+    def test_fremder_benutzer_ist_fehler(self):
+        self.conf("qt5ct", "/home/jason/.config/qt5ct/colors/matugen.conf")
+        self.conf("qt6ct", f"{self.home}/.config/qt6ct/colors/matugen.conf")
+        found = dotdoctor.qtct_findings(self.home)
+        self.assertEqual(found[0][0], "fail")
+        self.assertIn("/home/jason", found[0][2])
+        self.assertEqual(found[1][0], "ok")
+
+    def test_schema_noch_nicht_gerendert_und_config_fehlt(self):
+        self.conf("qt5ct", f"{self.home}/.config/qt5ct/colors/matugen.conf", create=False)
+        self.assertEqual(self.states(), [("warn", "qt5ct: Farbschema fehlt (Matugen noch nicht gelaufen?)"),
+                                         ("warn", "qt6ct.conf fehlt")])
+
+    def test_ohne_color_scheme_path(self):
+        self.conf("qt5ct", None)
+        self.conf("qt6ct", None)
+        self.assertEqual({s for s, _ in self.states()}, {"warn"})
+
+
 class FakeHome(unittest.TestCase):
     """Wegwerf-$HOME für die check_*-Funktionen: Pfade und sh() von dotdoctor umbiegen, Befunde einsammeln."""
 

@@ -269,6 +269,8 @@ def check_toolkits() -> None:
     if not shutil.which("qt6ct"):
         report("warn", "qt6ct nicht installiert → Qt-Apps ohne Matugen-Farben")
     else:
+        for state, msg, detail in qtct_findings(HOME):
+            report(state, msg, detail)
         env = ""
         rc, pid = sh("pgrep -n -u $USER -x alacritty || pgrep -n -u $USER -x qs")
         if pid.strip():
@@ -282,6 +284,28 @@ def check_toolkits() -> None:
             report("warn", "QT_QPA_PLATFORMTHEME=qt6ct: Qt5-Apps bleiben ungethemt (qt5ct setzen)")
         else:
             report("warn", "QT_QPA_PLATFORMTHEME fehlt in der Session (neu anmelden?)")
+
+
+def qtct_findings(home: Path) -> list[tuple[str, str, str]]:
+    """qt5ct/qt6ct lösen ~ nicht auf: color_scheme_path ist absolut und muss zum aktuellen $HOME passen."""
+    out = []
+    for name in ("qt5ct", "qt6ct"):
+        conf = home / f".config/{name}/{name}.conf"
+        if not conf.exists():
+            out.append(("warn", f"{name}.conf fehlt", str(conf)))
+            continue
+        m = re.search(r"^color_scheme_path=(.*)$", conf.read_text(errors="replace"), re.M)
+        path = Path(m.group(1).strip()) if m else None
+        if path is None:
+            out.append(("warn", f"{name}: kein color_scheme_path gesetzt", ""))
+        elif not path.is_relative_to(home):
+            out.append(("fail", f"{name}: color_scheme_path zeigt außerhalb von $HOME",
+                        f"{path} – anderer Benutzername? Pfad in qt/.config/{name}/{name}.conf anpassen"))
+        elif not path.exists():
+            out.append(("warn", f"{name}: Farbschema fehlt (Matugen noch nicht gelaufen?)", str(path)))
+        else:
+            out.append(("ok", f"{name}: Matugen-Farbschema gefunden", ""))
+    return out
 
 
 # ── Dotfiles / Stow ────────────────────────────────────────────────────────
