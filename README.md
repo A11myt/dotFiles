@@ -17,7 +17,7 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `alacritty` | `~/.config/…` | Terminal |
 | `nvim` | `~/.config/nvim` | AstroNvim v5 |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
-| `gtk`, `qt` | `~/.config/…` | GTK-3/4- und Qt-5/6-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
+| `gtk` | `~/.config/…` | GTK-3/4-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
 | `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer` |
 | `pacman` | `~/.config/pacman` | `makepkg.conf`: keine `-debug`-Pakete bei AUR-Builds |
 | `zsh`, `git` | `~` | Shell, Git |
@@ -30,6 +30,7 @@ Nicht gestowt:
 | Ordner | Zweck |
 |---|---|
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
+| `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |

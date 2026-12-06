@@ -1,12 +1,14 @@
 # dotFiles – Hinweise für Claude
 
 Arch-Linux-Dotfiles (Hyprland mit Lua-Config, Quickshell/QML, Matugen, fontgen), verwaltet mit GNU stow.
-Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/` ist ein stow-Paket und muss in
+Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/`, `home-templates/` ist ein stow-Paket und muss in
 `STOW_PKGS` in `install.sh` stehen (prüft `./check.sh`). Details: `README.md`.
 
 - Repo ist **öffentlich**: keine Kalender-Adressen, Mail-Daten, Tokens. `hooks/pre-commit` blockiert Typisches.
 - Von Matugen/fontgen generierte Dateien sind in `.gitignore` – nicht committen.
 - `matugen/.config/matugen/templates/` enthält `{{platzhalter}}` und ist erst nach dem Rendern gültig.
+- Formate ohne `~`-Auflösung (qt5ct/qt6ct, Timeshift) nutzen `@HOME@`; `install.sh` ersetzt es (`home-templates/` wird
+  nur angelegt, wenn die Datei fehlt – fontgen und qt5ct schreiben danach hinein).
 - Hyprland-Lua nutzt die globale `hl`-API (siehe `.luacheckrc`).
 
 ## Verify

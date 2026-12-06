@@ -31,9 +31,10 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
    cd ~/Workspace/Github/dotfiles
    ```
    Der Pfad ist nur eine Empfehlung: `dotdoctor` findet das Repo über seinen eigenen stow-Link, die Configs nutzen
-   `~` statt fester Pfade (`./check.sh` passt darauf auf). Ausnahme bei **anderem Benutzernamen als `jason`**:
-   `qt/.config/qt5ct/qt5ct.conf`, `qt6ct.conf` und `system/timeshift/timeshift.json` enthalten `/home/jason`,
-   weil diese Formate `~` nicht auflösen – dort anpassen (`dotdoctor` meldet es für Qt).
+   `~` statt fester Pfade (`./check.sh` passt darauf auf). Formate, die `~` nicht auflösen (qt5ct/qt6ct, Timeshift),
+   liegen mit `@HOME@` im Repo; `install.sh` setzt das echte `$HOME` ein – ein anderer Benutzername als `jason`
+   geht also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines anderen Benutzers,
+   meldet `dotdoctor` das; Datei löschen und `./install.sh` erneut ausführen.
 3. **Alles installieren**:
    ```bash
    ./install.sh --packages --system
