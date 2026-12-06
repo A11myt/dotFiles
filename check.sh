@@ -86,6 +86,15 @@ if have stow; then
     rm -rf "$tmp_home"
 else skip "stow nicht installiert"; fi
 
+# ── Keine festen Home-Pfade (Repo soll auch unter anderem Benutzer laufen) ──
+# Ausnahmen: Formate ohne ~-Auflösung (qt5ct/qt6ct, Timeshift-JSON) – dotdoctor prüft qt*ct zur Laufzeit –
+# und Beispieltext im generierten p10k-Config.
+HOME_OK='^(qt/\.config/qt[56]ct/qt[56]ct\.conf|system/timeshift/timeshift\.json|zsh/\.p10k\.zsh)$'
+mapfile -t fixed < <(git ls-files -z | xargs -0 grep -lIE '/home/[a-z_][a-z0-9_-]*/' 2>/dev/null \
+    | grep -vE "$HOME_OK" | grep -vE '^(tests/|check\.sh$)')
+if (( ${#fixed[@]} == 0 )); then ok "keine festen /home/<user>-Pfade"
+else bad "feste /home/<user>-Pfade (~ oder \$HOME nutzen): ${fixed[*]}"; fi
+
 # ── pre-commit-Hook: erkennt Secrets, lässt Harmloses durch ───────
 tmp=$(mktemp -d)
 (
