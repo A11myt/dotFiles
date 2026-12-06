@@ -11,6 +11,7 @@ Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nic
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import json
@@ -21,7 +22,15 @@ from datetime import datetime
 from pathlib import Path
 
 HOME = Path.home()
-DOTFILES = HOME / "Workspace/Github/dotfiles"
+
+
+def _find_dotfiles() -> Path:
+    """Repo, aus dem dotdoctor verlinkt ist (stow-Symlink auflösen); sonst der dokumentierte Standardpfad."""
+    repo = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/dotdoctor
+    return repo if (repo / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+
+
+DOTFILES = _find_dotfiles()
 MATUGEN_CFG = HOME / ".config/matugen/config.toml"
 WALLTHEMES = HOME / ".local/share/wallthemes"
 CURRENT_WALL = HOME / ".cache/wallpaper-picker/current"
@@ -76,6 +85,9 @@ def check_matugen() -> None:
     if CURRENT_WALL.exists():
         cache = WALLTHEMES / CURRENT_WALL.resolve().name / "files"
     for name, t in templates.items():
+        if not isinstance(t, dict) or "input_path" not in t or "output_path" not in t:
+            missing_in.append(f"{name}: input_path/output_path fehlt in config.toml")
+            continue
         src, dest = expand(t["input_path"]), expand(t["output_path"])
         if not src.exists():
             missing_in.append(f"{name}: {src}")
@@ -107,7 +119,7 @@ def check_matugen() -> None:
     else:
         report("ok", f"Ausgaben passen zum aktuellen Wallpaper ({CURRENT_WALL.resolve().name})")
 
-    hooks = [t["post_hook"] for t in templates.values() if "post_hook" in t]
+    hooks = [t["post_hook"] for t in templates.values() if isinstance(t, dict) and "post_hook" in t]
     unknown = [h for h in hooks if re.search(r"\{\{\s*(?!mode|image)\w", h)]
     if unknown:
         report("warn", "Hook mit Platzhalter, den wallthemes nicht ersetzt", "\n".join(unknown))
@@ -274,19 +286,19 @@ def check_dotfiles() -> None:
         report("fail", "STOW_PKGS in install.sh nicht gefunden")
         return
     pkgs = m.group(1).split()
-    rc, out = sh(f"cd {DOTFILES} && stow --no --verbose=1 --target=$HOME {' '.join(pkgs)} 2>&1")
+    rc, out = sh(f"cd {shlex.quote(str(DOTFILES))} && stow --no --verbose=1 --target=\"$HOME\" {' '.join(pkgs)} 2>&1")
     conflicts = [l for l in out.splitlines() if "conflict" in l.lower() or "existing target" in l]
     report("fail" if rc or conflicts else "ok",
            f"stow: {len(pkgs)} Pakete sauber verlinkt" if not (rc or conflicts) else "stow meldet Konflikte",
            "\n".join(conflicts) or (out if rc else ""))
 
-    broken = [str(p) for p in (HOME / ".config").iterdir() if p.is_symlink() and not p.exists()]
-    broken += [str(p) for p in (HOME / ".local/bin").iterdir() if p.is_symlink() and not p.exists()]
+    broken = [str(p) for d in (HOME / ".config", HOME / ".local/bin") if d.is_dir()
+              for p in sorted(d.iterdir()) if p.is_symlink() and not p.exists()]
     report("warn" if broken else "ok",
            "keine kaputten Symlinks in ~/.config, ~/.local/bin" if not broken else "kaputte Symlinks",
            "\n".join(broken))
 
-    rc, out = sh(f"git -C {DOTFILES} status --porcelain")
+    rc, out = sh(f"git -C {shlex.quote(str(DOTFILES))} status --porcelain")
     n = len(out.splitlines()) if out else 0
     report("warn" if n else "ok", "Dotfiles-Repo sauber" if not n else f"{n} uncommittete Änderungen im Repo")
 
