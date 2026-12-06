@@ -34,6 +34,11 @@ DOTFILES = _find_dotfiles()
 MATUGEN_CFG = HOME / ".config/matugen/config.toml"
 WALLTHEMES = HOME / ".local/share/wallthemes"
 CURRENT_WALL = HOME / ".cache/wallpaper-picker/current"
+# Systempfade als Konstanten, damit die Tests sie auf ein Wegwerf-Verzeichnis umbiegen können
+PROC = Path("/proc")
+MODULES = Path("/usr/lib/modules")
+ACPI_IRQS = Path("/sys/firmware/acpi/interrupts")
+POWER_SUPPLY = Path("/sys/class/power_supply")
 
 C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m✗\033[0m"}
 failures = 0
@@ -163,7 +168,7 @@ def check_hyprland() -> None:
     rc, pid = sh("pgrep -x Hyprland")
     if pid.strip():
         try:
-            args = Path(f"/proc/{pid.split()[0]}/cmdline").read_text().split("\0")
+            args = (PROC / pid.split()[0] / "cmdline").read_text().split("\0")
             safe = "--safe-mode" in args
             report("fail" if safe else "ok",
                    "Hyprland läuft im Safe Mode (letzter Start abgestürzt)" if safe
@@ -180,7 +185,7 @@ def check_hyprland() -> None:
         for _ in range(20):
             if probe.exists() and probe.read_text().strip():
                 break
-            subprocess.run(["sleep", "0.1"])
+            time.sleep(0.1)
         found = probe.exists() and probe.read_text().strip()
         probe.unlink(missing_ok=True)
         report("ok" if found else "warn",
@@ -201,7 +206,9 @@ def check_hyprland() -> None:
                else f"Quickshell meldet {len(errs)} Fehler im Log", "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", e)[:160] for e in errs[-3:]))
 
     lua = HOME / ".config/hypr/themes/matugen.lua"
-    if shutil.which("lua"):
+    if shutil.which("lua") and not lua.exists():
+        report("fail", "themes/matugen.lua fehlt → matugen neu laufen lassen (wallthemes)")
+    elif shutil.which("lua"):
         rc, out = sh(f"lua -e 'dofile(\"{lua}\")'")
         report("ok" if rc == 0 else "fail", "themes/matugen.lua lädt" if rc == 0
                else "themes/matugen.lua fehlerhaft", "" if rc == 0 else out)
@@ -306,32 +313,33 @@ def check_dotfiles() -> None:
 # ── System ─────────────────────────────────────────────────────────────────
 def check_system(updates: bool) -> None:
     section("System")
-    rc, out = sh("uname -r; pacman -Q linux")
-    lines = out.splitlines()
-    if len(lines) == 2:
-        running = lines[0].replace("-arch", ".arch")
-        installed = lines[1].split()[1]
-        report("ok" if running == installed else "warn",
-               f"Kernel {lines[0]}" if running == installed
-               else f"Neustart nötig: läuft {lines[0]}, installiert {installed}")
+    # Ein Kernel-Update löscht /usr/lib/modules/<alte Version>; fehlt das vmlinuz des laufenden
+    # Kernels, ist ein Neustart fällig. Klappt für linux, linux-lts, linux-zen usw. gleichermaßen.
+    running = os.uname().release
+    installed = sorted(d.name for d in MODULES.iterdir() if (d / "vmlinuz").exists()) if MODULES.is_dir() else []
+    if installed:       # sonst kein Arch-Layout (vmlinuz nur in /boot) → nichts Verlässliches zu sagen
+        if running in installed:
+            report("ok", f"Kernel {running}")
+        else:
+            report("warn", f"Neustart nötig: läuft {running}, installiert {', '.join(installed)}")
 
     # ACPI-Interrupt-Sturm (ThinkPad T470: gpe69) frisst dauerhaft einen CPU-Thread
-    gpes = Path("/sys/firmware/acpi/interrupts")
+    gpes = ACPI_IRQS          # Zähler pro GPE, eine Sekunde Abstand
     if gpes.exists():
         def counts() -> dict[str, int]:
             return {f.name: int(f.read_text().split()[0]) for f in gpes.glob("gpe[0-9A-Fa-f]*")}
         before = counts()
-        subprocess.run(["sleep", "1"])
+        time.sleep(1)
         busy = [f"{n}: {c - before.get(n, c)}/s" for n, c in counts().items() if c - before.get(n, c) > 100]
         report("warn" if busy else "ok", "kein ACPI-Interrupt-Sturm" if not busy
                else "ACPI-Interrupt-Sturm (kostet dauerhaft CPU) → acpi_mask_gpe=0x.. als Kernel-Parameter",
                "\n".join(busy))
 
     # Akku-Ladegrenzen (ThinkPad): 100 % Dauerladung altert den Akku am stärksten
-    bats = sorted(Path("/sys/class/power_supply").glob("BAT*"))
-    if bats:
-        ends = {b.name: (b / "charge_control_end_threshold").read_text().strip()
-                for b in bats if (b / "charge_control_end_threshold").exists()}
+    bats = sorted(POWER_SUPPLY.glob("BAT*"))
+    ends = {b.name: (b / "charge_control_end_threshold").read_text().strip()
+            for b in bats if (b / "charge_control_end_threshold").exists()}
+    if ends:            # ohne Ladegrenzen-Datei (kein ThinkPad o. Ä.) gibt es nichts zu prüfen
         full = [n for n, e in ends.items() if e == "100"]
         report("warn" if full else "ok",
                "Akku-Ladegrenzen gesetzt (" + ", ".join(f"{n} bis {e} %" for n, e in ends.items()) + ")" if not full
@@ -343,6 +351,7 @@ def check_system(updates: bool) -> None:
     report("warn" if out else "ok", "keine .pacnew-Dateien" if not out else ".pacnew-Dateien prüfen", out)
 
     rc, out = sh("pacman -Qdtq")
+    out = out if rc == 0 else ""      # rc 1 = keine Waisen; sonst wäre die Fehlermeldung die „Paketliste“
     report("warn" if out else "ok", "keine verwaisten Pakete" if not out
            else f"verwaiste Pakete: {' '.join(out.split())}")
 
