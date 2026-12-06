@@ -1,7 +1,8 @@
 [config]
 
 [config.wallpaper]
-command = '/home/jason/.config/matugen/wallpaper.sh {{ image }}'
+# Läuft über sh -c; Matugen ersetzt ~/ selbst durch das Home-Verzeichnis.
+command = '~/.config/matugen/wallpaper.sh {{ image }}'
 set = true
 
 [templates.alacritty]

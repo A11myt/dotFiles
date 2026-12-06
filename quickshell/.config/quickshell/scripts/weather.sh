@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck source=/home/jason/.config/scripts/log.sh
+# shellcheck source=/dev/null  # log.sh liegt nach stow in ~/.config/scripts/
 source "$HOME/.config/scripts/log.sh"
 
 LAT="49.66"
