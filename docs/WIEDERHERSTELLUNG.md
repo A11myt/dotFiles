@@ -30,7 +30,8 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
    git clone https://github.com/A11myt/dotFiles.git ~/Workspace/Github/dotfiles
    cd ~/Workspace/Github/dotfiles
    ```
-   Der Pfad ist wichtig: `dotdoctor` erwartet das Repo unter `~/Workspace/Github/dotfiles`.
+   Der Pfad ist empfohlen: `dotdoctor` findet das Repo zwar über seinen eigenen stow-Link, aber einzelne Configs
+   (z. B. `system/reflector`) verweisen noch auf `~/Workspace/Github/dotfiles`.
 3. **Alles installieren**:
    ```bash
    ./install.sh --packages --system
