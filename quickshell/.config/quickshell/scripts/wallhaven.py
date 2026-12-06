@@ -36,14 +36,14 @@ def search(query: str, page: int) -> int:
         params.update(q=query.strip(), sorting="relevance")
     else:
         params.update(sorting="toplist", topRange="1M")
-    try:
+    try:   # auch unerwartete Antworten (z. B. Fehler-JSON ohne „meta“) als JSON-Fehler melden
         d = json.loads(get(API + "?" + urllib.parse.urlencode(params)))
+        items = [{"id": x["id"], "thumb": x["thumbs"]["small"], "full": x["path"], "res": x["resolution"],
+                  "size": x["file_size"]} for x in d.get("data", [])]
+        out = {"items": items, "page": d["meta"]["current_page"], "lastPage": d["meta"]["last_page"]}
     except Exception as e:
-        print(json.dumps({"items": [], "error": type(e).__name__}))
-        return 0
-    items = [{"id": x["id"], "thumb": x["thumbs"]["small"], "full": x["path"], "res": x["resolution"],
-              "size": x["file_size"]} for x in d.get("data", [])]
-    print(json.dumps({"items": items, "page": d["meta"]["current_page"], "lastPage": d["meta"]["last_page"]}))
+        out = {"items": [], "error": type(e).__name__}
+    print(json.dumps(out))
     return 0
 
 
@@ -52,9 +52,10 @@ def download(wid: str, url: str) -> int:
         print("ungültige Angabe", file=sys.stderr)
         return 2
     DEST.mkdir(parents=True, exist_ok=True)
-    for f in DEST.glob(f"wallhaven-{wid}.*"):      # schon da
-        print(f)
-        return 0
+    for f in DEST.glob(f"wallhaven-{wid}.*"):      # schon da (Reste abgebrochener Downloads zählen nicht)
+        if f.suffix in MAGIC.values():
+            print(f)
+            return 0
     data = get(url, timeout=60)
     ext = next((e for m, e in MAGIC.items() if data.startswith(m)), None)
     if not ext or (ext == ".webp" and data[8:12] != b"WEBP"):
@@ -71,7 +72,8 @@ def download(wid: str, url: str) -> int:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "search":
-        sys.exit(search(sys.argv[2] if len(sys.argv) > 2 else "", int(sys.argv[3]) if len(sys.argv) > 3 else 1))
+        page = sys.argv[3] if len(sys.argv) > 3 else "1"
+        sys.exit(search(sys.argv[2] if len(sys.argv) > 2 else "", int(page) if page.isdigit() and int(page) > 0 else 1))
     if cmd == "get" and len(sys.argv) == 4:
         sys.exit(download(sys.argv[2], sys.argv[3]))
     print(__doc__.strip(), file=sys.stderr)

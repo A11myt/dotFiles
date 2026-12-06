@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -38,21 +39,40 @@ def get(url: str, headers: dict | None = None, data: bytes | None = None, timeou
         return r.read().decode()
 
 
+def app_token(cid: str, csec: str, fresh: bool = False) -> str:
+    """App-Token aus dem Cache (noch > 60 s gültig) oder neu von Twitch."""
+    if not fresh:
+        try:
+            t = json.loads(TOKEN.read_text())
+            if t.get("expires", 0) > time.time() + 60:
+                return t["token"]
+        except (OSError, ValueError, KeyError):
+            pass   # fehlt oder kaputt → neu holen
+    body = urllib.parse.urlencode({"client_id": cid, "client_secret": csec, "grant_type": "client_credentials"}).encode()
+    t = json.loads(get("https://id.twitch.tv/oauth2/token", data=body))
+    TOKEN.parent.mkdir(parents=True, exist_ok=True)
+    TOKEN.write_text(json.dumps({"token": t["access_token"], "expires": time.time() + t["expires_in"]}))
+    TOKEN.chmod(0o600)
+    return t["access_token"]
+
+
 def helix(channels: list[str], cid: str, csec: str) -> list[dict]:
-    tok = None
-    if TOKEN.exists():
-        t = json.loads(TOKEN.read_text())
-        if t.get("expires", 0) > time.time() + 60:
-            tok = t["token"]
-    if not tok:
-        body = urllib.parse.urlencode({"client_id": cid, "client_secret": csec, "grant_type": "client_credentials"}).encode()
-        t = json.loads(get("https://id.twitch.tv/oauth2/token", data=body))
-        tok = t["access_token"]
-        TOKEN.parent.mkdir(parents=True, exist_ok=True)
-        TOKEN.write_text(json.dumps({"token": tok, "expires": time.time() + t["expires_in"]}))
-        TOKEN.chmod(0o600)
-    q = "&".join("user_login=" + urllib.parse.quote(c) for c in channels[:100])
-    live = json.loads(get("https://api.twitch.tv/helix/streams?" + q, {"Client-Id": cid, "Authorization": "Bearer " + tok}))["data"]
+    if not channels:   # ohne user_login liefert /streams die Top-Streams – unnötige Anfrage
+        return []
+    tok = app_token(cid, csec)
+    live = []
+    for i in range(0, len(channels), 100):   # Helix nimmt höchstens 100 Kanäle pro Anfrage
+        q = "&".join("user_login=" + urllib.parse.quote(c) for c in channels[i:i + 100])
+        url = "https://api.twitch.tv/helix/streams?" + q
+        try:
+            page = get(url, {"Client-Id": cid, "Authorization": "Bearer " + tok})
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                raise
+            # Token widerrufen (z. B. Secret neu erzeugt): sonst bliebe der Fehler bis zum Ablauf (~60 Tage)
+            tok = app_token(cid, csec, fresh=True)
+            page = get(url, {"Client-Id": cid, "Authorization": "Bearer " + tok})
+        live += json.loads(page)["data"]
     by = {s["user_login"].lower(): s for s in live}
     out = []
     for c in channels:
