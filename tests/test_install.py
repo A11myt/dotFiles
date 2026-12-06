@@ -5,6 +5,7 @@ quickshell/…/colors.json) mit einem eigenen PATH aus Attrappen (tests/fakes/in
 flatpak) und den nötigen Grundwerkzeugen – echtes stow, git oder sudo wird nie aufgerufen. /etc liegt unter
 $INSTALL_SYSROOT im Wegwerf-Ordner.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -220,6 +221,88 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.root / "etc/pacman.conf.vor-install").read_text(), "lokal geändert\n")
         self.assertEqual(ts.read_text(), '{"backup_device_uuid": "neu"}\n')
         self.assertIn("vorhanden, bleibt: /etc/timeshift/timeshift.json", out)
+
+    # ── Vorlagen (home-templates/, @HOME@) ────────────────────────
+    QT5 = ".config/qt5ct/qt5ct.conf"
+
+    def test_vorlagen_mit_echtem_home(self):
+        out = self.ok()
+        self.assertIn(f"neu: ~/{self.QT5}", out)
+        for n in ("qt5ct", "qt6ct"):
+            conf = self.home / f".config/{n}/{n}.conf"
+            self.assertFalse(conf.is_symlink(), "fontgen/qt5ct schreiben hinein – darf kein Link ins Repo sein")
+            text = conf.read_text()
+            self.assertIn(f"color_scheme_path={self.home}/.config/{n}/colors/matugen.conf\n", text)
+            self.assertNotIn("@HOME@", text)
+            self.assertNotIn("/home/jason", text)
+        self.assertEqual(oct((self.home / self.QT5).stat().st_mode & 0o777), "0o644")
+
+    def test_vorlage_wird_nicht_ueberschrieben(self):
+        self.ok()
+        conf = self.home / self.QT5
+        conf.write_text(conf.read_text().replace("Iosevka", "Andere"))   # wie fontgen
+        changed = conf.read_text()
+        out = self.ok()
+        self.assertIn(f"vorhanden, bleibt: ~/{self.QT5}", out)
+        self.assertEqual(conf.read_text(), changed)
+
+    def test_alter_gefalteter_qt_link_wird_echter_ordner(self):
+        old = self.repo / "qt/.config/qt5ct"            # Stand vor home-templates: Paket „qt“, Farben von Matugen
+        (old / "colors").mkdir(parents=True)
+        (old / "colors/matugen.conf").write_text("farben")
+        (self.home / ".config").mkdir()
+        (self.home / ".config/qt5ct").symlink_to(old)
+        (self.home / ".config/qt6ct").symlink_to(self.repo / "qt/.config/qt6ct")   # Ziel gibt es nicht mehr
+        out = self.ok()
+        self.assertIn("alter Link ins Repo wird echter Ordner: ~/.config/qt5ct", out)
+        for n in ("qt5ct", "qt6ct"):
+            d = self.home / f".config/{n}"
+            self.assertTrue(d.is_dir() and not d.is_symlink(), n)
+            self.assertIn(str(self.home), (d / f"{n}.conf").read_text())
+        self.assertEqual((self.home / ".config/qt5ct/colors/matugen.conf").read_text(), "farben")
+        self.assertEqual(list(old.iterdir()), [])
+        self.assertIn("vorhanden, bleibt", self.ok())
+
+    def test_link_in_aktuelles_paket_wird_nicht_ausgeraeumt(self):
+        gtk = self.repo / "gtk/.config/gtk-3.0"
+        before = sorted(p.name for p in gtk.iterdir())
+        (self.home / ".config").mkdir()
+        (self.home / ".config/qt5ct").symlink_to(gtk)
+        out = self.ok()
+        self.assertIn("ist ein stow-Ordnerlink (Paket gtk)", out)
+        self.assertTrue((self.home / ".config/qt5ct").is_symlink())
+        self.assertEqual(sorted(p.name for p in gtk.iterdir()), before)
+
+    def test_alter_datei_link_wird_datei(self):
+        (self.home / ".config/qt5ct").mkdir(parents=True)
+        (self.home / self.QT5).symlink_to(self.repo / "qt" / self.QT5)   # nach git pull ins Leere
+        out = self.ok()
+        self.assertIn(f"alter Link ins Repo wird Datei: ~/{self.QT5}", out)
+        self.assertFalse((self.home / self.QT5).is_symlink())
+        self.assertIn(str(self.home), (self.home / self.QT5).read_text())
+
+    def test_fremde_datei_bleibt(self):
+        (self.home / ".config/qt5ct").mkdir(parents=True)
+        (self.home / self.QT5).write_text("eigene")
+        self.ok()
+        self.assertEqual((self.home / self.QT5).read_text(), "eigene")
+
+    def test_probelauf_zeigt_vorlagen(self):
+        old = self.repo / "qt/.config/qt5ct/colors"
+        old.mkdir(parents=True)
+        (self.home / ".config").mkdir()
+        (self.home / ".config/qt5ct").symlink_to(old.parent)
+        out = self.ok("-n")
+        self.assertIn("neu: ~/.config/qt6ct/qt6ct.conf", out)
+        self.assertIn("[probe] rm -- ", out)
+        self.assertIn("[probe] install -Dm644", out)
+        self.assertTrue((self.home / ".config/qt5ct").is_symlink(), "Probelauf darf nichts ändern")
+
+    def test_timeshift_schliesst_eigenes_home_aus(self):
+        self.ok("--system")
+        ts = json.loads((self.root / "etc/timeshift/timeshift.json").read_text())
+        self.assertIn(f"{self.home}/**", ts["exclude"])
+        self.assertNotIn("@HOME@", json.dumps(ts))
 
     # ── Pakete ────────────────────────────────────────────────────
     def test_pakete(self):
