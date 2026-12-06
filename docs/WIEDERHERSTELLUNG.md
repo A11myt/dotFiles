@@ -30,8 +30,10 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
    git clone https://github.com/A11myt/dotFiles.git ~/Workspace/Github/dotfiles
    cd ~/Workspace/Github/dotfiles
    ```
-   Der Pfad ist empfohlen: `dotdoctor` findet das Repo zwar über seinen eigenen stow-Link, aber einzelne Configs
-   (z. B. `system/reflector`) verweisen noch auf `~/Workspace/Github/dotfiles`.
+   Der Pfad ist nur eine Empfehlung: `dotdoctor` findet das Repo über seinen eigenen stow-Link, die Configs nutzen
+   `~` statt fester Pfade (`./check.sh` passt darauf auf). Ausnahme bei **anderem Benutzernamen als `jason`**:
+   `qt/.config/qt5ct/qt5ct.conf`, `qt6ct.conf` und `system/timeshift/timeshift.json` enthalten `/home/jason`,
+   weil diese Formate `~` nicht auflösen – dort anpassen (`dotdoctor` meldet es für Qt).
 3. **Alles installieren**:
    ```bash
    ./install.sh --packages --system

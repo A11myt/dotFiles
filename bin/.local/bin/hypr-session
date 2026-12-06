@@ -1,7 +1,7 @@
 #!/bin/sh
 # Startet Hyprland über start-hyprland und schreibt alles mit, was sonst verloren geht
 # (Konsolenausgabe von Hyprland, Meldungen des Watchdogs, Exit-Code).
-# Wird von greetd als Session-Befehl aufgerufen: agreety --cmd /home/jason/.local/bin/hypr-session
+# Wird von greetd als Session-Befehl aufgerufen: agreety --cmd ~/.local/bin/hypr-session (absolut eintragen)
 LOG="$HOME/.logs/hypr-session/$(date +%Y-%m-%d_%H-%M-%S).log"
 mkdir -p "${LOG%/*}"
 {
