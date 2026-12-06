@@ -1,4 +1,4 @@
-"""dotdoctor: Backup, Wache, Matugen-Ausgaben, stow-Links und Timer – mit Wegwerf-$HOME und sh-Attrappe."""
+"""dotdoctor: Backup, Wache, Matugen-Ausgaben, stow-Links, Timer, Hyprland und System – mit Wegwerf-$HOME und sh-Attrappe."""
 import importlib.machinery
 import importlib.util
 import json
@@ -370,6 +370,239 @@ class DesktopTimer(FakeHome):
 
 def result(state: str, msg: str, section: str = "Backup", detail: tuple = ()) -> dict:
     return {"section": section, "state": state, "msg": msg, "detail": list(detail)}
+
+
+class SysFake(FakeHome):
+    """Zusätzlich /proc, /sys und /usr/lib/modules im Wegwerf-$HOME, ohne echte Wartezeiten."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.home / "root"
+        for name, rel in (("PROC", "proc"), ("MODULES", "usr/lib/modules"),
+                          ("ACPI_IRQS", "sys/firmware/acpi/interrupts"),
+                          ("POWER_SUPPLY", "sys/class/power_supply")):
+            p = mock.patch.object(dotdoctor, name, self.root / rel)
+            p.start()
+            self.addCleanup(p.stop)
+        self.sleeps: list[float] = []
+        self.on_sleep = lambda: None
+        p = mock.patch.object(dotdoctor.time, "sleep", lambda s: (self.sleeps.append(s), self.on_sleep()))
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(dotdoctor.shutil, "which", lambda c: f"/usr/bin/{c}" if c in self.tools else None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.tools: set[str] = set()
+
+
+class Hyprland(SysFake):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+        self.answers["pgrep -x qs"] = (0, "4242")
+
+    def hyprland(self, *args: str) -> None:
+        self.write("root/proc/777/cmdline", "\0".join(("Hyprland", *args)) + "\0")
+        self.answers["pgrep -x Hyprland"] = (0, "777")
+
+    def test_ohne_session_nur_warnung(self):
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.found(), [("warn", "nicht in einer Hyprland-Session, Live-Checks übersprungen"),
+                                        ("ok", "Quickshell läuft ohne QML-Fehler")])
+        self.assertFalse(any("hyprctl" in c for c in self.calls), self.calls)
+        self.assertEqual(dotdoctor.failures, 0)
+
+    def test_safe_mode(self):
+        self.hyprland("--safe-mode")
+        dotdoctor.check_hyprland()
+        r = self.find("Safe Mode")
+        self.assertEqual(r["state"], "fail")
+        self.assertIn("hypr-session", r["detail"][0])
+        dotdoctor.RESULTS.clear()
+        self.hyprland("--config", "x")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("normalen Modus")["state"], "ok")
+
+    def test_prozess_weg_zwischen_pgrep_und_proc(self):
+        self.answers["pgrep -x Hyprland"] = (0, "999")      # /proc/999 gibt es nicht
+        dotdoctor.check_hyprland()
+        self.assertFalse([m for _, m in self.found() if "Modus" in m])
+
+    def test_session_mit_config_fehlern_und_path_probe(self):
+        os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "abc"
+        self.answers["configerrors"] = (0, "hyprland.lua:3: unbekannte Option\n")
+        dotdoctor.check_hyprland()
+        r = self.find("Config-Fehler")
+        self.assertEqual((r["state"], r["detail"]), ("fail", ["hyprland.lua:3: unbekannte Option"]))
+        # Probe-Datei schreibt sonst Hyprland – hier bleibt sie leer → 20 Versuche, dann Warnung
+        self.assertEqual(self.find("Hyprland-PATH")["state"], "warn")
+        self.assertEqual(len(self.sleeps), 20)
+
+    def test_path_probe_gefunden(self):
+        os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "abc"
+        probe = Path(f"/tmp/dotdoctor-path-{os.getuid()}")
+        self.addCleanup(probe.unlink, missing_ok=True)
+        self.on_sleep = lambda: probe.write_text("/home/x/.local/bin/wallthemes\n")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("Keybinds finden")["state"], "ok")
+        self.assertEqual(self.find("keine Config-Fehler")["state"], "ok")
+        self.assertEqual(len(self.sleeps), 1)
+        self.assertFalse(probe.exists())
+
+    def test_quickshell_aus_und_mit_qml_fehlern(self):
+        self.answers["pgrep -x qs"] = (1, "")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("Quickshell läuft nicht")["state"], "fail")
+        dotdoctor.RESULTS.clear()
+        self.answers["pgrep -x qs"] = (0, "4242")
+        self.write(".logs/quickshell.log", "INFO ok\n\x1b[31mERROR\x1b[0m Bar.qml:12: TypeError: x\nINFO weiter\n")
+        dotdoctor.check_hyprland()
+        r = self.find("Quickshell meldet 1 Fehler")
+        self.assertEqual((r["state"], r["detail"]), ("warn", ["ERROR Bar.qml:12: TypeError: x"]))
+
+    def test_matugen_lua(self):
+        self.tools = {"lua"}
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("matugen.lua fehlt")["state"], "fail")
+        self.assertFalse(any(c.startswith("lua ") for c in self.calls))
+        dotdoctor.RESULTS.clear()
+        self.write(".config/hypr/themes/matugen.lua", "return {")
+        self.answers["lua -e"] = (1, "matugen.lua:1: unexpected symbol")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("matugen.lua fehlerhaft")["detail"], ["matugen.lua:1: unexpected symbol"])
+        dotdoctor.RESULTS.clear()
+        self.answers["lua -e"] = (0, "")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("matugen.lua lädt")["state"], "ok")
+
+    def test_ohne_lua_kein_lua_check(self):
+        dotdoctor.check_hyprland()
+        self.assertFalse([m for _, m in self.found() if "matugen.lua" in m])
+
+    def test_hyprlock_braucht_matugen_conf(self):
+        self.write(".config/hypr/hyprlock.conf", "source = ~/.config/hypr/themes/matugen.conf\n")
+        self.write(".config/hypr/hypridle.conf", "general {}\n")
+        dotdoctor.check_hyprland()
+        self.assertEqual(self.find("hyprlock.conf sourced")["state"], "fail")
+        self.assertNotIn("hypridle", str(self.found()))
+        dotdoctor.RESULTS.clear()
+        self.write(".config/hypr/themes/matugen.conf", "$primary = rgb(fff)\n")
+        dotdoctor.check_hyprland()
+        self.assertNotIn("sourced", str(self.found()))
+
+
+class System(SysFake):
+    RUNNING = "6.12.10-arch1-1"
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(dotdoctor.os, "uname", return_value=mock.Mock(release=self.RUNNING))
+        p.start()
+        self.addCleanup(p.stop)
+        self.answers["pacman -Qdtq"] = (1, "")        # pacman: keine Waisen → rc 1, keine Ausgabe
+
+    def kernel(self, *versions: str) -> None:
+        for v in versions:
+            self.write(f"root/usr/lib/modules/{v}/vmlinuz", "")
+
+    def states(self) -> dict[str, str]:
+        return {m: s for s, m in self.found()}
+
+    def test_frisch_gebootet_alles_ruhig(self):
+        self.kernel(self.RUNNING)
+        dotdoctor.check_system(updates=False)
+        self.assertEqual(self.found(), [("ok", f"Kernel {self.RUNNING}"), ("ok", "keine fehlgeschlagenen Dienste"),
+                                        ("ok", "keine .pacnew-Dateien"), ("ok", "keine verwaisten Pakete"),
+                                        ("ok", "keine Fehler in ~/.logs heute")])
+        self.assertEqual(self.sleeps, [])           # ohne ACPI-Zähler keine Wartezeit
+
+    def test_neustart_noetig(self):
+        self.kernel("6.12.11-arch1-1")
+        (self.root / f"usr/lib/modules/{self.RUNNING}/extramodules").mkdir(parents=True)   # Reste ohne vmlinuz
+        dotdoctor.check_system(updates=False)
+        self.assertEqual(self.found()[0],
+                         ("warn", f"Neustart nötig: läuft {self.RUNNING}, installiert 6.12.11-arch1-1"))
+
+    def test_lts_kernel_ist_kein_neustart(self):
+        """Früher: `pacman -Q linux` fehlte bei linux-lts → Fehlertext wurde als Version gelesen."""
+        lts = "6.6.70-1-lts"
+        self.kernel(lts, self.RUNNING)
+        with mock.patch.object(dotdoctor.os, "uname", return_value=mock.Mock(release=lts)):
+            dotdoctor.check_system(updates=False)
+        self.assertEqual(self.found()[0], ("ok", f"Kernel {lts}"))
+
+    def test_ohne_arch_kernel_layout_kein_befund(self):
+        (self.root / f"usr/lib/modules/{self.RUNNING}/kernel").mkdir(parents=True)    # z. B. Debian: vmlinuz in /boot
+        dotdoctor.check_system(updates=False)
+        self.assertNotIn("Kernel", str(self.found()))
+        self.assertNotIn("Neustart", str(self.found()))
+
+    def test_acpi_interrupt_sturm(self):
+        irq = self.root / "sys/firmware/acpi/interrupts"
+        self.write("root/sys/firmware/acpi/interrupts/gpe69", "    1000  EN  enabled  unmasked\n")
+        self.write("root/sys/firmware/acpi/interrupts/gpe0A", "       5  EN  enabled  unmasked\n")
+        self.write("root/sys/firmware/acpi/interrupts/gpe_all", "  99999\n")   # Summe, kein GPE
+        self.on_sleep = lambda: ((irq / "gpe69").write_text("    9000  EN  enabled  unmasked\n"),
+                                 (irq / "gpe0A").write_text("      50  EN  enabled  unmasked\n"),
+                                 (irq / "gpe_all").write_text("  999999\n"))
+        dotdoctor.check_system(updates=False)
+        r = self.find("ACPI-Interrupt-Sturm")
+        self.assertEqual((r["state"], r["detail"]), ("warn", ["gpe69: 8000/s"]))
+        self.assertEqual(self.sleeps, [1])
+
+    def test_akku_ladegrenzen(self):
+        self.write("root/sys/class/power_supply/BAT0/charge_control_end_threshold", "80\n")
+        self.write("root/sys/class/power_supply/BAT1/charge_control_end_threshold", "100\n")
+        self.write("root/sys/class/power_supply/AC/online", "1\n")
+        dotdoctor.check_system(updates=False)
+        r = self.find("Akku lädt bis 100 %")
+        self.assertEqual(r["state"], "warn")
+        self.assertIn("(BAT1)", r["msg"])
+        dotdoctor.RESULTS.clear()
+        self.write("root/sys/class/power_supply/BAT1/charge_control_end_threshold", "85\n")
+        dotdoctor.check_system(updates=False)
+        self.assertEqual(self.find("Akku-Ladegrenzen gesetzt")["msg"],
+                         "Akku-Ladegrenzen gesetzt (BAT0 bis 80 %, BAT1 bis 85 %)")
+
+    def test_akku_ohne_ladegrenze_wird_nicht_gemeldet(self):
+        """Früher: „Akku-Ladegrenzen gesetzt ()“ als ✓, obwohl das Gerät gar keine Grenze kennt."""
+        self.write("root/sys/class/power_supply/BAT0/capacity", "77\n")
+        dotdoctor.check_system(updates=False)
+        self.assertNotIn("Akku", str(self.found()))
+
+    def test_pacnew_und_waisen(self):
+        self.answers["pacnew"] = (0, "/etc/pacman.conf.pacnew")
+        self.answers["pacman -Qdtq"] = (0, "libfoo\nlibbar")
+        dotdoctor.check_system(updates=False)
+        self.assertEqual(self.find(".pacnew-Dateien prüfen")["detail"], ["/etc/pacman.conf.pacnew"])
+        self.assertEqual(self.find("verwaiste Pakete")["msg"], "verwaiste Pakete: libfoo libbar")
+
+    def test_pacman_fehler_sind_keine_waisen(self):
+        """Früher: „verwaiste Pakete: bash: pacman: command not found“."""
+        self.answers["pacman -Qdtq"] = (127, "bash: line 1: pacman: command not found")
+        dotdoctor.check_system(updates=False)
+        self.assertEqual(self.find("verwaisten Pakete")["state"], "ok")
+
+    def test_fehler_in_logs_von_heute(self):
+        today = f"{dotdoctor.datetime.now():%Y-%m-%d}.log"
+        self.write(f".logs/weather/{today}", "[INFO] a\n[ERROR] b\n[ERROR] c\n")
+        self.write(".logs/weather/2000-01-01.log", "[ERROR] alt\n")
+        self.write(f".logs/news/{today}", "[INFO] alles gut\n")
+        dotdoctor.check_system(updates=False)
+        r = self.find("Fehler in ~/.logs heute")
+        self.assertEqual((r["state"], r["detail"]), ("warn", ["weather: 2"]))
+
+    def test_updates_nur_auf_wunsch(self):
+        dotdoctor.check_system(updates=False)
+        self.assertFalse(any("checkupdates" in c for c in self.calls))
+        self.answers["checkupdates"] = (0, "linux 1 -> 2\nmesa 3 -> 4")
+        dotdoctor.check_system(updates=True)
+        s = self.states()
+        self.assertEqual((s["Repo: 2 Updates"], s["AUR: aktuell"], s["Flatpak: aktuell"]), ("warn", "ok", "ok"))
+        self.assertEqual(dotdoctor.failures, 0)
 
 
 class NewProblems(unittest.TestCase):
