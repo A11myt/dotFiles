@@ -8,7 +8,10 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 REPO="$PWD"
 
-STOW_PKGS=(hypr quickshell alacritty nvim tmux matugen scripts pacman zsh git bin gtk qt fontgen backup session)
+STOW_PKGS=(hypr quickshell alacritty nvim tmux matugen scripts pacman zsh git bin gtk fontgen backup session)
+
+# Dateien, die einen absoluten Home-Pfad brauchen (Format ohne ~-Auflösung): liegen als Vorlage mit @HOME@ im Repo
+TEMPLATES=home-templates
 
 # Nur für Tests: Wurzel für /etc und /var (Standard: echtes System)
 SYSROOT=${INSTALL_SYSROOT:-}
@@ -16,7 +19,8 @@ SYSROOT=${INSTALL_SYSROOT:-}
 usage() {
     cat <<'EOF'
 Aufruf: ./install.sh [Optionen]
-  (ohne)            stow-Pakete verlinken, Secret-Hook aktivieren, Start-Farbschema erzeugen
+  (ohne)            stow-Pakete verlinken, Vorlagen aus home-templates/ nach ~ kopieren (@HOME@ → echtes $HOME),
+                    Secret-Hook aktivieren, Start-Farbschema erzeugen
   --packages        Pakete installieren (pacman, AUR über yay, Flatpak)
   --system          Systemdateien nach /etc kopieren, Dienste und Timer aktivieren
   --dry-run, -n     nichts ändern, nur zeigen, was passieren würde (Konflikte, geänderte Systemdateien)
@@ -83,6 +87,13 @@ find_conflicts() {
     done | sort -u
 }
 
+# Vorlage ausgeben, @HOME@ durch das echte $HOME ersetzt (Inhalt sonst byte-genau, auch Zeilenenden)
+render() {
+    local s
+    s=$(cat -- "$1"; printf x); s=${s%x}
+    printf '%s' "${s//@HOME@/$HOME}"
+}
+
 # ── Pakete ────────────────────────────────────────────────────────
 if (( PACKAGES )); then
     log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
@@ -136,6 +147,51 @@ if command -v stow >/dev/null && ! (( DRY && ${#conflicts[@]} )); then
 fi
 run stow --target="$HOME" "${STOW_PKGS[@]}"   # schon gesetzte Links bleiben, wie sie sind
 
+# ── Vorlagen nach ~ (nur anlegen, was fehlt) ─────────────────────
+# Danach gehören die Dateien dem Rechner: fontgen und qt5ct/qt6ct schreiben hinein, ein zweiter Lauf lässt sie stehen.
+# Früher waren sie stow-Links ins Repo (Paket „qt“): solche Links (auch gefaltete Ordner) werden durch echte Dateien ersetzt.
+log "Vorlagen nach ~ (@HOME@ → $HOME)"
+while IFS= read -r -d '' f; do
+    rel=${f#"$TEMPLATES"/}
+    dst=$HOME/$rel
+    prefix=""
+    IFS=/ read -ra parts <<<"$rel"
+    for part in "${parts[@]}"; do   # alter stow-Link auf einem Ordner davor? → echter Ordner, Inhalt (Matugen-Farben) mitnehmen
+        prefix=${prefix:+$prefix/}$part
+        [[ $prefix == "$rel" ]] && break
+        t=$HOME/$prefix
+        if [[ -L $t ]] && owned "$t"; then
+            old=$(realpath -m -- "$t")
+            pkg=${old#"$REPO"/}; pkg=${pkg%%/*}
+            if [[ " ${STOW_PKGS[*]} " == *" $pkg "* ]]; then   # gehört einem aktuellen Paket: nichts verschieben
+                note "⚠ ~/$prefix ist ein stow-Ordnerlink (Paket $pkg) – ~/$rel übersprungen"
+                continue 2
+            fi
+            note "alter Link ins Repo wird echter Ordner: ~/$prefix"
+            run rm -- "$t"
+            run mkdir -p -- "$t"
+            if [[ -d $old ]]; then
+                while IFS= read -r -d '' e; do
+                    [[ ${e##*/} == "${rel##*/}" ]] || run mv -- "$e" "$t/"
+                done < <(find "$old" -mindepth 1 -maxdepth 1 -print0)
+            fi
+        fi
+    done
+    if [[ -L $dst ]] && owned "$dst"; then
+        note "alter Link ins Repo wird Datei: ~/$rel"
+        run rm -- "$dst"
+    elif [[ -e $dst || -L $dst ]]; then
+        note "vorhanden, bleibt: ~/$rel"
+        continue
+    else
+        note "neu: ~/$rel"
+    fi
+    tmpl=$(mktemp)
+    render "$f" > "$tmpl"
+    run install -Dm644 -- "$tmpl" "$dst"
+    rm -f -- "$tmpl"
+done < <(find "$TEMPLATES" -type f -print0 | sort -z)
+
 log "Secret-Check-Hook aktivieren"
 if [[ $(git -C "$REPO" config --get core.hooksPath || true) == hooks ]]; then note "schon aktiv"
 else run git -C "$REPO" config core.hooksPath hooks; fi
@@ -164,7 +220,10 @@ if (( SYSTEM )); then
     put system/tmpfiles/battery-thresholds.conf /etc/tmpfiles.d/battery-thresholds.conf
     # timeshift.json enthält die UUID der alten Root-Partition; nach der Auswahl in Timeshift nicht wieder überschreiben
     if [[ ! -e $SYSROOT/etc/timeshift/timeshift.json ]]; then
-        put system/timeshift/timeshift.json /etc/timeshift/timeshift.json
+        tmpl=$(mktemp)
+        render system/timeshift/timeshift.json > "$tmpl"   # schließt das eigene $HOME aus
+        put "$tmpl" /etc/timeshift/timeshift.json
+        rm -f -- "$tmpl"
         note "⚠ timeshift.json enthält die UUID der alten Root-Partition → in Timeshift neu wählen"
     else
         note "vorhanden, bleibt: /etc/timeshift/timeshift.json (Partition ist auf diesem Rechner gewählt)"

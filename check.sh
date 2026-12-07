@@ -69,7 +69,7 @@ if python3 -c 'import dateutil' 2>/dev/null; then
 else skip "Unit-Tests: python-dateutil fehlt"; fi
 
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
-NOT_STOWED=" system packages hooks docs tests "
+NOT_STOWED=" system packages hooks docs tests home-templates "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
     [[ -d $d && $d != .* && $NOT_STOWED != *" $d "* ]] && echo "$d"; done)
 listed=$(sed -nE 's/^STOW_PKGS=\((.*)\)/\1/p' install.sh | tr ' ' '\n' | sort)
@@ -87,9 +87,9 @@ if have stow; then
 else skip "stow nicht installiert"; fi
 
 # ── Keine festen Home-Pfade (Repo soll auch unter anderem Benutzer laufen) ──
-# Ausnahmen: Formate ohne ~-Auflösung (qt5ct/qt6ct, Timeshift-JSON) – dotdoctor prüft qt*ct zur Laufzeit –
-# und Beispieltext im generierten p10k-Config.
-HOME_OK='^(qt/\.config/qt[56]ct/qt[56]ct\.conf|system/timeshift/timeshift\.json|zsh/\.p10k\.zsh)$'
+# Formate ohne ~-Auflösung (qt5ct/qt6ct, Timeshift-JSON) nutzen @HOME@, das install.sh ersetzt.
+# Ausnahme: Beispieltext im generierten p10k-Config.
+HOME_OK='^zsh/\.p10k\.zsh$'
 mapfile -t fixed < <(git ls-files -z | xargs -0 grep -lIE '/home/[a-z_][a-z0-9_-]*/' 2>/dev/null \
     | grep -vE "$HOME_OK" | grep -vE '^(tests/|check\.sh$)')
 if (( ${#fixed[@]} == 0 )); then ok "keine festen /home/<user>-Pfade"

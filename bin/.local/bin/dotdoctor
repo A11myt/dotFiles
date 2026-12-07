@@ -300,7 +300,7 @@ def qtct_findings(home: Path) -> list[tuple[str, str, str]]:
             out.append(("warn", f"{name}: kein color_scheme_path gesetzt", ""))
         elif not path.is_relative_to(home):
             out.append(("fail", f"{name}: color_scheme_path zeigt außerhalb von $HOME",
-                        f"{path} – anderer Benutzername? Pfad in qt/.config/{name}/{name}.conf anpassen"))
+                        f"{path} – anderer Benutzername? ~/.config/{name}/{name}.conf löschen und ./install.sh erneut ausführen"))
         elif not path.exists():
             out.append(("warn", f"{name}: Farbschema fehlt (Matugen noch nicht gelaufen?)", str(path)))
         else:
