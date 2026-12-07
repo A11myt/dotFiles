@@ -5,13 +5,15 @@ Das Repo soll den Rechner vollständig beschreiben (Neuaufbau per install.sh). A
 existiert, fehlt nach einem Plattentod; alles, was nur im Repo steht, ist veraltet. dotdrift zeigt beides.
 
   dotdrift                  alle Bereiche prüfen
-  dotdrift pakete           nur einen Bereich (pakete)
-  dotdrift pakete --write   Paketlisten in packages/ auf den Stand dieses Rechners bringen (danach: git diff)
+  dotdrift pakete etc       nur diese Bereiche
+  dotdrift <bereich> --write  Stand dieses Rechners ins Repo übernehmen (danach: git diff)
   dotdrift --json           Ergebnis als JSON (für dotdoctor/Dashboard), ohne Farbausgabe
 
 Bereiche:
   pakete   packages/pkglist.txt, aur.txt, flatpak.txt gegen die ausdrücklich installierten Pakete
            (pacman -Qqen / -Qqem, flatpak list). Was bewusst nur auf diesem Rechner sein soll: packages/ignore.txt
+  etc      Dateien aus system/MANIFEST gegen /etc (mit Diff, .pacnew-Hinweis). --write kopiert geänderte Dateien
+           ins Repo; „einmal“-Dateien (Timeshift) gehören dem Rechner und werden nur auf Fehlen geprüft
 
 Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
 """
@@ -35,7 +37,7 @@ def _find_dotfiles() -> Path:
 
 
 DOTFILES = _find_dotfiles()
-AREAS = ("pakete",)
+AREAS = ("pakete", "etc")
 
 # Immer ignoriert: Debug-Pakete aus AUR-Builds (makepkg.conf schaltet sie ab, alte können noch da sein)
 DEFAULT_IGNORE = ("*-debug",)
@@ -172,14 +174,113 @@ def check_packages(write: bool = False, runner=run) -> dict:
     pkg_dir = DOTFILES / "packages"
     lists = load_lists(pkg_dir)
     found, skipped = package_drift(lists, installed_packages(runner), read_list(pkg_dir / "ignore.txt"))
-    res = {"area": "pakete", "title": "Pakete (packages/)", "items": found, "skipped": skipped}
+    res = {"area": "pakete", "title": "Pakete (packages/)", "items": found, "skipped": skipped, "drift": len(found)}
     if write and found:
         res["written"] = write_lists(pkg_dir, updated_lists(lists, found))
+        res["drift"] = 0
+    return res
+# ── /etc ───────────────────────────────────────────────────────────────────
+# Nur für Tests: Wurzel für /etc (wie INSTALL_SYSROOT bei install.sh)
+SYSROOT = os.environ.get("INSTALL_SYSROOT", "")
+DIFF_LINES = 40
+
+
+def read_manifest(path: Path) -> list[dict]:
+    """system/MANIFEST: Quelle Ziel Optionen [Hinweis] (wie install.sh es liest)."""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        f = line.split(None, 3)
+        if len(f) < 3 or f[0].startswith("#"):
+            continue
+        opts = set() if f[2] == "-" else set(f[2].split(","))
+        out.append({"src": f[0], "dst": f[1], "einmal": "einmal" in opts, "vorlage": "vorlage" in opts})
+    return out
+
+
+def render(text: str, home: str) -> str:
+    return text.replace("@HOME@", home)
+
+
+def unrender(text: str, home: str) -> str:
+    return text.replace(home, "@HOME@")
+
+
+def etc_drift(system_dir: Path, sysroot: str, home: str) -> list[dict]:
+    """Systemdateien aus dem Manifest gegen /etc.
+
+    Befund-Arten:
+      geändert  Datei in /etc weicht vom Repo ab (mit Diff)  → ins Repo übernehmen oder install.sh --system
+      fehlt     Datei fehlt in /etc                          → install.sh --system
+      pacnew    Paket-Update hat eine neue Fassung abgelegt (<ziel>.pacnew) → zusammenführen, dann übernehmen
+      unlesbar  keine Leserechte (z. B. nur root)            → sudo dotdrift etc
+    „einmal“-Dateien gehören nach dem ersten Kopieren dem Rechner: nur „fehlt“ wird gemeldet.
+    """
+    import difflib
+    found = []
+    for e in read_manifest(system_dir / "MANIFEST"):
+        target = Path(sysroot + e["dst"])
+        base = {"name": e["dst"], "src": e["src"]}
+        if Path(str(target) + ".pacnew").exists():
+            found.append({**base, "kind": "pacnew", "text": f"{e['dst']}.pacnew liegt da – zusammenführen"})
+        if not target.exists():
+            found.append({**base, "kind": "fehlt", "text": "fehlt auf dem Rechner (install.sh --system)"})
+            continue
+        if e["einmal"]:
+            continue
+        try:
+            have = target.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            found.append({**base, "kind": "unlesbar", "text": "nicht lesbar (sudo dotdrift etc)"})
+            continue
+        want = (system_dir / e["src"]).read_text(encoding="utf-8", errors="surrogateescape")
+        if e["vorlage"]:
+            want = render(want, home)
+        if have != want:
+            diff = list(difflib.unified_diff(want.splitlines(), have.splitlines(), f"repo/system/{e['src']}",
+                                             e["dst"], lineterm="", n=1))
+            found.append({**base, "kind": "geändert", "text": f"weicht von system/{e['src']} ab",
+                          "diff": diff[:DIFF_LINES] + ([f"… ({len(diff) - DIFF_LINES} Zeilen mehr)"]
+                                                       if len(diff) > DIFF_LINES else [])})
+    return found
+
+
+def write_etc(system_dir: Path, sysroot: str, home: str, found: list[dict]) -> list[str]:
+    """Geänderte Dateien aus /etc ins Repo übernehmen (Vorlagen: $HOME → @HOME@). Gibt die Quellen zurück."""
+    manifest = {e["src"]: e for e in read_manifest(system_dir / "MANIFEST")}
+    written = []
+    for item in found:
+        if item["kind"] != "geändert":
+            continue
+        e = manifest[item["src"]]
+        data = Path(sysroot + e["dst"]).read_text(encoding="utf-8", errors="surrogateescape")
+        if e["vorlage"]:
+            data = unrender(data, home)
+        (system_dir / e["src"]).write_text(data, encoding="utf-8", errors="surrogateescape")
+        written.append(f"system/{e['src']}")
+    return written
+
+
+def check_etc(write: bool = False) -> dict:
+    system_dir = DOTFILES / "system"
+    found = etc_drift(system_dir, SYSROOT, str(HOME))
+    res = {"area": "etc", "title": "Systemdateien (system/ → /etc)", "items": found, "skipped": [],
+           "drift": len(found)}
+    if not (system_dir / "MANIFEST").exists():
+        res["skipped"].append("system/MANIFEST fehlt")
+    if write and found:
+        res["written"] = write_etc(system_dir, SYSROOT, str(HOME), found)
+        # was nicht übernommen werden kann (fehlt, pacnew, unlesbar), bleibt eine Abweichung
+        res["items"] = [i for i in found if i["kind"] != "geändert"] + \
+                       [{**i, "kind": "übernommen", "text": f"→ system/{i['src']}"} for i in found
+                        if i["kind"] == "geändert"]
+        res["drift"] = sum(i["kind"] != "übernommen" for i in res["items"])
     return res
 
 
 # ── Ausgabe ────────────────────────────────────────────────────────────────
 def describe(item: dict) -> str:
+    if "text" in item:
+        return item["text"]
     k = item["kind"]
     if k == "neu":
         return f"installiert, fehlt in {item['list']}"
@@ -190,8 +291,19 @@ def describe(item: dict) -> str:
     return k
 
 
-SIGN = {"neu": "\033[32m+\033[0m", "fehlt": "\033[31m−\033[0m", "liste": "\033[33m↔\033[0m"}
-HINT = {"pakete": "dotdrift pakete --write übernimmt den Stand dieses Rechners (danach git diff packages/ prüfen)"}
+SIGN = {"neu": "\033[32m+\033[0m", "fehlt": "\033[31m−\033[0m", "liste": "\033[33m↔\033[0m",
+        "geändert": "\033[33m~\033[0m", "pacnew": "\033[33m!\033[0m", "unlesbar": "\033[33m?\033[0m",
+        "übernommen": "\033[32m✓\033[0m"}
+HINT = {"pakete": "dotdrift pakete --write übernimmt den Stand dieses Rechners (danach git diff packages/ prüfen)",
+        "etc": "dotdrift etc --write übernimmt geänderte Dateien ins Repo · ./install.sh --system schreibt das Repo nach /etc"}
+WRITTEN_DIR = {"pakete": "packages/", "etc": "system/"}
+
+
+def colored_diff(line: str) -> str:
+    if line.startswith(("+++", "---")):
+        return f"\033[1m{line}\033[0m"
+    color = {"+": "32", "-": "31", "@": "36"}.get(line[:1])
+    return f"\033[{color}m{line}\033[0m" if color else line
 
 
 def print_text(results: list[dict]) -> None:
@@ -206,8 +318,11 @@ def print_text(results: list[dict]) -> None:
         width = max(len(i["name"]) for i in r["items"])
         for i in r["items"]:
             print(f"  {SIGN.get(i['kind'], '•')} {i['name']:<{width}}  {describe(i)}")
+            if r.get("written") is None:
+                for line in i.get("diff", []):
+                    print(f"      {colored_diff(line)}")
         if r.get("written") is not None:
-            print(f"  → geschrieben: {', '.join(r['written']) or 'nichts'} (git diff packages/)")
+            print(f"  → geschrieben: {', '.join(r['written']) or 'nichts'} (git diff {WRITTEN_DIR[r['area']]})")
         elif r["area"] in HINT:
             print(f"  → {HINT[r['area']]}")
     print()
@@ -223,12 +338,12 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0
     write = "--write" in flags
-    if write and areas != ["pakete"]:
-        print("--write geht nur mit genau einem Bereich: dotdrift pakete --write", file=sys.stderr)
+    if write and len(areas) != 1:
+        print("--write geht nur mit genau einem Bereich, z. B.: dotdrift pakete --write", file=sys.stderr)
         return 2
-    checks = {"pakete": lambda: check_packages(write)}
+    checks = {"pakete": lambda: check_packages(write), "etc": lambda: check_etc(write)}
     results = [checks[a]() for a in (areas or AREAS)]
-    drift = sum(len(r["items"]) for r in results if r.get("written") is None)
+    drift = sum(r["drift"] for r in results)
     if "--json" in flags:
         print(json.dumps({"time": int(time.time()), "repo": str(DOTFILES), "drift": drift, "areas": results},
                          ensure_ascii=False))

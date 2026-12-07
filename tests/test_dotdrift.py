@@ -1,4 +1,5 @@
-"""dotdrift: Paketlisten gegen installierte Pakete (pacman/flatpak als Attrappe), Schreiben der Listen, CLI."""
+"""dotdrift: Paketlisten gegen installierte Pakete (pacman/flatpak als Attrappe), /etc gegen system/MANIFEST
+(auch im Rundlauf mit install.sh --system), Schreiben ins Repo, CLI."""
 import importlib.machinery
 import importlib.util
 import json
@@ -10,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import _env
+from test_install import InstallBase
 
 _loader = importlib.machinery.SourceFileLoader("dotdrift", str(_env.ROOT / "bin/.local/bin/dotdrift"))
 _spec = importlib.util.spec_from_loader("dotdrift", _loader)
@@ -173,6 +175,111 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_cli("quatsch").returncode, 2)
         self.assertEqual(self.run_cli("--write").returncode, 2)
         self.assertEqual(self.run_cli("--help").returncode, 0)
+
+
+class EtcDrift(unittest.TestCase):
+    HOME = "/home/tester"
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        base = Path(d.name)
+        self.system = base / "system"
+        self.root = base / "root"
+        (self.system / "pacman").mkdir(parents=True)
+        (self.system / "timeshift").mkdir()
+        (self.system / "app").mkdir()
+        (self.system / "pacman/pacman.conf").write_text("[options]\nColor\n")
+        (self.system / "timeshift/timeshift.json").write_text('{"exclude": ["@HOME@/**"]}\n')
+        (self.system / "app/app.conf").write_text("cache=@HOME@/.cache\n")
+        (self.system / "MANIFEST").write_text(
+            "# Kommentar\n"
+            "pacman/pacman.conf        /etc/pacman.conf             -\n"
+            "timeshift/timeshift.json  /etc/timeshift/timeshift.json einmal,vorlage  ⚠ Hinweis mit Leerzeichen\n"
+            "app/app.conf              /etc/app.conf                vorlage\n")
+        (self.root / "etc/timeshift").mkdir(parents=True)
+
+    def put(self, dst, text):
+        (self.root / dst.lstrip("/")).write_text(text)
+
+    def drift(self):
+        return dotdrift.etc_drift(self.system, str(self.root), self.HOME)
+
+    def test_manifest(self):
+        m = dotdrift.read_manifest(self.system / "MANIFEST")
+        self.assertEqual([(e["src"], e["dst"], e["einmal"], e["vorlage"]) for e in m], [
+            ("pacman/pacman.conf", "/etc/pacman.conf", False, False),
+            ("timeshift/timeshift.json", "/etc/timeshift/timeshift.json", True, True),
+            ("app/app.conf", "/etc/app.conf", False, True)])
+
+    def test_alles_fehlt(self):
+        self.assertEqual(sorted((i["kind"], i["name"]) for i in self.drift()), [
+            ("fehlt", "/etc/app.conf"), ("fehlt", "/etc/pacman.conf"), ("fehlt", "/etc/timeshift/timeshift.json")])
+
+    def test_gleich_mit_vorlage_und_einmal(self):
+        self.put("/etc/pacman.conf", "[options]\nColor\n")
+        self.put("/etc/app.conf", f"cache={self.HOME}/.cache\n")
+        self.put("/etc/timeshift/timeshift.json", '{"backup_device_uuid": "auf dem Rechner gewählt"}\n')
+        self.assertEqual(self.drift(), [])
+
+    def test_geaendert_mit_diff_und_pacnew(self):
+        self.put("/etc/pacman.conf", "[options]\nColor\nParallelDownloads = 5\n")
+        self.put("/etc/pacman.conf.pacnew", "neu vom Paket\n")
+        self.put("/etc/app.conf", f"cache={self.HOME}/.cache\n")
+        self.put("/etc/timeshift/timeshift.json", "{}\n")
+        found = self.drift()
+        self.assertEqual([i["kind"] for i in found], ["pacnew", "geändert"])
+        self.assertIn("+ParallelDownloads = 5", found[1]["diff"])
+
+    def test_write_uebernimmt_und_macht_vorlage_wieder_allgemein(self):
+        self.put("/etc/pacman.conf", "[options]\n")
+        self.put("/etc/app.conf", f"cache={self.HOME}/.cache2\n")
+        self.put("/etc/timeshift/timeshift.json", "{}\n")
+        written = dotdrift.write_etc(self.system, str(self.root), self.HOME, self.drift())
+        self.assertEqual(sorted(written), ["system/app/app.conf", "system/pacman/pacman.conf"])
+        self.assertEqual((self.system / "pacman/pacman.conf").read_text(), "[options]\n")
+        self.assertEqual((self.system / "app/app.conf").read_text(), "cache=@HOME@/.cache2\n")
+        self.assertEqual((self.system / "timeshift/timeshift.json").read_text(), '{"exclude": ["@HOME@/**"]}\n')
+        self.assertEqual(self.drift(), [])
+
+    def test_unlesbar(self):
+        if os.geteuid() == 0:
+            self.skipTest("root darf alles lesen")
+        self.put("/etc/pacman.conf", "x\n")
+        (self.root / "etc/pacman.conf").chmod(0)
+        self.put("/etc/app.conf", f"cache={self.HOME}/.cache\n")
+        self.put("/etc/timeshift/timeshift.json", "{}\n")
+        self.assertEqual([i["kind"] for i in self.drift()], ["unlesbar"])
+
+
+class EtcRundlauf(InstallBase):
+    """install.sh --system schreibt nach /etc, dotdrift etc findet danach nichts; Handänderung → --write → Repo."""
+
+    def dotdrift(self, *args):
+        env = {**self.env, "DOTFILES_REPO": str(self.repo), "PATH": f"{self.bin}:/usr/bin:/bin"}
+        return subprocess.run([sys.executable, str(self.repo / "bin/.local/bin/dotdrift"), "etc", *args],
+                              capture_output=True, text=True, env=env)
+
+    def test_rundlauf(self):
+        r = self.dotdrift("--json")
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(all(i["kind"] == "fehlt" for i in json.loads(r.stdout)["areas"][0]["items"]))
+
+        self.ok("--system")
+        r = self.dotdrift()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("keine Abweichung", r.stdout)
+
+        conf = self.root / "etc/xdg/reflector/reflector.conf"
+        conf.write_text(conf.read_text() + "--country Austria\n")
+        r = self.dotdrift()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("+--country Austria", r.stdout)
+        r = self.dotdrift("--write")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("system/reflector/reflector.conf", r.stdout)
+        self.assertTrue((self.repo / "system/reflector/reflector.conf").read_text().endswith("--country Austria\n"))
+        self.assertEqual(self.dotdrift().returncode, 0)
 
 
 if __name__ == "__main__":

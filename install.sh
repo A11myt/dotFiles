@@ -217,30 +217,25 @@ put() {
     [[ -e $dst ]] && note "aktualisiert: $2 (alte Fassung: $2.vor-install)" || note "neu: $2"
     run sudo install -Dm644 -b -S .vor-install "$src" "$dst"
 }
-# Nur beim ersten Mal kopieren: Datei wird danach auf dem Rechner angepasst
-put_once() {
-    if [[ -e $SYSROOT$2 ]]; then note "vorhanden, bleibt: $2"; else put "$1" "$2"; fi
-}
 
 if (( SYSTEM )); then
-    log "Systemdateien nach /etc (greetd/ReGreet, PAM, Timeshift)"
-    put system/greetd/config.toml          /etc/greetd/config.toml
-    put system/greetd/regreet.toml         /etc/greetd/regreet.toml
-    put system/greetd/hyprland-greeter.lua /etc/greetd/hyprland-greeter.lua
-    put system/pam.d/greetd                /etc/pam.d/greetd
-    put system/pacman/pacman.conf          /etc/pacman.conf
-    put system/reflector/reflector.conf    /etc/xdg/reflector/reflector.conf
-    put system/tmpfiles/battery-thresholds.conf /etc/tmpfiles.d/battery-thresholds.conf
-    # timeshift.json enthält die UUID der alten Root-Partition; nach der Auswahl in Timeshift nicht wieder überschreiben
-    if [[ ! -e $SYSROOT/etc/timeshift/timeshift.json ]]; then
-        tmpl=$(mktemp)
-        render system/timeshift/timeshift.json > "$tmpl"   # schließt das eigene $HOME aus
-        put "$tmpl" /etc/timeshift/timeshift.json
-        rm -f -- "$tmpl"
-        note "⚠ timeshift.json enthält die UUID der alten Root-Partition → in Timeshift neu wählen"
-    else
-        note "vorhanden, bleibt: /etc/timeshift/timeshift.json (Partition ist auf diesem Rechner gewählt)"
-    fi
+    log "Systemdateien nach /etc (system/MANIFEST: greetd/ReGreet, PAM, pacman, Timeshift …)"
+    # Quelle Ziel Optionen [Hinweis] – Optionen: einmal (Ziel gehört danach dem Rechner), vorlage (@HOME@ ersetzen)
+    while read -r -u 3 src dst opts hint; do   # eigener Kanal: sudo im Schleifenrumpf darf stdin nicht leeren
+        [[ -z $src || $src == \#* ]] && continue
+        if [[ ,$opts, == *,einmal,* && -e $SYSROOT$dst ]]; then
+            note "vorhanden, bleibt: $dst (wird auf diesem Rechner gepflegt)"; continue
+        fi
+        if [[ ,$opts, == *,vorlage,* ]]; then
+            tmpl=$(mktemp)
+            render "system/$src" > "$tmpl"
+            put "$tmpl" "$dst"
+            rm -f -- "$tmpl"
+        else
+            put "system/$src" "$dst"
+        fi
+        [[ -z $hint ]] || note "$hint"
+    done 3< system/MANIFEST
     run sudo systemctl enable reflector.timer paccache.timer
     run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
     run sudo install -d -o "$USER" -g greeter -m 755 "$SYSROOT/var/lib/greeter-theme"

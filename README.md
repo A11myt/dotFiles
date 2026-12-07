@@ -29,7 +29,7 @@ Nicht gestowt:
 
 | Ordner | Zweck |
 |---|---|
-| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
+| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST` (liest auch `dotdrift etc`) |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
@@ -105,15 +105,16 @@ danach Wallpaper mit `SUPER+W` wählen. Kalender, Postfächer und Twitch einmal 
 ```bash
 stow --target="$HOME" -n -v <paket>  # Probelauf
 stow --target="$HOME" <paket>        # verlinken  ·  stow --target="$HOME" -D <paket>  entlinken
-dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete …)
+dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete, /etc …)
 dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
+dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo holen, dann git diff system/
 qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
 ```
 
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST, Selbsttest des Secret-Hooks
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.
