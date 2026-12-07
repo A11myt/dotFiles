@@ -31,7 +31,7 @@ Nicht gestowt:
 |---|---|
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
-| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
+| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
 | `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
@@ -74,6 +74,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
 | `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
+| `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`--write` übernimmt den Stand des Rechners, `packages/ignore.txt` für Rechner-eigenes); `--json` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -104,7 +105,8 @@ danach Wallpaper mit `SUPER+W` wählen. Kalender, Postfächer und Twitch einmal 
 ```bash
 stow --target="$HOME" -n -v <paket>  # Probelauf
 stow --target="$HOME" <paket>        # verlinken  ·  stow --target="$HOME" -D <paket>  entlinken
-pacman -Qqen > packages/pkglist.txt && pacman -Qqem | grep -v -- -debug$ > packages/aur.txt   # Paketlisten aktualisieren
+dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete …)
+dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
 qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
 ```
 

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""dotdrift – was weicht zwischen diesem Rechner und dem Dotfiles-Repo ab?
+
+Das Repo soll den Rechner vollständig beschreiben (Neuaufbau per install.sh). Alles, was nur auf dem Rechner
+existiert, fehlt nach einem Plattentod; alles, was nur im Repo steht, ist veraltet. dotdrift zeigt beides.
+
+  dotdrift                  alle Bereiche prüfen
+  dotdrift pakete           nur einen Bereich (pakete)
+  dotdrift pakete --write   Paketlisten in packages/ auf den Stand dieses Rechners bringen (danach: git diff)
+  dotdrift --json           Ergebnis als JSON (für dotdoctor/Dashboard), ohne Farbausgabe
+
+Bereiche:
+  pakete   packages/pkglist.txt, aur.txt, flatpak.txt gegen die ausdrücklich installierten Pakete
+           (pacman -Qqen / -Qqem, flatpak list). Was bewusst nur auf diesem Rechner sein soll: packages/ignore.txt
+
+Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
+"""
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def _find_dotfiles() -> Path:
+    """Repo, aus dem dotdrift verlinkt ist (stow-Symlink auflösen); sonst der dokumentierte Standardpfad."""
+    if os.environ.get("DOTFILES_REPO"):
+        return Path(os.environ["DOTFILES_REPO"])
+    repo = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/dotdrift
+    return repo if (repo / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+
+
+DOTFILES = _find_dotfiles()
+AREAS = ("pakete",)
+
+# Immer ignoriert: Debug-Pakete aus AUR-Builds (makepkg.conf schaltet sie ab, alte können noch da sein)
+DEFAULT_IGNORE = ("*-debug",)
+
+
+# ── Hilfen ─────────────────────────────────────────────────────────────────
+def run(cmd: list[str]) -> list[str] | None:
+    """Zeilen der Ausgabe; None, wenn das Programm fehlt oder scheitert. pacman -Q… ohne Treffer (rc 1, leer) → []."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode and (r.stdout.strip() or r.returncode != 1):
+        return None
+    return [l.strip() for l in r.stdout.splitlines() if l.strip()]
+
+
+def read_list(path: Path) -> list[str]:
+    """Einträge einer Liste (eine pro Zeile; Leerzeilen und #-Kommentare zählen nicht)."""
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def ignored(name: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+# ── Pakete ─────────────────────────────────────────────────────────────────
+# Datei in packages/ → Art der Installation
+PKG_LISTS = {"pkglist.txt": "repo", "aur.txt": "aur", "flatpak.txt": "flatpak"}
+KIND_LIST = {v: k for k, v in PKG_LISTS.items()}
+
+
+def installed_packages(runner=run) -> dict[str, set[str] | None]:
+    """Ausdrücklich installierte Pakete je Art; 'alle'/'fremd' = auch Abhängigkeiten. None = Werkzeug fehlt."""
+    def s(cmd):
+        lines = runner(cmd)
+        return None if lines is None else set(lines)
+    return {
+        "repo": s(["pacman", "-Qqen"]),
+        "aur": s(["pacman", "-Qqem"]),
+        "alle": s(["pacman", "-Qq"]),
+        "fremd": s(["pacman", "-Qqm"]),
+        "flatpak": s(["flatpak", "list", "--app", "--columns=application"]),
+    }
+
+
+def package_drift(lists: dict[str, list[str]], inst: dict[str, set[str] | None],
+                  ignore: list[str]) -> tuple[list[dict], list[str]]:
+    """Abweichungen der Paketlisten → (Befunde, übersprungene Teile).
+
+    Befund-Arten:
+      neu     ausdrücklich installiert, steht in keiner Liste           → in die Liste aufnehmen
+      fehlt   steht in der Liste, ist gar nicht installiert              → installieren oder streichen
+      liste   steht in der falschen Liste (z. B. aus dem AUR, steht aber in pkglist.txt)
+    Pakete, die nur als Abhängigkeit installiert sind, zählen als installiert (pacman -S --needed lässt sie stehen).
+    """
+    pats = list(DEFAULT_IGNORE) + ignore
+    found: list[dict] = []
+    skipped: list[str] = []
+    listed = {kind: set(lists.get(KIND_LIST[kind], [])) for kind in PKG_LISTS.values()}
+
+    if any(inst.get(k) is None for k in ("repo", "aur", "alle", "fremd")):
+        skipped.append("pacman nicht verfügbar – pkglist.txt/aur.txt nicht geprüft")
+    else:
+        explicit, every, foreign = inst["repo"] | inst["aur"], inst["alle"], inst["fremd"]
+        for name in sorted(listed["repo"] | listed["aur"] | explicit):
+            if ignored(name, pats):
+                continue
+            source = None if name not in every else "aur" if name in foreign else "repo"
+            homes = [k for k in ("repo", "aur") if name in listed[k]]
+            if source is None:
+                found += [{"kind": "fehlt", "name": name, "list": KIND_LIST[k]} for k in homes]
+            elif not homes:
+                if name in explicit:
+                    found.append({"kind": "neu", "name": name, "list": KIND_LIST[source]})
+            else:
+                found += [{"kind": "liste", "name": name, "list": KIND_LIST[source], "from": KIND_LIST[k]}
+                          for k in homes if k != source]
+
+    if inst.get("flatpak") is None:
+        if listed["flatpak"]:
+            skipped.append("flatpak nicht verfügbar – flatpak.txt nicht geprüft")
+    else:
+        for name in sorted(inst["flatpak"] - listed["flatpak"]):
+            if not ignored(name, pats):
+                found.append({"kind": "neu", "name": name, "list": "flatpak.txt"})
+        for name in sorted(listed["flatpak"] - inst["flatpak"]):
+            if not ignored(name, pats):
+                found.append({"kind": "fehlt", "name": name, "list": "flatpak.txt"})
+    return found, skipped
+
+
+def updated_lists(lists: dict[str, list[str]], found: list[dict]) -> dict[str, list[str]]:
+    """Listen nach dem Übernehmen der Befunde: neue rein, fehlende raus, falsch einsortierte umziehen. Sortiert."""
+    new = {f: set(entries) for f, entries in lists.items()}
+    for f in PKG_LISTS:
+        new.setdefault(f, set())
+    for item in found:
+        if item["kind"] == "neu":
+            new[item["list"]].add(item["name"])
+        elif item["kind"] == "fehlt":
+            new[item["list"]].discard(item["name"])
+        elif item["kind"] == "liste":
+            new[item["from"]].discard(item["name"])
+            new[item["list"]].add(item["name"])
+    return {f: sorted(v) for f, v in new.items()}
+
+
+def write_lists(pkg_dir: Path, lists: dict[str, list[str]]) -> list[str]:
+    """Listen schreiben (eine Zeile pro Paket, ohne Kommentare – install.sh reicht sie direkt an pacman/yay).
+    Gibt die tatsächlich geänderten Dateien zurück."""
+    changed = []
+    for f, entries in lists.items():
+        p = pkg_dir / f
+        text = "".join(e + "\n" for e in entries)
+        if not p.exists() or p.read_text() != text:
+            p.write_text(text)
+            changed.append(f)
+    return changed
+
+
+def load_lists(pkg_dir: Path) -> dict[str, list[str]]:
+    return {f: read_list(pkg_dir / f) for f in PKG_LISTS}
+
+
+def check_packages(write: bool = False, runner=run) -> dict:
+    pkg_dir = DOTFILES / "packages"
+    lists = load_lists(pkg_dir)
+    found, skipped = package_drift(lists, installed_packages(runner), read_list(pkg_dir / "ignore.txt"))
+    res = {"area": "pakete", "title": "Pakete (packages/)", "items": found, "skipped": skipped}
+    if write and found:
+        res["written"] = write_lists(pkg_dir, updated_lists(lists, found))
+    return res
+
+
+# ── Ausgabe ────────────────────────────────────────────────────────────────
+def describe(item: dict) -> str:
+    k = item["kind"]
+    if k == "neu":
+        return f"installiert, fehlt in {item['list']}"
+    if k == "fehlt":
+        return f"in {item['list']}, aber nicht installiert"
+    if k == "liste":
+        return f"steht in {item['from']}, gehört nach {item['list']}"
+    return k
+
+
+SIGN = {"neu": "\033[32m+\033[0m", "fehlt": "\033[31m−\033[0m", "liste": "\033[33m↔\033[0m"}
+HINT = {"pakete": "dotdrift pakete --write übernimmt den Stand dieses Rechners (danach git diff packages/ prüfen)"}
+
+
+def print_text(results: list[dict]) -> None:
+    for r in results:
+        print(f"\n\033[1m{r['title']}\033[0m")
+        for s in r["skipped"]:
+            print(f"  \033[33m–\033[0m {s}")
+        if not r["items"]:
+            if not r["skipped"]:
+                print("  \033[32m✓\033[0m keine Abweichung")
+            continue
+        width = max(len(i["name"]) for i in r["items"])
+        for i in r["items"]:
+            print(f"  {SIGN.get(i['kind'], '•')} {i['name']:<{width}}  {describe(i)}")
+        if r.get("written") is not None:
+            print(f"  → geschrieben: {', '.join(r['written']) or 'nichts'} (git diff packages/)")
+        elif r["area"] in HINT:
+            print(f"  → {HINT[r['area']]}")
+    print()
+
+
+def main(argv: list[str]) -> int:
+    areas = [a for a in argv if not a.startswith("-")]
+    flags = {a for a in argv if a.startswith("-")}
+    if flags - {"--json", "--write", "-h", "--help"} or set(areas) - set(AREAS):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    if flags & {"-h", "--help"}:
+        print(__doc__.strip())
+        return 0
+    write = "--write" in flags
+    if write and areas != ["pakete"]:
+        print("--write geht nur mit genau einem Bereich: dotdrift pakete --write", file=sys.stderr)
+        return 2
+    checks = {"pakete": lambda: check_packages(write)}
+    results = [checks[a]() for a in (areas or AREAS)]
+    drift = sum(len(r["items"]) for r in results if r.get("written") is None)
+    if "--json" in flags:
+        print(json.dumps({"time": int(time.time()), "repo": str(DOTFILES), "drift": drift, "areas": results},
+                         ensure_ascii=False))
+    else:
+        print_text(results)
+    return 1 if drift else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
