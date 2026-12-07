@@ -17,10 +17,12 @@ import _env
 
 FAKES = _env.ROOT / "tests/fakes"
 TOOLS = ["bash", "env", "realpath", "dirname", "find", "sort", "grep", "xargs", "cat", "date", "mkdir", "mv", "cmp",
-         "install", "rm", "mktemp", "python3", "basename", "head", "tr"]
+         "install", "rm", "mktemp", "python3", "basename", "head", "tr", "readlink"]
 
 
-class InstallTest(unittest.TestCase):
+class InstallBase(unittest.TestCase):
+    """Wegwerf-$HOME, Repo-Kopie und Attrappen-PATH; die Tests stehen in den Unterklassen."""
+
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -80,6 +82,8 @@ class InstallTest(unittest.TestCase):
         return {".zshrc": "zsh", ".local/bin/dotdoctor": "bin",
                 ".config/alacritty/alacritty.toml": "alacritty"}[rel]
 
+
+class InstallTest(InstallBase):
     # ── Grundlauf ─────────────────────────────────────────────────
     def test_frisches_home(self):
         out = self.ok()
@@ -151,6 +155,32 @@ class InstallTest(unittest.TestCase):
         r = self.run_install()
         self.assertEqual(r.returncode, 1)
         self.assertIn("~/.local\n", r.stdout)
+
+    def test_absoluter_link_ins_repo_ist_konflikt(self):
+        """stow kennt nur relative Links: ein absoluter Link, selbst aufs richtige Ziel, gehört ihm nicht."""
+        (self.home / ".zshrc").symlink_to(self.repo / "zsh/.zshrc")
+        r = self.run_install()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("~/.zshrc\n", r.stdout)
+
+    def test_link_auf_anderes_paket_ist_konflikt(self):
+        (self.home / ".zshrc").symlink_to(os.path.relpath(self.repo / "tmux/.config/tmux/tmux.conf", self.home))
+        r = self.run_install()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("~/.zshrc\n", r.stdout)
+
+    def test_toter_link_ins_repo_wird_ersetzt(self):
+        (self.home / ".zshrc").symlink_to(os.path.relpath(self.repo / "zsh/.zshrc-alt", self.home))
+        self.assertIn("keine Konflikte", self.ok())
+        self.assert_linked(".zshrc")
+
+    def test_ordner_link_wird_aufgefaltet(self):
+        """Ordner-Link eines anderen Pakets an einer Stelle, wo auch ein Paket einen Ordner hat: kein Konflikt."""
+        (self.home / ".config").mkdir()
+        (self.home / ".config/alacritty").symlink_to(os.path.relpath(self.repo / "gtk/.config/gtk-3.0",
+                                                                     self.home / ".config"))
+        self.assertIn("keine Konflikte", self.ok())
+        self.assert_linked(".config/alacritty/alacritty.toml")
 
     def test_eigene_dateien_in_echtem_ordner_stoeren_nicht(self):
         (self.home / ".config/fremd").mkdir(parents=True)

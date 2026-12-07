@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stow-Attrappe mit Ordner-Falten wie GNU stow: legt Links an, entfaltet fremde Ordner-Links, bricht bei Konflikt ab.
+"""stow-Attrappe mit Ordner-Falten wie GNU stow: legt Links an, entfaltet Ordner-Links anderer Pakete, ersetzt tote Links, bricht bei Konflikt ab.
 Protokolliert jeden Aufruf nach $HOME/stow.log. --simulate ändert nichts."""
 import os
 import sys
@@ -16,7 +16,8 @@ conflicts = []
 
 
 def owned(p: Path) -> bool:
-    return p.is_symlink() and str(p.resolve()).startswith(str(stow_dir) + "/")
+    """Wie stow: nur relative Links ins stow-Verzeichnis gehören stow."""
+    return p.is_symlink() and not os.readlink(p).startswith("/") and str(p.resolve()).startswith(str(stow_dir) + "/")
 
 
 def link(src: Path, t: Path) -> None:
@@ -28,6 +29,10 @@ def stow(src_dir: Path, tgt_dir: Path) -> None:
     for e in sorted(src_dir.iterdir()):
         t = tgt_dir / e.name
         if not t.exists() and not t.is_symlink():
+            link(e, t)
+        elif owned(t) and not t.exists():   # toter Link ins Repo: ersetzen
+            if not simulate:
+                t.unlink()
             link(e, t)
         elif owned(t):
             other = t.resolve()
