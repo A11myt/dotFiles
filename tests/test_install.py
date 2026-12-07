@@ -175,12 +175,14 @@ class InstallTest(InstallBase):
         self.assert_linked(".zshrc")
 
     def test_ordner_link_wird_aufgefaltet(self):
-        """Ordner-Link eines anderen Pakets an einer Stelle, wo auch ein Paket einen Ordner hat: kein Konflikt."""
-        (self.home / ".config").mkdir()
-        (self.home / ".config/alacritty").symlink_to(os.path.relpath(self.repo / "gtk/.config/gtk-3.0",
-                                                                     self.home / ".config"))
+        """~/.config/systemd/user war von stow auf ein Paket gefaltet; weitere Pakete teilen den Ordner: kein Konflikt."""
+        unit_dir = self.home / ".config/systemd"
+        unit_dir.mkdir(parents=True)
+        (unit_dir / "user").symlink_to(os.path.relpath(self.repo / "matugen/.config/systemd/user", unit_dir))
         self.assertIn("keine Konflikte", self.ok())
-        self.assert_linked(".config/alacritty/alacritty.toml")
+        self.assertFalse((unit_dir / "user").is_symlink())
+        for unit in ("wallthemes-auto.timer", "backup.timer", "session-save.timer"):
+            self.assertTrue((unit_dir / "user" / unit).is_file(), unit)
 
     def test_eigene_dateien_in_echtem_ordner_stoeren_nicht(self):
         (self.home / ".config/fremd").mkdir(parents=True)
