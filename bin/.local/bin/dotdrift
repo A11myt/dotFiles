@@ -14,6 +14,10 @@ Bereiche:
            (pacman -Qqen / -Qqem, flatpak list). Was bewusst nur auf diesem Rechner sein soll: packages/ignore.txt
   etc      Dateien aus system/MANIFEST gegen /etc (mit Diff, .pacnew-Hinweis). --write kopiert geänderte Dateien
            ins Repo; „einmal“-Dateien (Timeshift) gehören dem Rechner und werden nur auf Fehlen geprüft
+  dienste  system/UNITS gegen systemctl is-enabled (aus, maskiert, fehlt) und Repo-Units, die nur auf dem Rechner
+           aktiviert wurden. --write trägt diese in system/UNITS ein
+  home     stow-Pakete: nicht committete/unversionierte Dateien im Repo (Programme schreiben über gefaltete
+           Ordner-Links hinein), nicht verlinkte Dateien, tote Links ins Repo. Ohne --write
 
 Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
 """
@@ -37,22 +41,28 @@ def _find_dotfiles() -> Path:
 
 
 DOTFILES = _find_dotfiles()
-AREAS = ("pakete", "etc")
+AREAS = ("pakete", "etc", "dienste", "home")
 
 # Immer ignoriert: Debug-Pakete aus AUR-Builds (makepkg.conf schaltet sie ab, alte können noch da sein)
 DEFAULT_IGNORE = ("*-debug",)
 
 
 # ── Hilfen ─────────────────────────────────────────────────────────────────
-def run(cmd: list[str]) -> list[str] | None:
-    """Zeilen der Ausgabe; None, wenn das Programm fehlt oder scheitert. pacman -Q… ohne Treffer (rc 1, leer) → []."""
+def run_raw(cmd: list[str]) -> tuple[int, str, str] | None:
+    """(Exit-Code, stdout, stderr); None, wenn das Programm fehlt oder hängt."""
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if r.returncode and (r.stdout.strip() or r.returncode != 1):
+    return r.returncode, r.stdout, r.stderr
+
+
+def run(cmd: list[str]) -> list[str] | None:
+    """Zeilen der Ausgabe; None, wenn das Programm fehlt oder scheitert. pacman -Q… ohne Treffer (rc 1, leer) → []."""
+    r = run_raw(cmd)
+    if r is None or (r[0] and (r[1].strip() or r[0] != 1)):
         return None
-    return [l.strip() for l in r.stdout.splitlines() if l.strip()]
+    return [l.strip() for l in r[1].splitlines() if l.strip()]
 
 
 def read_list(path: Path) -> list[str]:
@@ -277,6 +287,196 @@ def check_etc(write: bool = False) -> dict:
     return res
 
 
+# ── Dienste ────────────────────────────────────────────────────────────────
+# „linked“ heißt NICHT aktiviert: so meldet systemd Unit-Dateien, die selbst Links sind (stow ohne gefalteten Ordner)
+ENABLED_OK = {"enabled", "enabled-runtime", "static", "indirect", "alias", "generated"}
+
+
+def read_units(path: Path) -> list[dict]:
+    """system/UNITS: Ebene Unit [now] [# Zweck]."""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        f = line.split("#", 1)[0].split()
+        if len(f) >= 2:
+            out.append({"level": f[0], "unit": f[1], "now": f[2:3] == ["now"]})
+    return out
+
+
+def repo_user_units(repo: Path, pkgs: list[str]) -> set[str]:
+    """User-Units, die per stow aus dem Repo kommen (ohne Vorlagen wie notify-failure@.service)."""
+    return {p.name for pkg in pkgs for p in (repo / pkg / ".config/systemd/user").glob("*.*")
+            if "@" not in p.name and p.suffix in (".service", ".timer", ".socket", ".path")}
+
+
+def units_drift(units: list[dict], repo_units: set[str], runner=run_raw) -> tuple[list[dict], list[str]]:
+    """Units aus system/UNITS gegen systemctl is-enabled; dazu Repo-Units, die nur auf dem Rechner aktiviert wurden.
+
+    Befund-Arten:
+      aus       steht in system/UNITS, ist aber nicht aktiviert  → systemctl [--user] enable …
+      maskiert  systemctl mask                                  → bewusst? dann aus system/UNITS streichen
+      fehlt     Unit-Datei nicht da (Paket fehlt / nicht verlinkt)
+      neu       Repo-Unit auf dem Rechner aktiviert, fehlt in system/UNITS (Neuaufbau würde sie vergessen)
+    """
+    found, skipped = [], []
+    unreachable = set()
+    for u in units:
+        level = u["level"]
+        if level in unreachable:
+            continue
+        cmd = ["systemctl"] + (["--user"] if level == "user" else []) + ["is-enabled", u["unit"]]
+        r = runner(cmd)
+        if r is None:
+            skipped.append("systemctl nicht verfügbar – Dienste nicht geprüft")
+            return found, skipped
+        rc, out, err = r
+        state = out.strip().splitlines()[0] if out.strip() else ""
+        user = " --user" if level == "user" else ""
+        sudo = "sudo " if level == "system" else ""
+        base = {"name": u["unit"], "level": level}
+        if state in ENABLED_OK:
+            continue
+        if state in ("disabled", "linked", "linked-runtime"):
+            found.append({**base, "kind": "aus", "text": f"nicht aktiviert → {sudo}systemctl{user} enable --now {u['unit']}"})
+        elif state == "masked":
+            found.append({**base, "kind": "maskiert", "text": f"maskiert (systemctl{user} unmask …) – oder aus system/UNITS streichen"})
+        elif state == "not-found" or "No such file" in err or "not found" in err.lower():
+            found.append({**base, "kind": "fehlt", "text": "Unit-Datei fehlt (Paket installiert? ./install.sh verlinkt?)"})
+        else:   # z. B. keine Verbindung zur Benutzerinstanz (SSH, Cron)
+            unreachable.add(level)
+            skipped.append(f"systemctl{user} antwortet nicht ({(err or out).strip()[:60] or f'Exit {rc}'}) – {level}-Units nicht geprüft")
+    if "user" not in unreachable and repo_units:
+        listed = {u["unit"] for u in units if u["level"] == "user"}
+        r = runner(["systemctl", "--user", "list-unit-files", "--state=enabled", "--no-legend", "--plain"])
+        if r is not None and r[0] == 0:
+            enabled = {l.split()[0] for l in r[1].splitlines() if l.strip()}
+            for name in sorted((enabled & repo_units) - listed):
+                found.append({"name": name, "level": "user", "kind": "neu",
+                              "text": "auf dem Rechner aktiviert, fehlt in system/UNITS"})
+    return found, skipped
+
+
+def write_units(path: Path, found: list[dict]) -> list[str]:
+    """Neue Units an system/UNITS anhängen. Gibt die Datei zurück, wenn sich etwas geändert hat."""
+    new = [i for i in found if i["kind"] == "neu"]
+    if not new:
+        return []
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    text += "".join(f"{i['level']:<7} {i['name']}\n" for i in new)
+    path.write_text(text, encoding="utf-8")
+    return ["system/UNITS"]
+
+
+def check_units(write: bool = False, runner=run_raw) -> dict:
+    found, skipped = units_drift(read_units(DOTFILES / "system/UNITS"), repo_user_units(DOTFILES, stow_pkgs(DOTFILES)),
+                                 runner)
+    res = {"area": "dienste", "title": "Dienste und Timer (system/UNITS)", "items": found, "skipped": skipped,
+           "drift": len(found)}
+    if write and any(i["kind"] == "neu" for i in found):
+        res["written"] = write_units(DOTFILES / "system/UNITS", found)
+        res["items"] = [i if i["kind"] != "neu" else {**i, "kind": "übernommen", "text": "→ system/UNITS"}
+                        for i in found]
+        res["drift"] = sum(i["kind"] != "übernommen" for i in res["items"])
+    return res
+
+
+# ── Home (stow) ────────────────────────────────────────────────────────────
+def stow_pkgs(repo: Path) -> list[str]:
+    import re
+    install = repo / "install.sh"
+    m = re.search(r"^STOW_PKGS=\((.*)\)", install.read_text(), re.M) if install.exists() else None
+    return m.group(1).split() if m else []
+
+
+def git_lines(repo: Path, *args: str) -> list[str] | None:
+    r = run_raw(["git", "-C", str(repo), *args])
+    if r is None or r[0]:
+        return None
+    return [l for l in r[1].split("\0") if l]
+
+
+def repo_changes(repo: Path, pkgs: list[str]) -> list[dict] | None:
+    """Dateien in den stow-Paketen, die nicht committet sind. Typisch: Ein Programm schreibt über einen gefalteten
+    Ordner-Link (~/.config/x → Repo) direkt ins Repo – neue Dateien fehlen sonst nach einem Neuaufbau."""
+    lines = git_lines(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *pkgs) if pkgs else []
+    if lines is None:
+        return None
+    found, skip_next = [], False
+    for entry in lines:
+        if skip_next:           # bei Umbenennungen folgt der alte Name als eigener Eintrag
+            skip_next = False
+            continue
+        code, path = entry[:2], entry[3:]
+        skip_next = "R" in code or "C" in code
+        if code == "??":
+            found.append({"kind": "unversioniert", "name": path,
+                          "text": "neu im Repo, nicht versioniert → committen oder in .gitignore"})
+        else:
+            found.append({"kind": "geändert", "name": path, "text": "geändert, nicht committet"})
+    return found
+
+
+def unlinked(repo: Path, home: Path, pkgs: list[str]) -> list[dict] | None:
+    """Versionierte Dateien der stow-Pakete, die in ~ nicht auf das Repo zeigen (Paket nicht oder halb verlinkt)."""
+    found = []
+    for pkg in pkgs:
+        files = git_lines(repo, "ls-files", "-z", "--", pkg)
+        if files is None:
+            return None
+        missing = []
+        for f in files:
+            rel = f[len(pkg) + 1:]
+            if Path(rel).name in (".gitignore", ".gitmodules") or rel.split("/")[0] in ("README.md", "LICENSE"):
+                continue
+            if os.path.realpath(home / rel) != os.path.realpath(repo / f):
+                missing.append("~/" + rel)
+        if missing:
+            found.append({"kind": "unverlinkt", "name": pkg,
+                          "text": f"{len(missing)} von {len(files)} Dateien nicht verlinkt → ./install.sh",
+                          "detail": missing[:5] + ([f"… und {len(missing) - 5} weitere"] if len(missing) > 5 else [])})
+    return found
+
+
+# (Ordner, Tiefe): wo stow-Links liegen können, ohne ganz ~ zu durchsuchen
+LINK_ROOTS = ((".", 1), (".config", 3), (".local/bin", 1), (".local/share", 2))
+
+
+def dead_links(repo: Path, home: Path) -> list[dict]:
+    """Links in ~, die ins Repo zeigen, deren Ziel es dort aber nicht mehr gibt (Datei im Repo gelöscht/umbenannt)."""
+    repo_real = os.path.realpath(repo) + os.sep
+    found = []
+    for root, depth in LINK_ROOTS:
+        top = home / root
+        if not top.is_dir() or top.is_symlink() and root != ".":
+            continue
+        for dirpath, dirnames, filenames in os.walk(top):
+            level = len(Path(dirpath).relative_to(top).parts)
+            for name in dirnames + filenames:
+                p = os.path.join(dirpath, name)
+                if not os.path.islink(p):
+                    continue
+                target = os.path.normpath(os.path.join(os.path.realpath(dirpath), os.readlink(p)))
+                if target.startswith(repo_real) and not os.path.exists(p):
+                    found.append({"kind": "tot", "name": "~/" + os.path.relpath(p, home),
+                                  "text": f"zeigt ins Repo auf {os.path.relpath(target, repo_real)}, das es nicht mehr gibt → löschen"})
+            dirnames[:] = [d for d in dirnames if level + 1 < depth and not os.path.islink(os.path.join(dirpath, d))]
+    return sorted({f["name"]: f for f in found}.values(), key=lambda f: f["name"])
+
+
+def check_home() -> dict:
+    pkgs = stow_pkgs(DOTFILES)
+    res = {"area": "home", "title": "Dotfiles in ~ (stow-Pakete)", "items": [], "skipped": []}
+    if not pkgs:
+        res["skipped"].append("STOW_PKGS in install.sh nicht gefunden")
+    changes, links = repo_changes(DOTFILES, pkgs), unlinked(DOTFILES, HOME, pkgs)
+    if changes is None or links is None:
+        res["skipped"].append("git nicht verfügbar oder kein Repo – Repo-Änderungen und Links nicht geprüft")
+    res["items"] = (changes or []) + (links or []) + dead_links(DOTFILES, HOME)
+    res["drift"] = len(res["items"])
+    return res
+
+
 # ── Ausgabe ────────────────────────────────────────────────────────────────
 def describe(item: dict) -> str:
     if "text" in item:
@@ -293,10 +493,13 @@ def describe(item: dict) -> str:
 
 SIGN = {"neu": "\033[32m+\033[0m", "fehlt": "\033[31m−\033[0m", "liste": "\033[33m↔\033[0m",
         "geändert": "\033[33m~\033[0m", "pacnew": "\033[33m!\033[0m", "unlesbar": "\033[33m?\033[0m",
-        "übernommen": "\033[32m✓\033[0m"}
+        "übernommen": "\033[32m✓\033[0m", "aus": "\033[31m−\033[0m", "maskiert": "\033[33m!\033[0m",
+        "unversioniert": "\033[32m+\033[0m", "unverlinkt": "\033[31m−\033[0m", "tot": "\033[31m✗\033[0m"}
 HINT = {"pakete": "dotdrift pakete --write übernimmt den Stand dieses Rechners (danach git diff packages/ prüfen)",
         "etc": "dotdrift etc --write übernimmt geänderte Dateien ins Repo · ./install.sh --system schreibt das Repo nach /etc"}
-WRITTEN_DIR = {"pakete": "packages/", "etc": "system/"}
+HINT["dienste"] = "dotdrift dienste --write trägt auf dem Rechner aktivierte Repo-Units in system/UNITS ein"
+HINT["home"] = "git -C <repo> status zeigt die Änderungen · ./install.sh verlinkt fehlende Dateien"
+WRITTEN_DIR = {"pakete": "packages/", "etc": "system/", "dienste": "system/UNITS"}
 
 
 def colored_diff(line: str) -> str:
@@ -319,7 +522,7 @@ def print_text(results: list[dict]) -> None:
         for i in r["items"]:
             print(f"  {SIGN.get(i['kind'], '•')} {i['name']:<{width}}  {describe(i)}")
             if r.get("written") is None:
-                for line in i.get("diff", []):
+                for line in i.get("diff", []) + i.get("detail", []):
                     print(f"      {colored_diff(line)}")
         if r.get("written") is not None:
             print(f"  → geschrieben: {', '.join(r['written']) or 'nichts'} (git diff {WRITTEN_DIR[r['area']]})")
@@ -341,7 +544,12 @@ def main(argv: list[str]) -> int:
     if write and len(areas) != 1:
         print("--write geht nur mit genau einem Bereich, z. B.: dotdrift pakete --write", file=sys.stderr)
         return 2
-    checks = {"pakete": lambda: check_packages(write), "etc": lambda: check_etc(write)}
+    if write and areas[0] == "home":
+        print("dotdrift home kennt kein --write: Änderungen im Repo selbst committen, Links mit ./install.sh setzen",
+              file=sys.stderr)
+        return 2
+    checks = {"pakete": lambda: check_packages(write), "etc": lambda: check_etc(write),
+              "dienste": lambda: check_units(write), "home": check_home}
     results = [checks[a]() for a in (areas or AREAS)]
     drift = sum(r["drift"] for r in results)
     if "--json" in flags:

@@ -282,5 +282,131 @@ class EtcRundlauf(InstallBase):
         self.assertEqual(self.dotdrift().returncode, 0)
 
 
+def fake_systemctl(states: dict, enabled_user=(), err=""):
+    """run_raw-Attrappe: is-enabled liefert states[(ebene, unit)] (fehlt → not-found), list-unit-files enabled_user."""
+    calls = []
+
+    def runner(cmd):
+        calls.append(cmd)
+        level = "user" if "--user" in cmd else "system"
+        if "list-unit-files" in cmd:
+            return 0, "".join(f"{u} enabled enabled\n" for u in enabled_user), ""
+        if err:
+            return 1, "", err
+        state = states.get((level, cmd[-1]), "not-found")
+        return (0 if state in dotdrift.ENABLED_OK else 1), state + "\n", ""
+    runner.calls = calls
+    return runner
+
+
+UNITS = [{"level": "system", "unit": "greetd.service", "now": False},
+         {"level": "user", "unit": "backup.timer", "now": False},
+         {"level": "user", "unit": "nightlight.timer", "now": False},
+         {"level": "user", "unit": "ssh-agent.socket", "now": True}]
+
+
+class UnitsDrift(unittest.TestCase):
+    def test_alles_aktiv(self):
+        r = fake_systemctl({("system", "greetd.service"): "enabled", ("user", "backup.timer"): "enabled",
+                            ("user", "nightlight.timer"): "enabled", ("user", "ssh-agent.socket"): "static"},
+                           enabled_user=["backup.timer", "nightlight.timer"])
+        self.assertEqual(dotdrift.units_drift(UNITS, {"backup.timer", "nightlight.timer"}, r), ([], []))
+
+    def test_aus_linked_maskiert_fehlt(self):
+        # backup.timer ist per stow verlinkt, aber nicht aktiviert → systemd sagt „linked“
+        r = fake_systemctl({("system", "greetd.service"): "disabled", ("user", "backup.timer"): "linked",
+                            ("user", "ssh-agent.socket"): "masked"})
+        found, skipped = dotdrift.units_drift(UNITS, set(), r)
+        self.assertEqual([(i["kind"], i["name"]) for i in found], [
+            ("aus", "greetd.service"), ("aus", "backup.timer"), ("fehlt", "nightlight.timer"),
+            ("maskiert", "ssh-agent.socket")])
+        self.assertIn("sudo systemctl enable --now greetd.service", found[0]["text"])
+        self.assertIn("systemctl --user enable --now backup.timer", found[1]["text"])
+        self.assertEqual(skipped, [])
+
+    def test_neu_nur_aus_dem_repo(self):
+        r = fake_systemctl({("system", "greetd.service"): "enabled", ("user", "backup.timer"): "enabled",
+                            ("user", "nightlight.timer"): "enabled", ("user", "ssh-agent.socket"): "enabled"},
+                           enabled_user=["backup.timer", "nightlight.timer", "spotifyd.service", "session-save.timer"])
+        found, _ = dotdrift.units_drift(UNITS, {"backup.timer", "nightlight.timer", "session-save.timer"}, r)
+        self.assertEqual([(i["kind"], i["name"]) for i in found], [("neu", "session-save.timer")])
+
+    def test_benutzerinstanz_nicht_erreichbar(self):
+        r = fake_systemctl({}, err="Failed to connect to bus: No medium found")
+        found, skipped = dotdrift.units_drift(UNITS, {"backup.timer"}, r)
+        self.assertEqual(found, [])
+        self.assertEqual(len(skipped), 2)       # system und user je einmal, nicht pro Unit
+        self.assertFalse(any("list-unit-files" in c for c in r.calls))
+
+    def test_ohne_systemctl(self):
+        found, skipped = dotdrift.units_drift(UNITS, set(), lambda cmd: None)
+        self.assertEqual(found, [])
+        self.assertEqual(skipped, ["systemctl nicht verfügbar – Dienste nicht geprüft"])
+
+    def test_units_datei_und_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "UNITS"
+            p.write_text("# Kopf\nsystem  greetd.service   # Login\nuser    ssh-agent.socket  now\n")
+            self.assertEqual(dotdrift.read_units(p), [{"level": "system", "unit": "greetd.service", "now": False},
+                                                      {"level": "user", "unit": "ssh-agent.socket", "now": True}])
+            self.assertEqual(dotdrift.write_units(p, [{"kind": "aus", "name": "x.timer", "level": "user"}]), [])
+            self.assertEqual(dotdrift.write_units(p, [{"kind": "neu", "name": "y.timer", "level": "user"}]),
+                             ["system/UNITS"])
+            self.assertEqual([u["unit"] for u in dotdrift.read_units(p)], ["greetd.service", "ssh-agent.socket",
+                                                                           "y.timer"])
+
+
+class HomeDrift(unittest.TestCase):
+    """Wegwerf-Repo mit git und Wegwerf-$HOME: nicht committet, nicht verlinkt, tote Links."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        base = Path(d.name)
+        self.repo, self.home = base / "repo", base / "home"
+        self.home.mkdir()
+        for f, text in {"install.sh": "STOW_PKGS=(app zsh)\n", "app/.config/app/a.conf": "a\n",
+                        "app/.config/app/b.conf": "b\n", "app/README.md": "doku\n", "zsh/.zshrc": "z\n",
+                        ".gitignore": "app/.config/app/cache/\n"}.items():
+            (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / f).write_text(text)
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git[:3] + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "x"], check=True)
+        # wie stow: ~/.config/app gefaltet, ~/.zshrc einzeln
+        (self.home / ".config").mkdir()
+        (self.home / ".config/app").symlink_to(os.path.relpath(self.repo / "app/.config/app", self.home / ".config"))
+        (self.home / ".zshrc").symlink_to(os.path.relpath(self.repo / "zsh/.zshrc", self.home))
+
+    def test_alles_sauber(self):
+        pkgs = dotdrift.stow_pkgs(self.repo)
+        self.assertEqual(pkgs, ["app", "zsh"])
+        self.assertEqual(dotdrift.repo_changes(self.repo, pkgs), [])
+        self.assertEqual(dotdrift.unlinked(self.repo, self.home, pkgs), [])
+        self.assertEqual(dotdrift.dead_links(self.repo, self.home), [])
+
+    def test_programm_schreibt_ins_repo(self):
+        (self.home / ".config/app/neu.conf").write_text("vom Programm\n")      # landet über den Ordner-Link im Repo
+        (self.home / ".config/app/a.conf").write_text("geändert\n")
+        (self.home / ".config/app/cache").mkdir()
+        (self.home / ".config/app/cache/x").write_text("ignoriert\n")
+        found = dotdrift.repo_changes(self.repo, ["app", "zsh"])
+        self.assertEqual(sorted((i["kind"], i["name"]) for i in found), [
+            ("geändert", "app/.config/app/a.conf"), ("unversioniert", "app/.config/app/neu.conf")])
+
+    def test_nicht_verlinkt(self):
+        (self.home / ".zshrc").unlink()
+        (self.home / ".zshrc").write_text("Standard-zshrc\n")
+        found = dotdrift.unlinked(self.repo, self.home, ["app", "zsh"])
+        self.assertEqual([(i["name"], i["detail"]) for i in found], [("zsh", ["~/.zshrc"])])
+
+    def test_toter_link(self):
+        (self.home / ".config/old.conf").symlink_to(os.path.relpath(self.repo / "app/old.conf", self.home / ".config"))
+        (self.home / ".config/fremd").symlink_to("/nirgendwo")          # tot, aber nicht ins Repo → egal
+        found = dotdrift.dead_links(self.repo, self.home)
+        self.assertEqual([i["name"] for i in found], ["~/.config/old.conf"])
+
+
 if __name__ == "__main__":
     unittest.main()

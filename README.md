@@ -29,7 +29,7 @@ Nicht gestowt:
 
 | Ordner | Zweck |
 |---|---|
-| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST` (liest auch `dotdrift etc`) |
+| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST`, zu aktivierende Dienste/Timer in `system/UNITS` (beides liest auch `dotdrift`) |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
@@ -74,7 +74,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
 | `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
-| `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`--write` übernimmt den Stand des Rechners, `packages/ignore.txt` für Rechner-eigenes); `--json` |
+| `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -108,13 +108,14 @@ stow --target="$HOME" <paket>        # verlinken  ·  stow --target="$HOME" -D <
 dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete, /etc …)
 dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
 dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo holen, dann git diff system/
+dotdrift dienste --write             # von Hand aktivierte Repo-Timer in system/UNITS eintragen
 qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
 ```
 
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.

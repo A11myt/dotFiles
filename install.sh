@@ -236,18 +236,15 @@ if (( SYSTEM )); then
         fi
         [[ -z $hint ]] || note "$hint"
     done 3< system/MANIFEST
-    run sudo systemctl enable reflector.timer paccache.timer
     run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
     run sudo install -d -o "$USER" -g greeter -m 755 "$SYSROOT/var/lib/greeter-theme"
-    run sudo systemctl enable greetd.service
-    run systemctl --user enable --now ssh-agent.socket
-    run systemctl --user enable session-save.timer   # offene Programme merken (session)
-    run systemctl --user enable hyprlog-mirror.service   # Hyprland-Protokoll übersteht Abstürze (~/.logs/hyprland)
-    run systemctl --user enable wallthemes-auto.timer   # Hell/Dunkel nach Sonnenstand (wallthemes auto)
-    run systemctl --user enable nightlight.timer        # Nachtlicht nach Sonnenstand (hyprsunset)
-    run systemctl --user enable backup.timer   # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
-    run systemctl --user enable backup-verify.timer   # monatlich: Backup probeweise wiederherstellen (backup verify)
-    run systemctl --user enable dotdoctor-watch.timer  # neue Probleme (Backup zu alt, Dienste gescheitert) melden
+    log "Dienste und Timer aktivieren (system/UNITS)"
+    while read -r -u 3 level unit opt _; do
+        [[ -z $level || $level == \#* ]] && continue
+        now=(); [[ $opt == now ]] && now=(--now)
+        if [[ $level == system ]]; then run sudo systemctl enable "${now[@]}" "$unit"
+        else run systemctl --user enable "${now[@]}" "$unit"; fi
+    done 3< system/UNITS
 fi
 
 # ── Farbschema ────────────────────────────────────────────────────
