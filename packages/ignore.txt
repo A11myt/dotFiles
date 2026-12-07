@@ -1,0 +1,3 @@
+# Pakete, die bewusst nur auf einem Rechner installiert sind und nicht in pkglist.txt/aur.txt/flatpak.txt sollen.
+# dotdrift meldet sie nicht als Abweichung. Ein Muster pro Zeile (Shell-Muster wie *-git), # leitet Kommentare ein.
+# *-debug ist immer ignoriert.

@@ -1,0 +1,13 @@
+# Dienste und Timer, die install.sh --system aktiviert. Gelesen von install.sh und dotdrift dienste.
+# Spalten: Ebene (system = sudo systemctl, user = systemctl --user)  Unit  [now = gleich starten]  [# Zweck]
+system  reflector.timer                    # Spiegelliste aktuell halten
+system  paccache.timer                     # Paket-Cache aufräumen
+system  greetd.service                     # Login (ReGreet)
+user    ssh-agent.socket        now
+user    session-save.timer                 # offene Programme merken (session)
+user    hyprlog-mirror.service             # Hyprland-Protokoll übersteht Abstürze (~/.logs/hyprland)
+user    wallthemes-auto.timer              # Hell/Dunkel nach Sonnenstand (wallthemes auto)
+user    nightlight.timer                   # Nachtlicht nach Sonnenstand (hyprsunset)
+user    backup.timer                       # tägliches Backup (läuft erst, wenn ~/.config/backup/config existiert)
+user    backup-verify.timer                # monatlich: Backup probeweise wiederherstellen (backup verify)
+user    dotdoctor-watch.timer              # neue Probleme (Backup zu alt, Dienste gescheitert) melden

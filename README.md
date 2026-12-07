@@ -29,9 +29,9 @@ Nicht gestowt:
 
 | Ordner | Zweck |
 |---|---|
-| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system` |
+| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST`, zu aktivierende Dienste/Timer in `system/UNITS` (beides liest auch `dotdrift`) |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
-| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` |
+| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
 | `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
@@ -73,7 +73,8 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme, Abweichungen höchstens wöchentlich) |
+| `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -91,6 +92,7 @@ cd ~/Workspace/Github/dotfiles
 ./install.sh --dry-run --packages --system   # Probelauf: zeigt Konflikte und geänderte Systemdateien
 ./install.sh --packages --system     # ohne Flags: nur stow + Hook + Farbschema; darf beliebig oft laufen
 dotdoctor                            # danach: ist alles grün?
+dotdrift                             # stimmt der Rechner mit dem Repo überein?
 ```
 
 Platte tot, Update kaputt, Login hängt: **[docs/WIEDERHERSTELLUNG.md](docs/WIEDERHERSTELLUNG.md)** (Neuinstallation,
@@ -104,14 +106,17 @@ danach Wallpaper mit `SUPER+W` wählen. Kalender, Postfächer und Twitch einmal 
 ```bash
 stow --target="$HOME" -n -v <paket>  # Probelauf
 stow --target="$HOME" <paket>        # verlinken  ·  stow --target="$HOME" -D <paket>  entlinken
-pacman -Qqen > packages/pkglist.txt && pacman -Qqem | grep -v -- -debug$ > packages/aur.txt   # Paketlisten aktualisieren
+dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete, /etc …)
+dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
+dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo holen, dann git diff system/
+dotdrift dienste --write             # von Hand aktivierte Repo-Timer in system/UNITS eintragen
 qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
 ```
 
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.

@@ -1,0 +1,14 @@
+# Welche Datei aus system/ wohin unter /etc gehört. Gelesen von install.sh --system und dotdrift etc.
+# Spalten: Quelle (relativ zu system/)  Ziel  Optionen (Komma-Liste oder -)  [Hinweis nach dem ersten Kopieren]
+#   einmal   nur kopieren, wenn das Ziel fehlt; danach gehört die Datei dem Rechner (dotdrift vergleicht sie nicht)
+#   vorlage  @HOME@ wird durch das echte $HOME ersetzt
+# ./check.sh prüft, dass jede Datei unter system/ hier genau einmal steht.
+greetd/config.toml                 /etc/greetd/config.toml                  -
+greetd/regreet.toml                /etc/greetd/regreet.toml                 -
+greetd/hyprland-greeter.lua        /etc/greetd/hyprland-greeter.lua         -
+pam.d/greetd                       /etc/pam.d/greetd                        -
+pacman/pacman.conf                 /etc/pacman.conf                         -
+reflector/reflector.conf           /etc/xdg/reflector/reflector.conf        -
+tmpfiles/battery-thresholds.conf   /etc/tmpfiles.d/battery-thresholds.conf  -
+# enthält die UUID der alten Root-Partition und schließt das eigene $HOME aus
+timeshift/timeshift.json           /etc/timeshift/timeshift.json            einmal,vorlage  ⚠ timeshift.json enthält die UUID der alten Root-Partition → in Timeshift neu wählen

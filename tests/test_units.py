@@ -1,7 +1,7 @@
 """systemd-User-Units der stow-Pakete (statisch) und unit-failed (gegen Attrappen).
 
 Laufen lassen lassen sich die Units hier nicht; geprüft wird, dass sie zusammenpassen:
-OnFailure überall, Timer ↔ Service, ExecStart-Ziele existieren, install.sh aktiviert alles,
+OnFailure überall, Timer ↔ Service, ExecStart-Ziele existieren, install.sh (system/UNITS) aktiviert alles,
 und – wenn vorhanden – `systemd-analyze verify` meldet nichts.
 """
 import configparser
@@ -61,8 +61,9 @@ class Units(unittest.TestCase):
                     self.assertTrue(os.access(BIN / m.group(1), os.X_OK), f"{m.group(1)} fehlt in bin/")
 
     def test_install_sh_aktiviert_alles_mit_install_abschnitt(self):
-        install = (ROOT / "install.sh").read_text()
-        enabled = set(re.findall(r"systemctl --user enable (?:--now )?(\S+)", install))
+        """install.sh --system aktiviert, was in system/UNITS steht (Ebene user)."""
+        enabled = {f[1] for line in (ROOT / "system/UNITS").read_text().splitlines()
+                   if len(f := line.split("#", 1)[0].split()) >= 2 and f[0] == "user"}
         for p in UNITS:
             if not parse(p).has_section("Install"):
                 continue

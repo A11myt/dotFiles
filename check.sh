@@ -78,6 +78,36 @@ extra=$(comm -13 <(printf '%s\n' "${dirs[@]}") <(echo "$listed"))
 if [[ -z $missing && -z $extra ]]; then ok "install.sh: STOW_PKGS passt zu den Paketordnern"
 else bad "install.sh: STOW_PKGS fehlt [${missing//$'\n'/ }] / unbekannt [${extra//$'\n'/ }]"; fi
 
+# ── system/MANIFEST: jede Datei unter system/ genau einmal, Quellen vorhanden, Ziele absolut; system/UNITS lesbar ──
+if out=$(python3 - <<'PYEOF' 2>&1
+import collections, subprocess, sys
+files = set(subprocess.run(["git", "ls-files", "system"], capture_output=True, text=True).stdout.split()) - {"system/MANIFEST", "system/UNITS"}
+bad, seen, dsts = 0, collections.Counter(), collections.Counter()
+for n, line in enumerate(open("system/MANIFEST", encoding="utf-8"), 1):
+    f = line.split()
+    if not f or f[0].startswith("#"):
+        continue
+    if len(f) < 3 or not f[1].startswith("/") or not set(f[2].split(",")) <= {"-", "einmal", "vorlage"}:
+        print(f"system/MANIFEST:{n}: erwartet 'Quelle /ziel optionen [hinweis]'"); bad = 1; continue
+    seen["system/" + f[0]] += 1; dsts[f[1]] += 1
+for f in sorted(files - set(seen)): print(f"nicht im Manifest: {f}"); bad = 1
+for f in sorted(set(seen) - files): print(f"Manifest nennt fehlende Datei: {f}"); bad = 1
+for f, c in sorted((seen + dsts).items()):
+    if c > 1: print(f"doppelt im Manifest: {f}"); bad = 1
+units = collections.Counter()
+for n, line in enumerate(open("system/UNITS", encoding="utf-8"), 1):
+    f = line.split("#", 1)[0].split()
+    if not f:
+        continue
+    if len(f) not in (2, 3) or f[0] not in ("system", "user") or "." not in f[1] or f[2:] not in ([], ["now"]):
+        print(f"system/UNITS:{n}: erwartet 'system|user unit [now]'"); bad = 1; continue
+    units[tuple(f[:2])] += 1
+for u, c in sorted(units.items()):
+    if c > 1: print(f"doppelt in system/UNITS: {' '.join(u)}"); bad = 1
+sys.exit(bad)
+PYEOF
+); then ok "system/MANIFEST passt zu system/, system/UNITS gültig"; else echo "$out"; bad "system/MANIFEST/UNITS"; fi
+
 if have stow; then
     tmp_home=$(mktemp -d)
     # shellcheck disable=SC2086

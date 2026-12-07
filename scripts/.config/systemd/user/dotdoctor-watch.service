@@ -1,5 +1,5 @@
 [Unit]
-Description=dotdoctor-Wache: neue Probleme bei Backup und Diensten melden
+Description=dotdoctor-Wache: neue Probleme bei Backup, Diensten und Abweichungen vom Repo melden
 OnFailure=notify-failure@%n.service
 
 [Service]

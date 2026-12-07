@@ -4,8 +4,9 @@
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
-  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup + fehlgeschlagene Dienste prüfen und
-                       NEUE Probleme per Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste und (höchstens
+                       wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
+                       Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
 Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht.
 """
@@ -466,6 +467,60 @@ def check_failed_units() -> None:
     report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
 
 
+# ── Abweichungen Rechner ↔ Repo (dotdrift) ─────────────────────────────────
+DOTDRIFT = Path(__file__).resolve().parent / "dotdrift"
+DRIFT_STATE = HOME / ".local/state/dotdoctor/drift.json"
+DRIFT_EVERY = 7 * 86400        # Wache: dotdrift höchstens einmal pro Woche neu laufen lassen
+
+
+def drift_findings(data: dict) -> list[tuple[str, str, str]]:
+    """dotdrift --json → Befunde je Bereich. Abweichungen sind Warnungen: nichts ist kaputt, aber ein Neuaufbau
+    aus dem Repo würde anders aussehen als dieser Rechner."""
+    out = []
+    for a in data.get("areas", []):
+        items = [i for i in a.get("items", []) if i.get("kind") != "übernommen"]
+        if items:
+            out.append(("warn", f"{a['title']}: {len(items)} Abweichung{'en' if len(items) > 1 else ''} → dotdrift {a['area']}",
+                        "\n".join(f"{i['name']}: {i.get('text', i.get('kind', ''))}" for i in items)))
+        elif not a.get("skipped"):
+            out.append(("ok", f"{a['title']}: wie im Repo", ""))
+    return out
+
+
+def run_dotdrift() -> dict | None:
+    try:
+        r = subprocess.run([str(DOTDRIFT), "--json"], capture_output=True, text=True, timeout=300)
+        return json.loads(r.stdout) if r.returncode in (0, 1) else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def drift_data(now: float, max_age: float | None, runner=run_dotdrift) -> dict | None:
+    """Ergebnis von dotdrift; mit max_age wird ein gemerktes Ergebnis wiederverwendet, solange es jung genug ist."""
+    if max_age is not None:
+        try:
+            cached = json.loads(DRIFT_STATE.read_text())
+            if now - cached["time"] < max_age:
+                return cached["data"]
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    data = runner()
+    if data is not None:
+        DRIFT_STATE.parent.mkdir(parents=True, exist_ok=True)
+        DRIFT_STATE.write_text(json.dumps({"time": now, "data": data}, ensure_ascii=False))
+    return data
+
+
+def check_drift(max_age: float | None = None) -> None:
+    section("Abweichungen Rechner ↔ Repo")
+    data = drift_data(time.time(), max_age)
+    if data is None:
+        report("warn", "dotdrift lief nicht – Abweichungen nicht geprüft", f"{DOTDRIFT} --json")
+        return
+    for state, msg, detail in drift_findings(data):
+        report(state, msg, detail)
+
+
 # ── Wache (--notify) ───────────────────────────────────────────────────────
 WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
 
@@ -497,6 +552,7 @@ def watch() -> int:
     check_backup()
     section("Dienste")
     check_failed_units()
+    check_drift(max_age=DRIFT_EVERY)
     for r in new_problems(RESULTS, WATCH_STATE):
         body = "\n".join(r["detail"]) or "Details: dotdoctor"
         try:
@@ -570,6 +626,7 @@ def main() -> int:
     check_dotfiles()
     check_system("--updates" in sys.argv)
     check_backup()
+    check_drift()
     check_desktop()
     if JSON:
         print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
