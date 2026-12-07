@@ -60,6 +60,19 @@ stow_ignored() {   # Standard-Ignorierliste von stow (gekürzt auf das, was hier
     [[ $base == .git || $base == .gitignore || $base == .gitmodules || $base == *~ || $base == \#*\# || $base == .\#* ]]
 }
 owned() { [[ $(realpath -m -- "$1") == "$REPO"/* ]]; }
+# Steht der Link $1 dem Link auf $2 (Repo-Pfad) nicht im Weg? Wie stow:
+#   - absoluter Link                         → gehört nicht stow (stow kennt nur relative Links) → Konflikt
+#   - relativ ins Repo, Ziel fehlt           → stow ersetzt den toten Link
+#   - zeigt schon auf $2                     → schon verlinkt
+#   - beide Ordner                           → stow faltet den Ordner-Link auf
+#   - sonst (fremdes Ziel, anderes Paket)    → Konflikt
+stow_link_ok() {
+    local cur
+    [[ $(readlink -- "$1") != /* ]] && owned "$1" || return 1
+    [[ -e $1 ]] || return 0
+    cur=$(realpath -- "$1")
+    [[ $cur == "$(realpath -m -- "$2")" ]] || [[ -d $cur && -d $2 ]]
+}
 
 find_conflicts() {
     local pkg f rel prefix t
@@ -72,7 +85,7 @@ find_conflicts() {
                 prefix=${prefix:+$prefix/}${rel%%/*}
                 t="$HOME/$prefix"
                 if [[ -L $t ]]; then
-                    owned "$t" || echo "$prefix"
+                    stow_link_ok "$t" "$REPO/$pkg/$prefix" || echo "$prefix"
                     break
                 elif [[ ! -e $t ]]; then
                     break

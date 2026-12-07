@@ -23,5 +23,5 @@ jobs:
 ```
 
 Hinweis: Ubuntu-Runner haben eine ältere shellcheck-Version (0.9) als die lokal getestete (0.11) –
-beim ersten Lauf kurz schauen, ob alles grün ist. Der `stow --simulate`-Teil von `check.sh` ist ungetestet
-(auf der claude-box ist kein stow installiert) und würde erst dort laufen.
+beim ersten Lauf kurz schauen, ob alles grün ist. Der `stow`-Teil von `check.sh` (inkl. `tests/test_install_stow.py`)
+ist auf der claude-box mit GNU stow 2.4.1 grün gelaufen (Ubuntu-Runner haben evtl. eine ältere Version).
