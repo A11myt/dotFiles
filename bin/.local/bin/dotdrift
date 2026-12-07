@@ -553,6 +553,9 @@ def main(argv: list[str]) -> int:
     results = [checks[a]() for a in (areas or AREAS)]
     drift = sum(r["drift"] for r in results)
     if "--json" in flags:
+        for r in results:
+            for i in r["items"]:
+                i.setdefault("text", describe(i))
         print(json.dumps({"time": int(time.time()), "repo": str(DOTFILES), "drift": drift, "areas": results},
                          ensure_ascii=False))
     else:

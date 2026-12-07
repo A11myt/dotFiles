@@ -73,7 +73,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung (`--json` fürs Dashboard, `--updates`); `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme, Abweichungen höchstens wöchentlich) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
@@ -92,6 +92,7 @@ cd ~/Workspace/Github/dotfiles
 ./install.sh --dry-run --packages --system   # Probelauf: zeigt Konflikte und geänderte Systemdateien
 ./install.sh --packages --system     # ohne Flags: nur stow + Hook + Farbschema; darf beliebig oft laufen
 dotdoctor                            # danach: ist alles grün?
+dotdrift                             # stimmt der Rechner mit dem Repo überein?
 ```
 
 Platte tot, Update kaputt, Login hängt: **[docs/WIEDERHERSTELLUNG.md](docs/WIEDERHERSTELLUNG.md)** (Neuinstallation,

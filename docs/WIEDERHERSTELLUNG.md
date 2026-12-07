@@ -11,6 +11,11 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
 | System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) |
 | Platte tot / Laptop neu | [1. Neuinstallation](#1-neuinstallation-von-null) + [2. Daten zurück](#2-daten-zurückholen-restic) |
 
+**Vorsorge, solange der alte Rechner noch läuft:** `dotdrift` zeigt, was nur auf dem Rechner existiert und nach
+einem Neuaufbau fehlen würde (nachinstallierte Pakete, in `/etc` geänderte Dateien, von Hand aktivierte Timer,
+Dateien, die Programme ins Repo geschrieben haben). Mit `dotdrift <bereich> --write` ins Repo übernehmen und
+committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens einmal pro Woche).
+
 **Vorher griffbereit haben** (nicht im Repo, nicht nur auf dem Laptop!):
 
 - das **restic-Passwort** (hat `backup init` einmal angezeigt – Passwortmanager/Papier)
@@ -120,5 +125,6 @@ pacman-Update einen Stand an.
 
 ```bash
 dotdoctor            # alles grün?
+dotdrift             # Rechner wie im Repo? (Pakete, /etc, Timer aus system/UNITS, Links)
 systemctl --user list-timers   # backup, backup-verify, dotdoctor-watch, session-save, wallthemes-auto, nightlight
 ```

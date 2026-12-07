@@ -684,6 +684,60 @@ class NewProblems(unittest.TestCase):
                 self.assertEqual(self.new(result("warn", "x")), ["x"])
 
 
+class Drift(unittest.TestCase):
+    """Abschnitt „Abweichungen“: dotdrift --json → Befunde, und das Merken für die Wache."""
+    DATA = {"areas": [
+        {"area": "pakete", "title": "Pakete (packages/)", "skipped": [],
+         "items": [{"kind": "neu", "name": "foo", "list": "pkglist.txt", "text": "installiert, fehlt in pkglist.txt"}]},
+        {"area": "etc", "title": "Systemdateien", "skipped": [], "items": []},
+        {"area": "dienste", "title": "Dienste", "skipped": ["systemctl nicht verfügbar"], "items": []},
+        {"area": "home", "title": "Home", "skipped": [],
+         "items": [{"kind": "übernommen", "name": "x"}, {"kind": "tot", "name": "~/a", "text": "t1"},
+                   {"kind": "tot", "name": "~/b", "text": "t2"}]}]}
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = mock.patch.object(dotdoctor, "DRIFT_STATE", Path(d.name) / "drift.json")
+        p.start()
+        self.addCleanup(p.stop)
+        self.runs = 0
+
+    def runner(self):
+        self.runs += 1
+        return self.DATA
+
+    def test_befunde(self):
+        f = dotdoctor.drift_findings(self.DATA)
+        self.assertEqual([(s, m) for s, m, _ in f], [
+            ("warn", "Pakete (packages/): 1 Abweichung → dotdrift pakete"),
+            ("ok", "Systemdateien: wie im Repo"),
+            ("warn", "Home: 2 Abweichungen → dotdrift home")])
+        self.assertEqual(f[0][2], "foo: installiert, fehlt in pkglist.txt")
+        self.assertEqual(f[2][2], "~/a: t1\n~/b: t2")
+
+    def test_wache_merkt_sich_das_ergebnis_eine_woche(self):
+        week = dotdoctor.DRIFT_EVERY
+        self.assertEqual(dotdoctor.drift_data(NOW, week, self.runner), self.DATA)
+        self.assertEqual(dotdoctor.drift_data(NOW + week - 1, week, self.runner), self.DATA)
+        self.assertEqual(self.runs, 1)
+        dotdoctor.drift_data(NOW + week + 1, week, self.runner)
+        self.assertEqual(self.runs, 2)
+
+    def test_handlauf_prueft_immer_neu_und_fehler_bleibt_ungemerkt(self):
+        dotdoctor.drift_data(NOW, None, self.runner)
+        dotdoctor.drift_data(NOW, None, self.runner)
+        self.assertEqual(self.runs, 2)
+        dotdoctor.DRIFT_STATE.unlink()
+        self.assertIsNone(dotdoctor.drift_data(NOW, 100, lambda: None))
+        self.assertFalse(dotdoctor.DRIFT_STATE.exists())
+
+    def test_kaputter_merker(self):
+        dotdoctor.DRIFT_STATE.write_text("{kaputt")
+        self.assertEqual(dotdoctor.drift_data(NOW, 100, self.runner), self.DATA)
+        self.assertEqual(self.runs, 1)
+
+
 class Watch(unittest.TestCase):
     """dotdoctor --notify als Prozess: Wegwerf-$HOME, Attrappen für systemctl und notify-send."""
 
@@ -703,6 +757,7 @@ class Watch(unittest.TestCase):
             self.assertIn("Backup: Backup eingerichtet, aber noch nie erfolgreich gelaufen", notes)
             self.assertIn("noch nie probeweise wiederhergestellt", notes)
             self.assertTrue((home / ".local/state/dotdoctor/watch.json").exists())
+            self.assertTrue((home / ".local/state/dotdoctor/drift.json").exists())   # dotdrift lief mit
             self.run_watch(home)
             self.assertEqual((home / "notify.log").read_text(), notes)
 
