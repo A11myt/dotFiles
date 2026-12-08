@@ -18,10 +18,12 @@ jobs:
       - name: Werkzeuge
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck lua-check stow pyflakes3 python3-dateutil
+          sudo apt-get install -y -qq shellcheck lua-check lua5.1 stow pyflakes3 python3-dateutil
       - run: ./check.sh
 ```
 
 Hinweis: Ubuntu-Runner haben eine ältere shellcheck-Version (0.9) als die lokal getestete (0.11) –
 beim ersten Lauf kurz schauen, ob alles grün ist. Der `stow`-Teil von `check.sh` (inkl. `tests/test_install_stow.py`)
 ist auf der claude-box mit GNU stow 2.4.1 grün gelaufen (Ubuntu-Runner haben evtl. eine ältere Version).
+`lua5.1` braucht der Prüfstand (`tests/hl_sim.lua`): ohne Lua-Interpreter werden die Hyprland-Config-Tests und
+der Abgleich der aufgerufenen Programme mit `packages/befehle.txt` übersprungen.
