@@ -136,6 +136,17 @@ qs-restart                           # Oberfläche neu starten (Log: ~/.logs/qui
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.
+
+**Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):
+
+- `tests/hl_sim.lua` – Attrappe der Hyprland-`hl`-API. `tests/test_hypr_config.py` lädt damit `hyprland.lua` und die
+  Greeter-Config (mit 0/1/2 externen Monitoren, mit und ohne Matugen-Farben), löst `hyprland.start`/Monitor-Ereignisse
+  und Gesten aus und meldet Laufzeitfehler, Tippfehler in `hl.*`/`hl.dsp.*`, falsche Argumente, doppelt belegte Tasten,
+  aufgerufene `~/.local/bin/…`-Dateien, die es nicht gibt, und unbekannte `hl.dsp`-Aktionen in Skripten/QML.
+  Von Hand: `lua5.1 tests/hl_sim.lua hypr/.config/hypr hyprland.lua` (eine JSON-Zeile je Taste/Befehl/Fehler).
+  Neue Hyprland-Funktionen in `hl_sim.lua` eintragen.
+- `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
+  passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 Ist `stow` da, laufen zusätzlich `tests/test_install_stow.py`: `install.sh` mit echtem stow (zweiter Lauf ändert nichts)
 und die eigene Konfliktsuche von `install.sh` gegen `stow --simulate` in einem Dutzend Fällen (fremde Datei, absoluter Link,
 Link in ein anderes Paket, toter Link, gefalteter Ordner …). Anderes stow: `STOW=/pfad/zu/stow`.
