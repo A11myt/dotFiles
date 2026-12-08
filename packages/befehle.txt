@@ -5,11 +5,13 @@
 # paket muss in pkglist.txt/aur.txt/flatpak.txt stehen, zu „base“ gehören (coreutils, grep, sed, systemd …)
 # oder über ein gelistetes Paket als Abhängigkeit kommen (dritte Spalte, z. B. python über python-dateutil).
 # tests/test_befehle.py prüft das und dass jeder Befehl, den Hyprland-Config, hypridle, Matugen-Hooks, QML und
-# Python-Skripte aufrufen, hier steht (Liste der Fundstellen: python3 tests/befehle.py).
+# Python-Skripte, Shell-Skripte (bin/, quickshell/scripts …) und systemd-User-Units aufrufen, hier steht (Liste der Fundstellen: python3 tests/befehle.py).
 # Eigene Werkzeuge aus bin/ stehen nicht hier, die verlinkt stow.
 
 # ── Hyprland und Oberfläche ──
 hyprctl                 hyprland
+Hyprland                hyprland
+start-hyprland          hyprland
 hyprpicker              hyprpicker
 hyprsunset              hyprsunset
 hyprlock                hyprlock
@@ -37,6 +39,7 @@ cava                    cava
 pywalfox                python-pywalfox
 xdg-open                xdg-utils
 xdg-user-dir            xdg-user-dirs
+zenity                  zenity
 
 # ── Audio, Helligkeit, Medien, Akku ──
 wpctl                   wireplumber
@@ -60,6 +63,7 @@ less                    less
 restic                  restic
 yay                     yay
 checkupdates            pacman-contrib
+cmp                     diffutils
 python3                 python          python-dateutil
 fc-list                 fontconfig      alacritty
 gsettings               glib2           nautilus
@@ -68,19 +72,42 @@ gtk-update-icon-cache   gtk3            blueman
 # ── aus base ──
 bash                    bash
 sh                      bash
+base64                  coreutils
+basename                coreutils
 cat                     coreutils
 chmod                   coreutils
 cut                     coreutils
+date                    coreutils
+df                      coreutils
 dirname                 coreutils
+du                      coreutils
+head                    coreutils
 ln                      coreutils
+ls                      coreutils
+md5sum                  coreutils
 mkdir                   coreutils
+mktemp                  coreutils
+mv                      coreutils
 readlink                coreutils
+realpath                coreutils
 rm                      coreutils
+seq                     coreutils
 sleep                   coreutils
+sort                    coreutils
+stat                    coreutils
+tail                    coreutils
+touch                   coreutils
+tr                      coreutils
 uname                   coreutils
 grep                    grep
+sed                     sed
+awk                     gawk
+find                    findutils
+xargs                   findutils
 pgrep                   procps-ng
 pkill                   procps-ng
+pidof                   procps-ng
+top                     procps-ng
 ionice                  util-linux
 pacman                  pacman
 systemctl               systemd

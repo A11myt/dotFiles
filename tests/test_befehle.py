@@ -2,7 +2,7 @@
 
 Sonst fehlt nach einem Neuaufbau (bootstrap.sh) still ein Programm – die Taste tut nichts, der Hook
 scheitert im Hintergrund. Gesammelt werden die Aufrufe von tests/befehle.py (Hyprland-Config über den
-Prüfstand, hypridle, Matugen-Hooks, QML, Python-Skripte).
+Prüfstand, hypridle, Matugen-Hooks, QML, Python- und Shell-Skripte, systemd-User-Units).
 """
 import shutil
 import tempfile
@@ -51,6 +51,8 @@ class Befehle(unittest.TestCase):
         found = befehle.collect()
         self.assertIn("hyprctl", found)    # Sammler funktioniert noch
         self.assertIn("cliphist", found)
+        self.assertIn("restic", found)     # aus bin/backup (Shell-Skript)
+        self.assertNotIn("log_info", found)   # Funktion aus dem eingebundenen log.sh
         known = set(befehle.read_list())
         missing = [f"{c} (z. B. {sorted(w)[0]})" for c, w in sorted(found.items()) if c not in known]
         self.assertEqual(missing, [], "in packages/befehle.txt eintragen (befehl paket)")
@@ -96,6 +98,23 @@ class ShellParser(unittest.TestCase):
         self.assertEqual(befehle.shell_commands("f() { curl x; }\nf\ncommand -v satty >/dev/null"), {"curl", "satty"})
         self.assertEqual(befehle.shell_commands("/usr/bin/gnome-keyring-daemon --start  # Kommentar mit 'x"),
                          {"gnome-keyring-daemon"})
+
+    def test_expansions_arrays_arithmetic(self):
+        self.assertEqual(befehle.shell_commands('snap=${2:?--snapshot braucht eine ID}; shift; foo'), {"foo"})
+        self.assertEqual(befehle.shell_commands("n=$((n + 1)); (( n > 3 )) && bar"), {"bar"})
+        self.assertEqual(befehle.shell_commands('args=(\n  --host "x y"\n  eins zwei\n)\nbaz "${args[@]}"'), {"baz"})
+        self.assertEqual(befehle.shell_commands('"${CMD}" -x; for f in a b; do break; done'), set())
+
+    def test_sourced_functions(self):
+        funcs = befehle.sourced_functions('LOG_TOOL=x source "$HOME/.config/scripts/log.sh"\nlog_info hi')
+        self.assertIn("log_info", funcs)
+        self.assertEqual(befehle.sourced_functions('source "$CONF"'), set())
+
+    def test_shell_files(self):
+        files = befehle.shell_files()
+        self.assertIn("bin/.local/bin/backup", files)
+        self.assertIn("quickshell/.config/quickshell/scripts/record.sh", files)
+        self.assertFalse([f for f in files if f.startswith(befehle.SHELL_SKIP)])
 
 
 if __name__ == "__main__":

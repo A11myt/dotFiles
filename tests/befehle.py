@@ -6,6 +6,9 @@ Quellen (statisch, ohne das echte System):
   - Matugen: config.toml (post_hook, wallpaper.command)
   - QML: Befehlslisten `["prog", …]` in execDetached(…)/command: […], bei bash/sh -c auch der Skripttext
   - Python-Skripte: subprocess.*([…]) mit festem Programmnamen
+  - Shell-Skripte (bin/, quickshell/scripts, matugen/wallpaper.sh …): ganzer Skripttext, ohne eigene und
+    per source eingebundene Funktionen (log_info aus log.sh)
+  - systemd-User-Units: Exec*=
 Shell-Text wird grob zerlegt (shlex): erstes Wort nach ; && || | ( $( ` if/then/do …, Variablen-
 Zuweisungen und Wrapper (exec, setsid, nohup, env …) übersprungen, `alacritty … -e prog` und
 `bash -c '…'` werden verfolgt. Ergebnis: {befehl: {"quelle:zeile", …}}.
@@ -25,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILTINS = set("""! { } [[ ]] [ if then else elif fi do done while until for in case esac function select time
 . : cd echo printf read export local return exit set unset shift source true false test eval trap wait type
 command builtin declare typeset let alias umask pushd popd dirs jobs fg bg disown kill hash ulimit getopts mapfile
-readarray caller compgen complete""".split())
+readarray caller compgen complete break continue""".split())
 WRAPPERS = {"exec", "setsid", "nohup", "env", "sudo", "command", "builtin", "nice", "ionice", "stdbuf"}
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "\n", "{", "}"}
 SHELLS = {"bash", "sh", "zsh"}
@@ -36,6 +39,12 @@ def shell_commands(text: str) -> set:
     text = re.sub(r"\\\n", " ", text)                                    # Zeilenfortsetzung
     text = re.sub(r"<<-?\s*'?(\w+)'?.*?\n.*?\n\s*\1\s*$", " ", text, flags=re.S | re.M)   # Heredocs
     text = re.sub(r"(^|\s)#(?![!{]).*$", "", text, flags=re.M)        # Kommentare
+    text = re.sub(r"\$\(\((?:[^()]|\([^()]*\))*\)\)", "0", text)          # $((…)) Arithmetik
+    text = re.sub(r"(^|[\s;&|(])\(\((?:[^()]|\([^()]*\))*\)\)", r"\1 true ", text)   # ((…)) als Befehl
+    while re.search(r"\$\{[^{}]*\}", text):                             # ${…:-…}/${…:?Meldung}
+        text = re.sub(r"\$\{[^{}]*\}", "$v", text)
+    text = re.sub(r"(^|[\s;&|])([A-Za-z_]\w*\+?=)\((?:[^()'\"]|'[^']*'|\"[^\"]*\")*\)",
+                  r"\1\2$v", text)                                     # arr=(…) auch mehrzeilig
     found = set()
     for inner in re.findall(r"\$\(([^()]*)\)", text):                 # $(…) auch in "…"
         found |= shell_commands(inner)
@@ -206,6 +215,67 @@ def python_files() -> list:
     return out
 
 
+# Shell-Skripte, die zur Laufzeit des Desktops laufen. Nicht dabei: install.sh/bootstrap.sh (bringen ihre
+# Werkzeuge selbst mit bzw. laufen vor der Paketinstallation), check.sh, hooks/, tests/ (nur fürs Repo).
+SHELL_SKIP = ("install.sh", "bootstrap.sh", "check.sh", "hooks/", "tests/", "system/")
+
+
+def shell_files() -> list:
+    """Versionierte Shell-Skripte (Endung .sh oder sh/bash-Shebang) außerhalb von SHELL_SKIP."""
+    files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    out = []
+    for f in files:
+        p = ROOT / f
+        if f.startswith(SHELL_SKIP) or not p.is_file():
+            continue
+        with open(p, "rb") as fh:
+            first = fh.readline()
+        if f.endswith(".sh") or re.match(rb"#!\s*/\S*(env\s+)?(ba)?sh\b", first):
+            out.append(f)
+    return out
+
+
+def repo_file(path: str) -> Path | None:
+    """~/… bzw. $HOME/… → Datei im passenden stow-Paket (None, wenn nicht im Repo)."""
+    m = re.fullmatch(r"(?:~|\$HOME|\$\{HOME\})/(.+)", path.strip("\"'"))
+    if not m:
+        return None
+    hits = [p for p in ROOT.glob(f"*/{m.group(1)}") if p.is_file()]
+    return hits[0] if hits else None
+
+
+def shell_functions(text: str) -> set:
+    return set(re.findall(r"^\s*(?:function\s+)?([\w-]+)\s*\(\s*\)", text, flags=re.M))
+
+
+def sourced_functions(text: str) -> set:
+    """Funktionen aus Dateien, die das Skript per source/. einbindet (z. B. log_info aus log.sh)."""
+    out = set()
+    for m in re.finditer(r"(?:^|[\s;&|])(?:source|\.)\s+(\"[^\"]+\"|'[^']+'|\S+)", text, flags=re.M):
+        f = repo_file(m.group(1))
+        if f:
+            out |= shell_functions(f.read_text(encoding="utf-8"))
+    return out
+
+
+def from_shell(out, files):
+    for f in files:
+        text = (ROOT / f).read_text(encoding="utf-8")
+        cmds = shell_commands(text) - sourced_functions(text) - shell_functions(text)
+        for c in cmds:   # Fundstelle: erste Zeile, in der das Wort als Befehl vorkommen kann
+            n = next((i for i, line in enumerate(text.splitlines(), 1)
+                      if re.search(rf"(?<![\w.-]){re.escape(c)}(?![\w.-])", re.sub(r"(^|\s)#.*", "", line))), 0)
+            out[c].add(f"{f}:{n}")
+
+
+def from_systemd(out):
+    for f in sorted(ROOT.glob("*/.config/systemd/user/*.service")):
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            m = re.match(r"\s*Exec(?:Start|StartPre|StartPost|Stop|StopPost|Reload)=[-@+!:]*(.*)", line)
+            if m:
+                _add(out, shell_commands(m.group(1).replace("%h", "~")), f"{f.relative_to(ROOT)}:{n}")
+
+
 OWN = {p.name for p in (ROOT / "bin/.local/bin").iterdir()}
 
 
@@ -217,6 +287,8 @@ def collect() -> dict:
     from_matugen(out)
     from_qml(out)
     from_python(out, python_files())
+    from_shell(out, shell_files())
+    from_systemd(out)
     return {c: w for c, w in out.items() if c not in OWN}
 
 
