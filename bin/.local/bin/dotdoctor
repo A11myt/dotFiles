@@ -4,9 +4,10 @@
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
+  dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
-  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste und (höchstens
-                       wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste, fehlende Programme
+                       und (höchstens wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
                        Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
 Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht.
@@ -640,6 +641,75 @@ def check_drift(max_age: float | None = None) -> None:
         report(state, msg, detail)
 
 
+# ── Programme (packages/befehle.txt) ──────────────────────────────────────
+def read_befehle(path: Path) -> dict[str, tuple[str, str]]:
+    """{befehl: (paket, über)} – Format wie tests/befehle.py (befehl paket [über], # Kommentare)."""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        f = line.split("#", 1)[0].split()
+        if f:
+            out[f[0]] = (f[1] if len(f) > 1 else "", f[2] if len(f) > 2 else "")
+    return out
+
+
+def _listed(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    return {x for x in (line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8").splitlines()) if x}
+
+
+def _present(cmd: str, which) -> bool:
+    if cmd.startswith("/"):
+        return os.access(cmd, os.X_OK)
+    return which(cmd) is not None
+
+
+def programs_findings(repo: Path, which=shutil.which) -> list[tuple[str, str, str]] | None:
+    """Fehlen Programme, die Config und Skripte aufrufen? None, wenn das Repo keine befehle.txt hat.
+
+    which(cmd) -> Pfad|None (im Test eine Attrappe). Meldet je fehlendem Paket die Befehle und gibt den
+    Installationsbefehl mit (AUR-Pakete über yay, der Rest über pacman).
+    """
+    lst = repo / "packages/befehle.txt"
+    if not lst.exists():
+        return None
+    entries = read_befehle(lst)
+    missing: dict[str, list[str]] = {}
+    install: set[str] = set()      # über „über“ kommende Pakete nicht ausdrücklich installieren (dotdrift)
+    for cmd, (pkg, via) in entries.items():
+        if not _present(cmd, which):
+            missing.setdefault(pkg or "?", []).append(cmd)
+            if via or pkg:
+                install.add(via or pkg)
+    if not missing:
+        return [("ok", f"alle {len(entries)} aufgerufenen Programme installiert (packages/befehle.txt)", "")]
+    aur = _listed(repo / "packages/aur.txt")
+    repo_pkgs = sorted(p for p in install if p not in aur)
+    aur_pkgs = sorted(p for p in install if p in aur)
+    detail = []
+    if repo_pkgs:
+        detail.append("sudo pacman -S --needed " + " ".join(repo_pkgs))
+    if aur_pkgs:
+        detail.append("yay -S --needed " + " ".join(aur_pkgs))
+    detail += [f"{pkg}: {', '.join(sorted(cmds))}" for pkg, cmds in sorted(missing.items())]
+    n = sum(len(c) for c in missing.values())
+    names = sorted(missing)
+    short = ", ".join(names[:6]) + (f" und {len(names) - 6} weitere" if len(names) > 6 else "")
+    return [("warn", f"{n} Programm{'e' if n != 1 else ''} fehl{'en' if n != 1 else 't'} "
+                     f"(Paket{'e' if len(names) != 1 else ''}: {short})", "\n".join(detail))]
+
+
+def check_programs() -> int:
+    """Abschnitt „Programme“. Rückgabe: Zahl der Befunde mit ⚠/✗."""
+    found = programs_findings(DOTFILES)
+    if found is None:
+        return 0
+    section("Programme")
+    for state, msg, detail in found:
+        report(state, msg, detail)
+    return sum(f[0] != "ok" for f in found)
+
+
 # ── Wache (--notify) ───────────────────────────────────────────────────────
 WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
 
@@ -671,6 +741,7 @@ def watch() -> int:
     check_backup()
     section("Dienste")
     check_failed_units()
+    check_programs()
     check_drift(max_age=DRIFT_EVERY)
     for r in new_problems(RESULTS, WATCH_STATE):
         body = "\n".join(r["detail"]) or "Details: dotdoctor"
@@ -746,6 +817,11 @@ def main() -> int:
         elif not RESULTS:
             print("Kein Neuaufbau offen.")
         return 1 if n else 0
+    if "--programme" in sys.argv:
+        n = check_programs()
+        if JSON:
+            print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
+        return 1 if n else 0
     check_rebuild()
     check_matugen()
     check_hyprland()
@@ -754,6 +830,7 @@ def main() -> int:
     check_system("--updates" in sys.argv)
     check_backup()
     check_drift()
+    check_programs()
     check_desktop()
     if JSON:
         print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))

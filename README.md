@@ -73,7 +73,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme, Abweichungen höchstens wöchentlich) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`) und fehlende Programme aus `packages/befehle.txt` (mit Installationsbefehl, `--programme`: nur dieser Teil); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme, Abweichungen höchstens wöchentlich) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich); neuer Rechner: `backup anbinden` (vorhandenes Backup, Passwort wird geprüft), `backup zurueckholen [--probe]` holt die Pfade aus `~/.config/backup/restore.list` nach `~` (Vorhandenes und Dotfiles-Links bleiben) |
@@ -100,7 +100,9 @@ fragt das restic-Ziel und -Passwort ab und holt die Daten zurück (`backup anbin
 `--ohne-daten` lässt ihn aus), am Ende läuft `dotdoctor`. Was danach noch von Hand offen ist (Schlüsselbund,
 zurückgeholte Daten, Konten, Wallpaper, erster eigener `backup run`/`backup verify`), zeigen `bootstrap.sh status`
 und `dotdoctor` im Abschnitt „Neuaufbau“ (`dotdoctor --neuaufbau`: nur dieser, Exit 1 solange offen). Sobald alles
-erledigt ist, verschwindet der Abschnitt; bewusst Offenes abhaken: `bootstrap.sh fertig`. Von Hand geht es so:
+erledigt ist, verschwindet der Abschnitt; bewusst Offenes abhaken: `bootstrap.sh fertig`. Fehlt ein Programm, das
+Config oder Skripte aufrufen (`packages/befehle.txt`), meldet das `bootstrap.sh status` bzw. `dotdoctor --programme`
+samt `pacman`/`yay`-Befehl. Von Hand geht es so:
 
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles
@@ -153,9 +155,11 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wi
   `.gitignore`, Ausgabe gültiges JSON/TOML/Lua/CSS, `Theme.qml`, `layout.lua` und `hyprlock.conf` finden ihre Farben,
   `vscode-theme.py`/`godot-theme.py` laufen mit der Ausgabe in einem Wegwerf-`$HOME`.
 - `tests/test_befehle.py` – sammelt die aufgerufenen Programme (`python3 tests/befehle.py` zeigt sie mit Fundstelle:
-  Hyprland-Config, hypridle, Matugen-Hooks, QML, Python-Skripte) und verlangt für jedes einen Eintrag in
+  Hyprland-Config, hypridle, Matugen-Hooks, QML, Python- und Shell-Skripte, systemd-User-Units) und verlangt für jedes einen Eintrag in
   `packages/befehle.txt` (`befehl paket [über]`), dessen Paket in `packages/*.txt` steht oder zu `base` gehört –
-  damit nach einem Neuaufbau kein Programm still fehlt.
+  damit nach einem Neuaufbau kein Programm still fehlt. Auf dem Rechner selbst prüft dieselbe Liste
+  `dotdoctor` (Abschnitt „Programme“). Nicht erfasst: `install.sh`/`bootstrap.sh` (bringen ihre Werkzeuge selbst mit),
+  zsh-Config und Befehle, die erst zur Laufzeit zusammengesetzt werden (`"$CMD" …`).
 Ist `stow` da, laufen zusätzlich `tests/test_install_stow.py`: `install.sh` mit echtem stow (zweiter Lauf ändert nichts)
 und die eigene Konfliktsuche von `install.sh` gegen `stow --simulate` in einem Dutzend Fällen (fremde Datei, absoluter Link,
 Link in ein anderes Paket, toter Link, gefalteter Ordner …). Anderes stow: `STOW=/pfad/zu/stow`.

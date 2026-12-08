@@ -20,7 +20,8 @@ usage() {
     cat <<'EOF'
 Aufruf: bootstrap.sh [Optionen] [status|fertig]
   (ohne)          alle offenen Schritte ausführen: pruefen, grundpakete, repo, installieren, daten, abschluss
-  status          erledigte Schritte und offene Handgriffe zeigen (Schlüsselbund, Daten, Konten, Wallpaper, Backup)
+  status          erledigte Schritte und offene Handgriffe zeigen (Schlüsselbund, Daten, Konten, Wallpaper, Backup,
+                  fehlende Programme aus packages/befehle.txt)
   fertig          Neuaufbau als abgeschlossen merken, auch wenn Handgriffe bewusst offen bleiben
   --probe, -n     nichts ändern: zeigen, was passieren würde (inkl. install.sh --dry-run, falls das Repo da ist)
   --ja, -y        keine Rückfragen (Konflikte in ~ werden dann nach ~/.dotfiles-backup/ verschoben)
@@ -205,6 +206,7 @@ status() {
     # offene Handgriffe kennt dotdoctor (Abschnitt „Neuaufbau“); vor dem Klonen gibt es ihn noch nicht
     if [[ -x $doc ]]; then
         "$doc" --neuaufbau || true
+        "$doc" --programme || true   # fehlt nach dem Neuaufbau ein Programm, das Config/Skripte aufrufen?
     else
         printf '\n(offene Handgriffe zeigt dotdoctor, sobald das Repo da ist)\n'
     fi

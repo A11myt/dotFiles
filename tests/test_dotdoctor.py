@@ -762,6 +762,56 @@ class Watch(unittest.TestCase):
             self.assertEqual((home / "notify.log").read_text(), notes)
 
 
+class Programs(unittest.TestCase):
+    """Abschnitt „Programme“: fehlende Befehle aus packages/befehle.txt mit Paket und Installationsbefehl."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.repo = Path(d.name)
+        (self.repo / "packages").mkdir()
+        (self.repo / "packages/befehle.txt").write_text(
+            "# Kopf\nhyprctl hyprland\nmatugen matugen-bin\ngsettings glib2 nautilus  # über nautilus\n"
+            "awww awww\nawww-daemon awww\n/opt/fehlt/agent  polkit-gnome\n")
+        (self.repo / "packages/aur.txt").write_text("matugen-bin\n")
+
+    def findings(self, have: set[str]):
+        return dotdoctor.programs_findings(self.repo, which=lambda c: f"/usr/bin/{c}" if c in have else None)
+
+    def test_ohne_liste_kein_abschnitt(self):
+        (self.repo / "packages/befehle.txt").unlink()
+        self.assertIsNone(self.findings(set()))
+
+    def test_alles_da(self):
+        (self.repo / "packages/befehle.txt").write_text("hyprctl hyprland\nsh bash\n")
+        [(state, msg, _)] = self.findings({"hyprctl", "sh"})
+        self.assertEqual(state, "ok")
+        self.assertIn("alle 2", msg)
+
+    def test_fehlende_mit_installationsbefehl(self):
+        [(state, msg, detail)] = self.findings({"hyprctl"})
+        self.assertEqual(state, "warn")
+        self.assertIn("5 Programme fehlen", msg)
+        lines = detail.splitlines()
+        # Repo-Pakete über pacman, AUR über yay; „über“-Paket statt der Abhängigkeit (sonst ausdrücklich installiert)
+        self.assertEqual(lines[0], "sudo pacman -S --needed awww nautilus polkit-gnome")
+        self.assertEqual(lines[1], "yay -S --needed matugen-bin")
+        self.assertIn("awww: awww, awww-daemon", lines)
+        self.assertIn("glib2: gsettings", lines)
+
+    def test_absoluter_pfad(self):
+        exe = self.repo / "agent"
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        (self.repo / "packages/befehle.txt").write_text(f"{exe} polkit-gnome\n")
+        self.assertEqual(self.findings(set())[0][0], "ok")
+
+    def test_echte_liste_ist_lesbar(self):
+        entries = dotdoctor.read_befehle(_env.ROOT / "packages/befehle.txt")
+        self.assertEqual(entries["gsettings"], ("glib2", "nautilus"))
+        self.assertTrue(all(pkg for pkg, _ in entries.values()))
+
+
 if __name__ == "__main__":
     unittest.main()
 

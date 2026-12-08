@@ -158,7 +158,7 @@ def from_matugen(out):
         _add(out, shell_commands(re.sub(r"\{\{.*?\}\}", "x", h)), f)
 
 
-QML_LIST = re.compile(r"(?:execDetached\(\s*|command:\s*)\[\s*((?:\"[^\"]*\"|'[^']*'|`[^`]*`)(?:\s*,\s*(?:\"[^\"]*\"|'[^']*'|`[^`]*`))*)", re.S)
+QML_LIST = re.compile(r"(?:execDetached\(\s*|command\s*[:=]\s*)\[\s*((?:\"[^\"]*\"|'[^']*'|`[^`]*`)(?:\s*,\s*(?:\"[^\"]*\"|'[^']*'|`[^`]*`))*)", re.S)
 
 
 def from_qml(out):

@@ -52,6 +52,7 @@ upower                  upower
 wl-copy                 wl-clipboard
 wl-paste                wl-clipboard
 cliphist                cliphist
+grim                    grim
 satty                   satty
 wf-recorder             wf-recorder
 magick                  imagemagick
