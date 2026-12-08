@@ -147,6 +147,11 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wi
   Neue Hyprland-Funktionen in `hl_sim.lua` eintragen.
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
+- `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,
+  kennt nur die hier genutzte Syntax: Farbfelder, `<* for name, value in colors *>`; Filter/`if` und unbekannte
+  Farbnamen sind Fehler) und prüft: `config.toml` ↔ `templates/` ↔ `wallthemes.toml [defer]`, erzeugte Repo-Dateien in
+  `.gitignore`, Ausgabe gültiges JSON/TOML/Lua/CSS, `Theme.qml`, `layout.lua` und `hyprlock.conf` finden ihre Farben,
+  `vscode-theme.py`/`godot-theme.py` laufen mit der Ausgabe in einem Wegwerf-`$HOME`.
 Ist `stow` da, laufen zusätzlich `tests/test_install_stow.py`: `install.sh` mit echtem stow (zweiter Lauf ändert nichts)
 und die eigene Konfliktsuche von `install.sh` gegen `stow --simulate` in einem Dutzend Fällen (fremde Datei, absoluter Link,
 Link in ein anderes Paket, toter Link, gefalteter Ordner …). Anderes stow: `STOW=/pfad/zu/stow`.
