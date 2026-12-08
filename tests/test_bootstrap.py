@@ -53,7 +53,8 @@ class BootstrapTest(unittest.TestCase):
         (self.src / "install.sh").write_text(FAKE_INSTALL)
         (self.src / "install.sh").chmod(0o755)
         doc = self.src / "bin/.local/bin/dotdoctor"
-        doc.write_text('#!/usr/bin/env bash\necho dotdoctor >> "$HOME/dotdoctor.log"\n')
+        doc.write_text('#!/usr/bin/env bash\necho "dotdoctor${1:+ $1}" >> "$HOME/dotdoctor.log"\n'
+                       '[[ $1 == --neuaufbau ]] && { echo "Abschnitt Neuaufbau"; exit "${FAKE_OFFEN:-0}"; }\nexit 0\n')
         doc.chmod(0o755)
         (self.src / "bin/.local/bin/backup").write_text(FAKE_BACKUP)
         (self.src / "bin/.local/bin/backup").chmod(0o755)
@@ -119,9 +120,9 @@ class Ablauf(BootstrapTest):
         self.assertIn("kein SSH-Schlüssel", r.stdout)
         self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe", "zurueckholen"])
         self.assertEqual(self.log("backup-pw"), ["geheim"])
-        self.assertEqual(self.log("dotdoctor"), ["dotdoctor"])
+        self.assertEqual(self.log("dotdoctor"), ["dotdoctor", "dotdoctor --neuaufbau"])
         self.assertEqual(self.erledigt()[-2:], ["daten", "abschluss"])
-        self.assertNotIn("Daten zurück", r.stdout)
+        self.assertIn("Neuaufbau abgeschlossen", r.stdout)
 
     def test_per_curl_pipe_mit_rueckfrage_aus_dem_terminal(self):
         self.answers.write_text("j\n")
@@ -153,7 +154,7 @@ class Ablauf(BootstrapTest):
         r = self.run_bs("--ja", "--ohne-daten", "--ab", "installieren")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.log("install")), 4)
-        self.assertEqual(len(self.log("dotdoctor")), 2)
+        self.assertEqual(self.log("dotdoctor"), ["dotdoctor", "dotdoctor --neuaufbau"] * 2)
         self.assertNotEqual(self.run_bs("--ab", "quatsch").returncode, 0)
 
     def test_grundpakete_schon_da(self):
@@ -172,6 +173,29 @@ class Ablauf(BootstrapTest):
         r = self.run_bs("status")
         self.assertRegex(r.stdout, r"✓.*repo")
         self.assertRegex(r.stdout, r"installieren +offen")
+        self.assertIn("Abschnitt Neuaufbau", r.stdout)       # offene Handgriffe kommen von dotdoctor --neuaufbau
+        self.assertEqual(r.returncode, 0)
+
+    def test_status_vor_dem_ersten_lauf(self):
+        r = self.run_bs("status")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"pruefen +offen")
+        self.assertEqual(self.log("dotdoctor"), [])
+
+    def test_abschluss_mit_offenen_handgriffen(self):
+        r = self.run_bs("--ja", "--ohne-daten", FAKE_OFFEN="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("bootstrap.sh fertig", r.stdout)
+
+    def test_fertig_merkt_abschluss(self):
+        self.run_bs("--ja", "--ohne-daten")
+        n = len(self.log("dotdoctor"))
+        r = self.run_bs("fertig")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.home / ".local/state/bootstrap/fertig").exists())
+        r = self.run_bs("status")
+        self.assertIn("Neuaufbau abgeschlossen am", r.stdout)
+        self.assertEqual(len(self.log("dotdoctor")), n)   # abgeschlossen: dotdoctor wird nicht mehr gefragt
 
 
 class Daten(BootstrapTest):
@@ -186,11 +210,11 @@ class Daten(BootstrapTest):
         self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe", "zurueckholen"])
 
     def test_b2_fragt_zugangsdaten_ab(self):
-        r = self.sitzung(antworten="b2:eimer:thinkpad\npw\nn\n")
+        r = self.sitzung(antworten="b2:eimer:thinkpad\npw\nn\n", FAKE_OFFEN="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("SECRET_VARS=(B2_ACCOUNT_ID B2_ACCOUNT_KEY)", (self.home / ".config/backup/config").read_text())
         self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe"])   # „n“ → nicht zurückgeholt
-        self.assertIn("Daten zurück", r.stdout)   # steht dann in der Liste der Handgriffe
+        self.assertIn("bootstrap.sh fertig", r.stdout)   # Daten offen → Hinweis auf den Abschnitt „Neuaufbau“
 
     def test_leeres_ziel_ueberspringt(self):
         r = self.sitzung(antworten="\n")
@@ -220,6 +244,7 @@ class Daten(BootstrapTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.erledigt()[-2:], ["daten", "abschluss"])
         self.assertEqual(self.log("backup"), [])
+        self.assertTrue((self.home / ".local/state/bootstrap/ohne-daten").exists())   # dotdoctor: Daten kein Punkt
 
 
 class Rueckfragen(BootstrapTest):

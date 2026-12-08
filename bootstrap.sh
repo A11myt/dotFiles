@@ -18,9 +18,10 @@ TTY=${BOOTSTRAP_TTY:-/dev/tty}   # Rückfragen nie über stdin: bei „curl … 
 
 usage() {
     cat <<'EOF'
-Aufruf: bootstrap.sh [Optionen] [status]
+Aufruf: bootstrap.sh [Optionen] [status|fertig]
   (ohne)          alle offenen Schritte ausführen: pruefen, grundpakete, repo, installieren, daten, abschluss
-  status          zeigen, welche Schritte erledigt sind
+  status          erledigte Schritte und offene Handgriffe zeigen (Schlüsselbund, Daten, Konten, Wallpaper, Backup)
+  fertig          Neuaufbau als abgeschlossen merken, auch wenn Handgriffe bewusst offen bleiben
   --probe, -n     nichts ändern: zeigen, was passieren würde (inkl. install.sh --dry-run, falls das Repo da ist)
   --ja, -y        keine Rückfragen (Konflikte in ~ werden dann nach ~/.dotfiles-backup/ verschoben)
   --dir PFAD      Ort des Repos (Standard: der Klon, aus dem bootstrap.sh läuft, sonst ~/Workspace/Github/dotfiles)
@@ -139,7 +140,11 @@ s_installieren() {
 
 s_daten() {
     local backup=$DIR/bin/.local/bin/backup conf=$HOME/.config/backup/config ziel secrets=()
-    if (( OHNE_DATEN )); then note "übersprungen (--ohne-daten) – später: backup anbinden, backup zurueckholen"; return; fi
+    if (( OHNE_DATEN )); then
+        note "übersprungen (--ohne-daten) – später: backup anbinden, backup zurueckholen"
+        (( PROBE )) || { mkdir -p "$STATE"; date -Iseconds > "$STATE/ohne-daten"; }
+        return
+    fi
     if (( PROBE )); then
         note "[probe] nach dem ersten Login: backup anbinden, backup zurueckholen --probe, backup zurueckholen"; return
     fi
@@ -175,25 +180,40 @@ s_daten() {
 }
 
 s_abschluss() {
-    if (( PROBE )); then note "[probe] dotdoctor"; return; fi
+    if (( PROBE )); then note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return; fi
     local doc=$DIR/bin/.local/bin/dotdoctor
-    if [[ -x $doc ]]; then
-        log "dotdoctor"
-        "$doc" || note "(dotdoctor meldet noch Punkte – vor dem ersten Login normal)"
-    fi
-    log "Fertig – noch von Hand"
-    [[ -f $HOME/.local/state/backup/last-restore ]] \
-        || note "· Daten zurück: backup anbinden, backup zurueckholen (docs/WIEDERHERSTELLUNG.md, Abschnitt 2)"
-    note "· Wallpaper: SUPER+W · Kalender, Postfächer, Twitch: SUPER+I"
-    note "· erster eigener Stand: backup run, danach backup verify"
+    merken abschluss   # schon jetzt, damit dotdoctor den Schritt nicht als offen zählt
+    [[ -x $doc ]] || return 0
+    log "dotdoctor"
+    "$doc" || note "(dotdoctor meldet noch Punkte – vor dem ersten Login normal)"
+    log "Noch von Hand (Liste jederzeit: bootstrap.sh status)"
+    if "$doc" --neuaufbau >/dev/null 2>&1; then note "nichts – Neuaufbau abgeschlossen"
+    else note 'siehe Abschnitt „Neuaufbau“ oben; bewusst offen lassen: bootstrap.sh fertig'; fi
 }
 
 status() {
-    local s
+    local s doc=$DIR/bin/.local/bin/dotdoctor
+    printf '\033[1mSchritte\033[0m\n'
     for s in "${SCHRITTE[@]}"; do
         if erledigt "$s"; then printf '  \033[32m✓\033[0m %-12s %s\n' "$s" "$(grep "^$s " "$STATE/erledigt" | cut -d' ' -f2)"
         else printf '  \033[33m·\033[0m %-12s offen\n' "$s"; fi
     done
+    if [[ -f $STATE/fertig ]]; then
+        printf '\nNeuaufbau abgeschlossen am %s\n' "$(cat "$STATE/fertig")"; return 0
+    fi
+    [[ -f $STATE/erledigt ]] || return 0
+    # offene Handgriffe kennt dotdoctor (Abschnitt „Neuaufbau“); vor dem Klonen gibt es ihn noch nicht
+    if [[ -x $doc ]]; then
+        "$doc" --neuaufbau || true
+    else
+        printf '\n(offene Handgriffe zeigt dotdoctor, sobald das Repo da ist)\n'
+    fi
+}
+
+fertig() {
+    mkdir -p "$STATE"
+    date -Iseconds > "$STATE/fertig"
+    note 'Neuaufbau als abgeschlossen gemerkt – dotdoctor zeigt den Abschnitt „Neuaufbau“ nicht mehr'
 }
 
 main() {
@@ -208,6 +228,7 @@ main() {
             --nur-links) INSTALL_ARGS=() ;;
             --ohne-daten) OHNE_DATEN=1 ;;
             status)      CMD=status ;;
+            fertig)      CMD=fertig ;;
             -h|--help)   usage; exit 0 ;;
             *) printf 'Unbekannte Option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
         esac
@@ -225,6 +246,7 @@ main() {
     DIR=$(realpath -m -- "$DIR")
 
     if [[ $CMD == status ]]; then status; return; fi
+    if [[ $CMD == fertig ]]; then fertig; return; fi
     [[ -z $AB ]] || (( PROBE )) || vergessen "$AB"
     (( PROBE )) && log "Probelauf – nichts wird geändert"
     tty_oeffnen

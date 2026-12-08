@@ -764,3 +764,130 @@ class Watch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Neuaufbau(unittest.TestCase):
+    """Abschnitt „Neuaufbau“: offene Handgriffe nach bootstrap.sh, verschwindet, sobald alles erledigt ist."""
+    START = "2026-12-01T10:00:00+01:00"
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+        self.state = self.home / ".local/state/bootstrap"
+        self.state.mkdir(parents=True)
+        self.secrets: set[str] = set()
+
+    def schritte(self, *steps: str) -> None:
+        (self.state / "erledigt").write_text("".join(f"{s} {self.START}\n" for s in steps))
+
+    def datei(self, rel: str, text: str = "", mtime: float | None = None) -> Path:
+        p = self.home / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        if mtime is not None:
+            os.utime(p, (mtime, mtime))
+        return p
+
+    def alles_erledigt(self) -> None:
+        self.schritte(*dotdoctor.BOOTSTRAP_STEPS)
+        start = datetime_ts(self.START)
+        self.datei(".local/share/keyrings/login.keyring")
+        self.datei(".local/state/backup/last-restore", json.dumps({"neu": 40, "ersetzt": 2, "snapshot": "ab12"}))
+        self.datei(".local/share/quickshell/calendars.json", json.dumps([{"name": "Privat", "url": "x"}]))
+        self.datei(".local/share/quickshell/mail.json", json.dumps([{"user": "ich@example.org"}]))
+        self.secrets.add("ich@example.org")
+        self.datei(".cache/wallpaper-picker/current")
+        self.datei(".config/backup/config", "RESTIC_REPOSITORY=x\n")
+        self.datei(".local/state/backup/last-success", "x\n", mtime=start + 3600)
+        self.datei(".local/state/backup/last-verify", json.dumps({"ok": True, "time": start + 7200}))
+
+    def findings(self):
+        return dotdoctor.rebuild_findings(self.home, self.state,
+                                          lambda *a: a[-1] in self.secrets)
+
+    def offen(self) -> list[str]:
+        return [m for s, m, _ in self.findings() if s != "ok"]
+
+    def test_ohne_bootstrap_kein_abschnitt(self):
+        self.assertIsNone(self.findings())
+
+    def test_fertig_marker_blendet_aus(self):
+        self.schritte("pruefen")
+        (self.state / "fertig").write_text("x\n")
+        self.assertIsNone(self.findings())
+
+    def test_alles_erledigt(self):
+        self.alles_erledigt()
+        self.assertEqual(self.offen(), [])
+        self.assertTrue(any("42 Dateien aus Stand ab12" in m for _, m, _ in self.findings()))
+
+    def test_frisch_nach_installieren(self):
+        self.schritte("pruefen", "grundpakete", "repo", "installieren")
+        offen = "\n".join(self.offen())
+        for text in ("daten, abschluss offen", "Schlüsselbund", "Daten noch nicht zurückgeholt", "keine Konten",
+                     "kein Wallpaper", "kein Backup eingerichtet"):
+            self.assertIn(text, offen)
+
+    def test_zurueckgeholter_backup_stand_zaehlt_nicht_als_eigener_lauf(self):
+        self.alles_erledigt()
+        start = datetime_ts(self.START)
+        os.utime(self.home / ".local/state/backup/last-success", (start - 86400, start - 86400))
+        self.datei(".local/state/backup/last-verify", json.dumps({"ok": True, "time": start - 86400}))
+        self.assertEqual(self.offen(), ["noch kein Backup von diesem Rechner → backup run",
+                                        "Backup von diesem Rechner noch nicht geprüft → nach backup run: backup verify"])
+
+    def test_fehlgeschlagene_pruefung_ist_offen(self):
+        self.alles_erledigt()
+        self.datei(".local/state/backup/last-verify", json.dumps({"ok": False, "time": datetime_ts(self.START) + 9}))
+        self.assertEqual(len(self.offen()), 1)
+
+    def test_postfach_ohne_passwort(self):
+        self.alles_erledigt()
+        self.secrets.clear()
+        f = [x for x in self.findings() if x[0] != "ok"]
+        self.assertEqual(len(f), 1)
+        self.assertIn("Postfächer ohne Passwort", f[0][1])
+        self.assertEqual(f[0][2], "ich@example.org")
+
+    def test_ohne_daten_ist_kein_punkt(self):
+        self.alles_erledigt()
+        (self.home / ".local/state/backup/last-restore").unlink()
+        (self.state / "ohne-daten").write_text("x\n")
+        self.assertEqual(self.offen(), [])
+
+    def test_kaputte_dateien_stoeren_nicht(self):
+        self.alles_erledigt()
+        self.datei(".local/state/backup/last-restore", "{kaputt")
+        self.datei(".local/share/quickshell/mail.json", "{kaputt")
+        self.datei(".local/state/backup/last-verify", "[]")
+        self.assertEqual(self.offen(), ["Backup von diesem Rechner noch nicht geprüft → nach backup run: backup verify"])
+
+    def run_cli(self) -> subprocess.CompletedProcess:
+        env = {**os.environ, "HOME": str(self.home)}
+        env.pop("XDG_STATE_HOME", None)
+        return subprocess.run([sys.executable, str(_env.ROOT / "bin/.local/bin/dotdoctor"), "--neuaufbau"],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def test_cli_offen_exit_1(self):
+        self.schritte("pruefen")
+        r = self.run_cli()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Neuaufbau", r.stdout)
+        self.assertFalse((self.state / "fertig").exists())
+
+    def test_cli_alles_erledigt_setzt_marker_und_schweigt_danach(self):
+        self.alles_erledigt()
+        self.secrets.clear()
+        (self.home / ".local/share/quickshell/mail.json").write_text("[]")   # echtes secret-tool nicht befragen
+        r = self.run_cli()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Neuaufbau abgeschlossen", r.stdout)
+        self.assertTrue((self.state / "fertig").exists())
+        r = self.run_cli()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "Kein Neuaufbau offen."))
+
+
+def datetime_ts(iso: str) -> float:
+    from datetime import datetime
+    return datetime.fromisoformat(iso).timestamp()

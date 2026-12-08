@@ -97,7 +97,10 @@ curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh |
 (`--dir` für woanders), zeigt den Probelauf von `install.sh`, fragt bei Konflikten in `~` nach und installiert dann
 mit `--packages --system`. Danach neu starten, anmelden und `bootstrap.sh` noch einmal aufrufen: Der Schritt „daten“
 fragt das restic-Ziel und -Passwort ab und holt die Daten zurück (`backup anbinden`, `backup zurueckholen`,
-`--ohne-daten` lässt ihn aus), am Ende läuft `dotdoctor`. Von Hand geht es so:
+`--ohne-daten` lässt ihn aus), am Ende läuft `dotdoctor`. Was danach noch von Hand offen ist (Schlüsselbund,
+zurückgeholte Daten, Konten, Wallpaper, erster eigener `backup run`/`backup verify`), zeigen `bootstrap.sh status`
+und `dotdoctor` im Abschnitt „Neuaufbau“ (`dotdoctor --neuaufbau`: nur dieser, Exit 1 solange offen). Sobald alles
+erledigt ist, verschwindet der Abschnitt; bewusst Offenes abhaken: `bootstrap.sh fertig`. Von Hand geht es so:
 
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles

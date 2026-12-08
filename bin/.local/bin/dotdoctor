@@ -3,6 +3,7 @@
 
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
+  dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste und (höchstens
                        wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
@@ -467,6 +468,124 @@ def check_failed_units() -> None:
     report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
 
 
+# ── Neuaufbau (bootstrap.sh) ───────────────────────────────────────────────
+BOOTSTRAP_STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "bootstrap"
+BOOTSTRAP_STEPS = ("pruefen", "grundpakete", "repo", "installieren", "daten", "abschluss")   # wie in bootstrap.sh
+
+
+def _secret_exists(*attrs: str) -> bool:
+    """Gibt es im Schlüsselbund einen Eintrag mit diesen Attributen? (Wert wird nicht ausgegeben)"""
+    try:
+        r = subprocess.run(["secret-tool", "lookup", *attrs], capture_output=True, text=True, timeout=10)
+        return r.returncode == 0 and bool(r.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def rebuild_findings(home: Path, state: Path, has_secret=_secret_exists) -> list[tuple[str, str, str]] | None:
+    """Offene Handgriffe nach einem Neuaufbau per bootstrap.sh als (state, msg, detail).
+
+    None = nichts zu zeigen: Rechner nicht per bootstrap.sh aufgebaut, oder Neuaufbau schon abgeschlossen
+    (Marker <state>/fertig – setzt check_rebuild, sobald alles grün ist, oder „bootstrap.sh fertig“).
+    """
+    done_file = state / "erledigt"
+    if not done_file.exists() or (state / "fertig").exists():
+        return None
+    done: dict[str, str] = {}
+    for line in done_file.read_text(errors="replace").splitlines():
+        step, _, when = line.partition(" ")
+        if step:
+            done[step] = when
+    try:        # Beginn des Neuaufbaus: ältere Backup-Läufe stammen noch vom alten Rechner (zurückgeholter Zustand)
+        start = datetime.fromisoformat(done["pruefen"]).timestamp()
+    except (KeyError, ValueError):
+        start = done_file.stat().st_mtime - 86400 * 365 * 100   # unbekannt → jeder Lauf zählt
+    out = []
+
+    missing = [s for s in BOOTSTRAP_STEPS if s not in done]
+    out.append(("warn", f"bootstrap.sh nicht fertig: {', '.join(missing)} offen → bootstrap.sh (macht dort weiter)", "")
+               if missing else ("ok", "bootstrap.sh: alle Schritte erledigt", ""))
+
+    keyring = home / ".local/share/keyrings/login.keyring"
+    out.append(("ok", "Schlüsselbund „login“ angelegt", "") if keyring.exists() else
+               ("warn", "Schlüsselbund „login“ fehlt → einmal am Login-Bildschirm (greetd) anmelden",
+                "Erst dann gehen secret-tool, Backup und Mail-Passwörter"))
+
+    restore = home / ".local/state/backup/last-restore"
+    if (state / "ohne-daten").exists():
+        out.append(("ok", "Daten zurückholen bewusst übersprungen (--ohne-daten)", ""))
+    elif restore.exists():
+        try:
+            r = json.loads(restore.read_text())
+            n = int(r.get("neu", 0)) + int(r.get("ersetzt", 0))
+            out.append(("ok", f"Daten zurückgeholt: {n} Dateien aus Stand {r.get('snapshot') or '?'}", ""))
+        except (ValueError, TypeError, AttributeError):
+            out.append(("ok", "Daten zurückgeholt", ""))
+    else:
+        out.append(("warn", "Daten noch nicht zurückgeholt → backup anbinden, dann backup zurueckholen",
+                    "oder bewusst ohne: bootstrap.sh fertig"))
+
+    mail_file = home / ".local/share/quickshell/mail.json"
+    cal_file = home / ".local/share/quickshell/calendars.json"
+    mails: list = []
+    cals: list = []
+    for f, target in ((mail_file, mails), (cal_file, cals)):
+        try:
+            data = json.loads(f.read_text()) if f.exists() else []
+            target.extend(data if isinstance(data, list) else [])
+        except ValueError:
+            pass
+    if not mails and not cals:
+        out.append(("warn", "keine Konten (Kalender, Postfächer) → SUPER+I oder Daten zurückholen", ""))
+    else:
+        out.append(("ok", f"Konten: {len(cals)} Kalender, {len(mails)} Postfächer", ""))
+        users = [m["user"] for m in mails if isinstance(m, dict) and m.get("user")]
+        if users and keyring.exists():
+            lost = [u for u in users if not has_secret("service", "qs-mail", "account", u)]
+            if lost:
+                out.append(("warn", f"{len(lost)} Postfächer ohne Passwort im Schlüsselbund → SUPER+I oder alten "
+                                    "Schlüsselbund übernehmen (docs/WIEDERHERSTELLUNG.md, Abschnitt 2)", "\n".join(lost)))
+
+    wall = home / ".cache/wallpaper-picker/current"
+    out.append(("ok", "Wallpaper gesetzt", "") if wall.exists() else
+               ("warn", "noch kein Wallpaper → SUPER+W (setzt auch die Matugen-Farben)", ""))
+
+    if (home / ".config/backup/config").exists():
+        last = home / ".local/state/backup/last-success"
+        if last.exists() and last.stat().st_mtime >= start:
+            out.append(("ok", "erster eigener Backup-Lauf erledigt", ""))
+        else:
+            out.append(("warn", "noch kein Backup von diesem Rechner → backup run", ""))
+        vfile = home / ".local/state/backup/last-verify"
+        try:
+            v = json.loads(vfile.read_text())
+            verified = bool(v.get("ok")) and float(v.get("time", 0)) >= start
+        except (OSError, ValueError, TypeError, AttributeError):
+            verified = False
+        out.append(("ok", "Backup von diesem Rechner geprüft", "") if verified else
+                   ("warn", "Backup von diesem Rechner noch nicht geprüft → nach backup run: backup verify", ""))
+    else:
+        out.append(("warn", "kein Backup eingerichtet → bootstrap.sh --ab daten oder ~/.config/backup/config", ""))
+    return out
+
+
+def check_rebuild() -> int:
+    """Abschnitt nur, solange nach einem Neuaufbau etwas offen ist. Rückgabe: Zahl der offenen Punkte."""
+    found = rebuild_findings(HOME, BOOTSTRAP_STATE)
+    if found is None:
+        return 0
+    open_ = [f for f in found if f[0] != "ok"]
+    if not open_:       # alles erledigt: einmal melden, danach verschwindet der Abschnitt
+        BOOTSTRAP_STATE.mkdir(parents=True, exist_ok=True)
+        (BOOTSTRAP_STATE / "fertig").write_text(datetime.now().astimezone().isoformat(timespec="seconds") + "\n")
+    section("Neuaufbau")
+    for state, msg, detail in found:
+        report(state, msg, detail)
+    if not open_:
+        report("ok", "Neuaufbau abgeschlossen – dieser Abschnitt erscheint nicht mehr")
+    return len(open_)
+
+
 # ── Abweichungen Rechner ↔ Repo (dotdrift) ─────────────────────────────────
 DOTDRIFT = Path(__file__).resolve().parent / "dotdrift"
 DRIFT_STATE = HOME / ".local/state/dotdoctor/drift.json"
@@ -620,6 +739,14 @@ def check_desktop() -> None:
 def main() -> int:
     if "--notify" in sys.argv:
         return watch()
+    if "--neuaufbau" in sys.argv:
+        n = check_rebuild()
+        if JSON:
+            print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
+        elif not RESULTS:
+            print("Kein Neuaufbau offen.")
+        return 1 if n else 0
+    check_rebuild()
     check_matugen()
     check_hyprland()
     check_toolkits()
