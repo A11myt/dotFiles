@@ -248,8 +248,8 @@ for rel, c in rows:
     if c["dotfiles"]:
         parts.append(f"{c['dotfiles']} gehören den Dotfiles (übersprungen)")
     print(f"  ~/{rel:<{w}}  " + ", ".join(parts))
-for rel in missing:
-    print(f"  ~/{rel:<{w}}  nicht im Backup")
+if missing:
+    print("  nicht im Backup: " + ", ".join(f"~/{r}" for r in missing))
 if probe:
     print("Probelauf – nichts geändert." + (" Vorhandenes ersetzen: --ueberschreiben" if total["vorhanden"] else ""))
 else:

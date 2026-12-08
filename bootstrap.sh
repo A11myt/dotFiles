@@ -4,11 +4,13 @@
 #   curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash
 #   # oder aus einem vorhandenen Klon:  ./bootstrap.sh
 #
-# Schritte: pruefen → grundpakete → repo → installieren → abschluss. Erledigte Schritte werden gemerkt
+# Schritte: pruefen → grundpakete → repo → installieren → daten → abschluss. Erledigte Schritte werden gemerkt
 # (~/.local/state/bootstrap/erledigt); ein zweiter Aufruf macht beim ersten offenen Schritt weiter.
+# „daten“ (Backup anbinden und zurückholen) braucht den Schlüsselbund, den es erst nach dem ersten grafischen Login
+# gibt: Der erste Lauf endet deshalb mit „neu starten, anmelden, bootstrap.sh noch einmal“.
 set -euo pipefail
 
-SCHRITTE=(pruefen grundpakete repo installieren abschluss)
+SCHRITTE=(pruefen grundpakete repo installieren daten abschluss)
 URL=${DOTFILES_URL:-https://github.com/A11myt/dotFiles.git}
 STANDARD_DIR="$HOME/Workspace/Github/dotfiles"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/bootstrap"
@@ -17,13 +19,14 @@ TTY=${BOOTSTRAP_TTY:-/dev/tty}   # Rückfragen nie über stdin: bei „curl … 
 usage() {
     cat <<'EOF'
 Aufruf: bootstrap.sh [Optionen] [status]
-  (ohne)          alle offenen Schritte ausführen: pruefen, grundpakete, repo, installieren, abschluss
+  (ohne)          alle offenen Schritte ausführen: pruefen, grundpakete, repo, installieren, daten, abschluss
   status          zeigen, welche Schritte erledigt sind
   --probe, -n     nichts ändern: zeigen, was passieren würde (inkl. install.sh --dry-run, falls das Repo da ist)
   --ja, -y        keine Rückfragen (Konflikte in ~ werden dann nach ~/.dotfiles-backup/ verschoben)
   --dir PFAD      Ort des Repos (Standard: der Klon, aus dem bootstrap.sh läuft, sonst ~/Workspace/Github/dotfiles)
   --ab SCHRITT    ab diesem Schritt neu ausführen, auch wenn er schon erledigt ist
   --nur-links     installieren ohne --packages/--system (nur stow, Vorlagen, Hook)
+  --ohne-daten    Schritt „daten“ überspringen (später: backup anbinden, backup zurueckholen)
   -h, --help      diese Hilfe
 Umgebung: DOTFILES_URL (Standard: das öffentliche GitHub-Repo)
 EOF
@@ -50,18 +53,32 @@ vergessen() {
     done
 }
 
+# Terminal einmal öffnen (Kanal 4): mehrere Fragen lesen nacheinander, auch Passwortabfragen von backup
+tty_oeffnen() {
+    if { exec 4<"$TTY"; } 2>/dev/null; then TTY_OFFEN=1; else exec 4</dev/null; fi
+}
+
 # Ja/Nein-Frage; Standard Ja. Ohne Terminal nur mit --ja.
 frage() {
     local a
     if (( JA )); then note "$1 → ja (--ja)"; return 0; fi
-    if ! (( TTY_OFFEN )); then   # einmal öffnen: mehrere Fragen lesen nacheinander
-        { exec 4<"$TTY"; } 2>/dev/null || die "keine Rückfrage möglich (kein Terminal): mit --ja aufrufen"
-        TTY_OFFEN=1
-    fi
+    (( TTY_OFFEN )) || die "keine Rückfrage möglich (kein Terminal): mit --ja aufrufen"
     printf '   %s [J/n] ' "$1"
     read -r a <&4 || a=n
     [[ -z $a || $a == [jJyY]* ]]
 }
+
+# Texteingabe (leer erlaubt); ohne Terminal leer
+eingabe() {
+    local a=""
+    (( TTY_OFFEN )) || { printf '\n'; return; }
+    printf '   %s\n   > ' "$1" >&2
+    read -r a <&4 || true
+    printf '%s\n' "$a"
+}
+
+# grafisch angemeldet? Erst dann gibt es den entsperrten Schlüsselbund „login“ (pam_gnome_keyring über greetd)
+in_sitzung() { [[ -n ${WAYLAND_DISPLAY:-} ]]; }
 
 run() {
     if (( PROBE )); then printf '   [probe] %s\n' "$*"; else "$@"; fi
@@ -120,6 +137,43 @@ s_installieren() {
     "$DIR/install.sh" "${INSTALL_ARGS[@]}" "${move[@]}" || die "install.sh fehlgeschlagen – Fehler beheben, dann bootstrap.sh erneut (macht hier weiter)"
 }
 
+s_daten() {
+    local backup=$DIR/bin/.local/bin/backup conf=$HOME/.config/backup/config ziel secrets=()
+    if (( OHNE_DATEN )); then note "übersprungen (--ohne-daten) – später: backup anbinden, backup zurueckholen"; return; fi
+    if (( PROBE )); then
+        note "[probe] nach dem ersten Login: backup anbinden, backup zurueckholen --probe, backup zurueckholen"; return
+    fi
+    if ! in_sitzung; then
+        note "Das Backup braucht den Schlüsselbund – den gibt es erst nach dem ersten Login."
+        note "Jetzt: sudo reboot → am Login-Bildschirm mit dem künftigen Login-Passwort anmelden → Terminal (SUPER+Return):"
+        note "    $DIR/bootstrap.sh        (macht mit dem Schritt daten weiter)"
+        WARTET=1; return
+    fi
+    if [[ ! -f $conf ]]; then
+        ziel=$(eingabe "restic-Ziel des alten Backups, z. B. sftp:uXXX@uXXX.your-storagebox.de:23/restic-thinkpad,
+   b2:BUCKET:thinkpad oder rclone:gdrive:restic-thinkpad (leer = ohne Daten weiter)")
+        if [[ -z $ziel ]]; then note "kein Ziel – übersprungen (später: backup anbinden, backup zurueckholen)"; return; fi
+        case $ziel in
+            b2:*)     secrets=(B2_ACCOUNT_ID B2_ACCOUNT_KEY) ;;
+            sftp:*)   compgen -G "$HOME/.ssh/id_*" >/dev/null \
+                          || note "⚠ kein SSH-Schlüssel in ~/.ssh – den der Storage Box aus dem Passwortmanager dorthin legen (chmod 600)" ;;
+            rclone:*) local remote=${ziel#rclone:}; remote=${remote%%:*}
+                      rclone listremotes 2>/dev/null | grep -qx "$remote:" \
+                          || die "rclone kennt das Remote $remote nicht: erst rclone config (eigene client_id), dann bootstrap.sh erneut" ;;
+        esac
+        mkdir -p "$(dirname "$conf")"
+        printf '# angelegt von bootstrap.sh – Vorlage mit allen Zielen: config.example\nRESTIC_REPOSITORY="%s"\nSECRET_VARS=(%s)\n' \
+            "$ziel" "${secrets[*]}" > "$conf"
+        note "$conf angelegt"
+    fi
+    "$backup" anbinden <&4 || die "Backup anbinden fehlgeschlagen – ~/.config/backup/config prüfen, dann bootstrap.sh erneut"
+    "$backup" zurueckholen --probe || die "backup zurueckholen --probe fehlgeschlagen"
+    if ! frage "Diese Daten jetzt nach ~ holen (Vorhandenes bleibt)?"; then
+        note "übersprungen – später: backup zurueckholen"; return
+    fi
+    "$backup" zurueckholen || die "backup zurueckholen fehlgeschlagen – erneut: bootstrap.sh (macht hier weiter)"
+}
+
 s_abschluss() {
     if (( PROBE )); then note "[probe] dotdoctor"; return; fi
     local doc=$DIR/bin/.local/bin/dotdoctor
@@ -128,10 +182,10 @@ s_abschluss() {
         "$doc" || note "(dotdoctor meldet noch Punkte – vor dem ersten Login normal)"
     fi
     log "Fertig – noch von Hand"
-    note "1. Neu starten (sudo reboot) und am ReGreet-Login mit dem künftigen Login-Passwort anmelden"
-    note "2. Daten zurück: docs/WIEDERHERSTELLUNG.md, Abschnitt 2 (backup anbinden, backup zurueckholen)"
-    note "3. Timeshift: sudo timeshift-gtk → neue Root-Partition wählen"
-    note "4. Wallpaper: SUPER+W · Kalender, Postfächer, Twitch: SUPER+I"
+    [[ -f $HOME/.local/state/backup/last-restore ]] \
+        || note "· Daten zurück: backup anbinden, backup zurueckholen (docs/WIEDERHERSTELLUNG.md, Abschnitt 2)"
+    note "· Wallpaper: SUPER+W · Kalender, Postfächer, Twitch: SUPER+I"
+    note "· erster eigener Stand: backup run, danach backup verify"
 }
 
 status() {
@@ -143,7 +197,7 @@ status() {
 }
 
 main() {
-    PROBE=0 JA=0 TTY_OFFEN=0 DIR="" AB="" CMD=run INSTALL_ARGS=(--packages --system)
+    PROBE=0 JA=0 TTY_OFFEN=0 OHNE_DATEN=0 DIR="" AB="" CMD=run INSTALL_ARGS=(--packages --system)
     while (( $# )); do
         case $1 in
             --probe|-n)  PROBE=1 ;;
@@ -152,6 +206,7 @@ main() {
             --ab)        AB=${2:?--ab braucht einen Schritt}; shift
                          [[ " ${SCHRITTE[*]} " == *" $AB "* ]] || die "unbekannter Schritt: $AB (${SCHRITTE[*]})" ;;
             --nur-links) INSTALL_ARGS=() ;;
+            --ohne-daten) OHNE_DATEN=1 ;;
             status)      CMD=status ;;
             -h|--help)   usage; exit 0 ;;
             *) printf 'Unbekannte Option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -172,14 +227,17 @@ main() {
     if [[ $CMD == status ]]; then status; return; fi
     [[ -z $AB ]] || (( PROBE )) || vergessen "$AB"
     (( PROBE )) && log "Probelauf – nichts wird geändert"
+    tty_oeffnen
 
     local s
     for s in "${SCHRITTE[@]}"; do
-        if [[ $s != pruefen ]] && erledigt "$s" && [[ $s != "$AB" ]] && ! (( PROBE )); then
+        if [[ $s != pruefen ]] && erledigt "$s" && ! (( PROBE )); then
             printf '\n\033[32m✓\033[0m %s – schon erledigt\n' "$s"; continue
         fi
         log "$s"
-        "s_$s"
+        WARTET=0
+        "s_$s"   # nicht in || oder if: sonst wirkt set -e in den Schritten nicht
+        (( WARTET )) && return 0   # Schritt wartet auf Neustart/Login, Hinweis steht schon da
         merken "$s"
     done
     (( PROBE )) && log "Probelauf beendet – nichts geändert." || true

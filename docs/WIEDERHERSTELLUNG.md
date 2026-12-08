@@ -31,7 +31,9 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
    Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen.
    **Kurzweg für die Schritte 2 und 3:** `curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash`
    – erledigt beides mit Probelauf und Rückfragen; bricht etwas ab, macht ein erneuter Aufruf dort weiter
-   (`bash ~/Workspace/Github/dotfiles/bootstrap.sh status` zeigt den Stand). Weiter dann mit Schritt 4.
+   (`bash ~/Workspace/Github/dotfiles/bootstrap.sh status` zeigt den Stand). Dann neu starten, anmelden und im
+   Terminal `~/Workspace/Github/dotfiles/bootstrap.sh` noch einmal: Der Schritt „daten“ fragt nach dem restic-Ziel
+   und dem Passwort und erledigt Abschnitt 2 (anbinden, Probelauf, zurückholen); danach läuft `dotdoctor`.
 2. **Repo holen** (öffentlich, HTTPS reicht – SSH-Keys kommen erst mit dem Backup zurück):
    ```bash
    sudo pacman -S --needed git base-devel
@@ -57,8 +59,9 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
    `/etc/timeshift/timeshift.json` wird nur beim ersten Mal kopiert.
 4. **Neu starten.** greetd zeigt den ReGreet-Login; mit dem Login-Passwort anmelden. Beim ersten Login legt
    `pam_gnome_keyring` den Schlüsselbund „login“ mit genau diesem Passwort an.
-5. **Timeshift**: `timeshift.json` enthält die UUID der *alten* Root-Partition. Einmal `sudo timeshift-gtk`
-   (oder `sudo timeshift --list-devices`) öffnen und die neue Partition wählen.
+5. **Timeshift**: `install.sh --system` setzt beim ersten Kopieren die UUID der *neuen* Root-Partition
+   (`findmnt -no UUID /`) als Ziel ein. Nur wenn die Snapshots auf eine andere Platte sollen: `sudo timeshift-gtk`.
+   Kontrolle: `sudo timeshift --list` zeigt das Gerät ohne Fehlermeldung.
 6. Weiter mit Abschnitt 2, danach `dotdoctor`.
 
 ## 2. Daten zurückholen (restic)
@@ -73,7 +76,7 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
 3. **Zurückholen** – was nach `~` kommt, steht in `~/.config/backup/restore.list` (im Repo: SSH, GnuPG, rclone,
    Kalender/Postfächer der Oberfläche, Dokumente, Bilder, Workspace, Obsidian, Firefox, Shell-Verlauf):
    ```bash
-   backup zurueckholen --probe        # zeigt je Pfad: neu / schon da / gehört den Dotfiles / nicht im Backup
+   backup zurueckholen --probe        # zeigt je Pfad: neu / schon da / gehört den Dotfiles; dazu, was nicht im Backup ist
    backup zurueckholen                # holt alles aus der Liste
    backup zurueckholen ~/Videos       # oder einzelne Pfade
    ```

@@ -270,7 +270,7 @@ class Zurueckholen(BackupTest):
         self.assertEqual((self.home / ".ssh").stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.home / "Dokumente/Steuer/2026.pdf").read_text(), "pdf")
         self.assertFalse((self.home / "Anderes").exists())
-        self.assertIn("GibtsNicht  nicht im Backup", r.stdout)
+        self.assertIn("nicht im Backup: ~/GibtsNicht", r.stdout)
         restore = [c for c in self.calls() if c.startswith("restore")]
         self.assertEqual(restore, [f"restore abc12345 --target {restore[0].split()[3]} "
                                    f"--include /home/alt/.ssh --include /home/alt/Dokumente "

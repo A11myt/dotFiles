@@ -1,5 +1,5 @@
 {
-  "backup_device_uuid" : "0870a87f-3b6f-49ab-8124-3edcc2ef5a72",
+  "backup_device_uuid" : "@ROOT_UUID@",
   "parent_device_uuid" : "",
   "do_first_run" : "false",
   "btrfs_mode" : "false",

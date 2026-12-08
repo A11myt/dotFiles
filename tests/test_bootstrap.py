@@ -26,6 +26,16 @@ fi
 echo "Fertig"
 '''
 
+FAKE_BACKUP = r'''#!/usr/bin/env bash
+# backup-Attrappe: protokolliert, liest bei „anbinden“ eine Zeile (Passwort) von stdin
+printf '%s\n' "$*" >> "$HOME/backup.log"
+[[ ${FAKE_BACKUP_FAIL:-} == "$1" ]] && exit 1
+case $1 in
+anbinden) read -r pw || true; printf '%s\n' "$pw" >> "$HOME/backup-pw.log" ;;
+zurueckholen) [[ $2 == --probe ]] || { mkdir -p "$HOME/.local/state/backup"; echo '{}' > "$HOME/.local/state/backup/last-restore"; } ;;
+esac
+'''
+
 
 def sh(*args: str, cwd: Path) -> None:
     subprocess.run(args, cwd=cwd, check=True, capture_output=True)
@@ -45,6 +55,8 @@ class BootstrapTest(unittest.TestCase):
         doc = self.src / "bin/.local/bin/dotdoctor"
         doc.write_text('#!/usr/bin/env bash\necho dotdoctor >> "$HOME/dotdoctor.log"\n')
         doc.chmod(0o755)
+        (self.src / "bin/.local/bin/backup").write_text(FAKE_BACKUP)
+        (self.src / "bin/.local/bin/backup").chmod(0o755)
         sh("git", "init", "-q", "-b", "main", cwd=self.src)
         sh("git", "add", ".", cwd=self.src)
         sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init", cwd=self.src)
@@ -66,6 +78,16 @@ class BootstrapTest(unittest.TestCase):
         return subprocess.run(["bash", str(self.script), *args], env={**self.env, **env}, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=60)
 
+    def sitzung(self, *args: str, antworten: str | None = None, **env: str) -> subprocess.CompletedProcess:
+        """Zweiter Aufruf nach Neustart und grafischem Login."""
+        return self.run_bs(*args, antworten=antworten, WAYLAND_DISPLAY="wayland-1", **env)
+
+    def config(self, text: str = 'RESTIC_REPOSITORY="sftp:x"\n') -> Path:
+        c = self.home / ".config/backup/config"
+        c.parent.mkdir(parents=True, exist_ok=True)
+        c.write_text(text)
+        return c
+
     def log(self, name: str) -> list[str]:
         p = self.home / f"{name}.log"
         return p.read_text().splitlines() if p.exists() else []
@@ -83,9 +105,23 @@ class Ablauf(BootstrapTest):
         self.assertEqual(self.log("pacman"), ["-S --needed --noconfirm git base-devel"])
         self.assertIn("-v", self.log("sudo"))
         self.assertEqual(self.log("install"), ["--dry-run --packages --system", "--packages --system"])
+        # Konsole, noch kein Login: wartet bei „daten“ auf Neustart
+        self.assertEqual(self.erledigt(), ["pruefen", "grundpakete", "repo", "installieren"])
+        self.assertIn("sudo reboot", r.stdout)
+        self.assertEqual(self.log("backup"), [])
+        self.assertEqual(self.log("dotdoctor"), [])
+        # nach dem Login: Ziel eingeben, Passwort, „ja“ zum Zurückholen
+        r = self.sitzung(antworten="sftp:u1@u1.your-storagebox.de:23/restic\ngeheim\n\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("installieren – schon erledigt", r.stdout)
+        self.assertIn('RESTIC_REPOSITORY="sftp:u1@u1.your-storagebox.de:23/restic"',
+                      (self.home / ".config/backup/config").read_text())
+        self.assertIn("kein SSH-Schlüssel", r.stdout)
+        self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe", "zurueckholen"])
+        self.assertEqual(self.log("backup-pw"), ["geheim"])
         self.assertEqual(self.log("dotdoctor"), ["dotdoctor"])
-        self.assertEqual(self.erledigt(), ["pruefen", "grundpakete", "repo", "installieren", "abschluss"])
-        self.assertIn("Neu starten", r.stdout)
+        self.assertEqual(self.erledigt()[-2:], ["daten", "abschluss"])
+        self.assertNotIn("Daten zurück", r.stdout)
 
     def test_per_curl_pipe_mit_rueckfrage_aus_dem_terminal(self):
         self.answers.write_text("j\n")
@@ -96,7 +132,7 @@ class Ablauf(BootstrapTest):
         self.assertEqual(self.log("install")[-1], "--packages --system")
 
     def test_zweiter_lauf_ueberspringt_erledigtes(self):
-        self.run_bs("--ja")
+        self.run_bs("--ja", "--ohne-daten")
         r = self.run_bs("--ja")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.log("install")), 2)   # nicht noch einmal installiert
@@ -107,14 +143,14 @@ class Ablauf(BootstrapTest):
         self.assertEqual(r.returncode, 1)
         self.assertIn("install.sh fehlgeschlagen", r.stderr)
         self.assertEqual(self.erledigt(), ["pruefen", "grundpakete", "repo"])
-        r = self.run_bs("--ja")
+        r = self.run_bs("--ja", "--ohne-daten")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("repo – schon erledigt", r.stdout)
         self.assertEqual(self.erledigt()[-1], "abschluss")
 
     def test_ab_schritt_wiederholt(self):
-        self.run_bs("--ja")
-        r = self.run_bs("--ja", "--ab", "installieren")
+        self.run_bs("--ja", "--ohne-daten")
+        r = self.run_bs("--ja", "--ohne-daten", "--ab", "installieren")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.log("install")), 4)
         self.assertEqual(len(self.log("dotdoctor")), 2)
@@ -136,6 +172,54 @@ class Ablauf(BootstrapTest):
         r = self.run_bs("status")
         self.assertRegex(r.stdout, r"✓.*repo")
         self.assertRegex(r.stdout, r"installieren +offen")
+
+
+class Daten(BootstrapTest):
+    def setUp(self):
+        super().setUp()
+        self.run_bs("--ja")   # bis „installieren“
+
+    def test_vorhandene_config_wird_genommen(self):
+        self.config()
+        r = self.sitzung("--ja")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe", "zurueckholen"])
+
+    def test_b2_fragt_zugangsdaten_ab(self):
+        r = self.sitzung(antworten="b2:eimer:thinkpad\npw\nn\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SECRET_VARS=(B2_ACCOUNT_ID B2_ACCOUNT_KEY)", (self.home / ".config/backup/config").read_text())
+        self.assertEqual(self.log("backup"), ["anbinden", "zurueckholen --probe"])   # „n“ → nicht zurückgeholt
+        self.assertIn("Daten zurück", r.stdout)   # steht dann in der Liste der Handgriffe
+
+    def test_leeres_ziel_ueberspringt(self):
+        r = self.sitzung(antworten="\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log("backup"), [])
+        self.assertFalse((self.home / ".config/backup/config").exists())
+        self.assertEqual(self.erledigt()[-1], "abschluss")
+
+    def test_rclone_ohne_remote(self):
+        r = self.sitzung(antworten="rclone:gdrive:restic\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("rclone config", r.stderr)
+        self.assertFalse((self.home / ".config/backup/config").exists())
+
+    def test_anbinden_scheitert_bleibt_offen(self):
+        self.config()
+        r = self.sitzung("--ja", FAKE_BACKUP_FAIL="anbinden")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("anbinden fehlgeschlagen", r.stderr)
+        self.assertNotIn("daten", self.erledigt())
+        r = self.sitzung("--ja")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("daten", self.erledigt())
+
+    def test_ohne_daten(self):
+        r = self.run_bs("--ja", "--ohne-daten")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.erledigt()[-2:], ["daten", "abschluss"])
+        self.assertEqual(self.log("backup"), [])
 
 
 class Rueckfragen(BootstrapTest):

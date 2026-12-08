@@ -336,6 +336,18 @@ class InstallTest(InstallBase):
         self.assertIn(f"{self.home}/**", ts["exclude"])
         self.assertNotIn("@HOME@", json.dumps(ts))
 
+    def test_timeshift_bekommt_uuid_der_root_partition(self):
+        self.env["INSTALL_ROOT_UUID"] = "1234abcd-0000-4000-8000-000000000001"
+        self.ok("--system")
+        ts = json.loads((self.root / "etc/timeshift/timeshift.json").read_text())
+        self.assertEqual(ts["backup_device_uuid"], "1234abcd-0000-4000-8000-000000000001")
+
+    def test_timeshift_ohne_ermittelbare_uuid_bleibt_leer(self):
+        self.env["INSTALL_ROOT_UUID"] = ""
+        self.ok("--system")
+        ts = json.loads((self.root / "etc/timeshift/timeshift.json").read_text())
+        self.assertEqual(ts["backup_device_uuid"], "")   # Timeshift fragt dann beim ersten Start
+
     # ── Pakete ────────────────────────────────────────────────────
     def test_pakete(self):
         (self.bin / "makepkg").write_text("#!/bin/sh\nexit 1\n")   # darf nicht nötig sein: yay ist da
