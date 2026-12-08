@@ -76,7 +76,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme, Abweichungen höchstens wöchentlich) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `session` | offene Programme merken/wiederherstellen |
-| `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich) |
+| `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich); neuer Rechner: `backup anbinden` (vorhandenes Backup, Passwort wird geprüft), `backup zurueckholen [--probe]` holt die Pfade aus `~/.config/backup/restore.list` nach `~` (Vorhandenes und Dotfiles-Links bleiben) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
 | `akku` | Akku-Ladegrenzen (`schonen` 75–80 %, `voll`) |
 | `lock` | Sperren: Quickshell, wenn bereit – sonst hyprlock |
@@ -85,6 +85,22 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 Windows-PC: eigenes Repo [dotfiles-windows](https://github.com/A11myt/dotfiles-windows) – dort `wintheme` (Matugen für Windows, gleiche Farben).
 
 ## Installation
+
+Frisches Arch (archinstall, Profil *minimal*, Benutzer mit sudo) – ein Befehl, unterbrechbar, ein zweiter Aufruf macht
+beim ersten offenen Schritt weiter (`bootstrap.sh status`, `--probe`, `--ab <schritt>`, `--ja`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash
+```
+
+`bootstrap.sh` prüft die Voraussetzungen, installiert git/base-devel, klont nach `~/Workspace/Github/dotfiles`
+(`--dir` für woanders), zeigt den Probelauf von `install.sh`, fragt bei Konflikten in `~` nach und installiert dann
+mit `--packages --system`. Danach neu starten, anmelden und `bootstrap.sh` noch einmal aufrufen: Der Schritt „daten“
+fragt das restic-Ziel und -Passwort ab und holt die Daten zurück (`backup anbinden`, `backup zurueckholen`,
+`--ohne-daten` lässt ihn aus), am Ende läuft `dotdoctor`. Was danach noch von Hand offen ist (Schlüsselbund,
+zurückgeholte Daten, Konten, Wallpaper, erster eigener `backup run`/`backup verify`), zeigen `bootstrap.sh status`
+und `dotdoctor` im Abschnitt „Neuaufbau“ (`dotdoctor --neuaufbau`: nur dieser, Exit 1 solange offen). Sobald alles
+erledigt ist, verschwindet der Abschnitt; bewusst Offenes abhaken: `bootstrap.sh fertig`. Von Hand geht es so:
 
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles

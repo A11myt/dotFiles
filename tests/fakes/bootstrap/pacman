@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# pacman-Attrappe: installierte Pakete stehen in $HOME/pacman.installed (eine Zeile je Paket).
+# -Q <paket>: Exit 0, wenn installiert; -S …: protokolliert nach $HOME/pacman.log und merkt die Pakete.
+db="$HOME/pacman.installed"
+case $1 in
+-Q) grep -qx "$2" "$db" 2>/dev/null ;;
+-S)
+    printf '%s\n' "$*" >> "$HOME/pacman.log"
+    for a in "${@:2}"; do [[ $a == -* ]] || echo "$a" >> "$db"; done ;;
+esac

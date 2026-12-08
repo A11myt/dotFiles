@@ -100,11 +100,21 @@ find_conflicts() {
     done | sort -u
 }
 
-# Vorlage ausgeben, @HOME@ durch das echte $HOME ersetzt (Inhalt sonst byte-genau, auch Zeilenenden)
+# UUID der Root-Partition dieses Rechners (für timeshift.json); leer, wenn nicht ermittelbar → Timeshift fragt selbst
+root_uuid() {
+    if [[ -n ${INSTALL_ROOT_UUID+x} ]]; then printf '%s' "$INSTALL_ROOT_UUID"   # nur für Tests
+    elif command -v findmnt >/dev/null; then findmnt -no UUID / 2>/dev/null || true
+    fi
+}
+
+# Vorlage ausgeben, @HOME@ durch das echte $HOME und @ROOT_UUID@ durch die UUID von / ersetzt
+# (Inhalt sonst byte-genau, auch Zeilenenden)
 render() {
     local s
     s=$(cat -- "$1"; printf x); s=${s%x}
-    printf '%s' "${s//@HOME@/$HOME}"
+    s=${s//@HOME@/$HOME}
+    [[ $s == *@ROOT_UUID@* ]] && s=${s//@ROOT_UUID@/$(root_uuid)}
+    printf '%s' "$s"
 }
 
 # ── Pakete ────────────────────────────────────────────────────────

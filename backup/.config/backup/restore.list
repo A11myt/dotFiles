@@ -1,0 +1,26 @@
+# Was `backup zurueckholen` nach einem Neuaufbau aus dem Backup nach ~ holt (Pfade relativ zu ~).
+# Optionen am Zeilenende: privat = danach nur für mich lesbar (chmod go-rwx)
+# Vorhandene Dateien bleiben (ersetzen: --ueberschreiben), Links ins Dotfiles-Repo werden nie angefasst.
+# Alles andere einzeln: backup zurueckholen ~/pfad   ·   Liste prüfen: backup zurueckholen --probe
+
+# Zugänge zuerst
+.ssh                              privat
+.gnupg                            privat
+.config/rclone                    privat
+.local/share/quickshell           privat
+# Kalender-Adressen und Postfächer stecken in .local/share/quickshell; Mail-/Twitch-Passwörter im Schlüsselbund:
+# den alten Bund nur abgemeldet zurückholen (docs/WIEDERHERSTELLUNG.md, Abschnitt 2), daher nicht in dieser Liste.
+
+# Daten (fehlt ein Ordner im Backup, steht nur „nicht im Backup“ da – deutsche und englische Namen schaden nicht)
+Pictures
+Documents
+Dokumente
+Music
+Videos
+Workspace
+Obsidian
+
+# Programme mit eigenem Zustand
+.mozilla
+.zsh_history
+.local/state/wallthemes

@@ -1,7 +1,9 @@
 # Wiederherstellung – vom leeren Rechner zum fertigen Setup
 
-> Stand: aus dem Repo abgeleitet, **noch nicht auf echter Hardware durchgespielt**. Wer es durchspielt: Abweichungen
-> hier korrigieren.
+> Stand: aus dem Repo abgeleitet und als Test durchgespielt (`tests/test_generalprobe.py`: frisches `$HOME` →
+> `bootstrap.sh` → `install.sh` → Backup anbinden und zurückholen → alles grün, mit Attrappen für pacman, restic und
+> den Schlüsselbund). **Noch nicht auf echter Hardware durchgespielt.** Wer es durchspielt: Abweichungen hier
+> korrigieren.
 
 Drei Fälle, vom harmlosesten zum schlimmsten:
 
@@ -9,7 +11,7 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
 |---|---|
 | Login-Bildschirm kommt nicht / Schlüsselbund bleibt gesperrt / Leiste fehlt | [4. Login-Probleme](#4-login-probleme-greetd-schlüsselbund-hyprland) |
 | System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) |
-| Platte tot / Laptop neu | [1. Neuinstallation](#1-neuinstallation-von-null) + [2. Daten zurück](#2-daten-zurückholen-restic) |
+| Platte tot / Laptop neu | [1. Neuinstallation](#1-neuinstallation-von-null) (`bootstrap.sh`, holt auch die Daten zurück) |
 
 **Vorsorge, solange der alte Rechner noch läuft:** `dotdrift` zeigt, was nur auf dem Rechner existiert und nach
 einem Neuaufbau fehlen würde (nachinstallierte Pakete, in `/etc` geänderte Dateien, von Hand aktivierte Timer,
@@ -27,73 +29,108 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
 
 ## 1. Neuinstallation von Null
 
+Der Weg ist ein Befehl, zweimal aufgerufen: `bootstrap.sh` (im Repo-Wurzelordner). Es merkt sich erledigte Schritte
+(`~/.local/state/bootstrap/erledigt`), ein erneuter Aufruf macht beim ersten offenen Schritt weiter; `--probe`
+zeigt nur, was passieren würde.
+
 1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal* –
-   Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen.
-2. **Repo holen** (öffentlich, HTTPS reicht – SSH-Keys kommen erst mit dem Backup zurück):
+   Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen. Das Login-Passwort ist das,
+   das später den Schlüsselbund entsperrt (gleiches wie früher → der alte Schlüsselbund passt, Abschnitt 2, Punkt 5).
+2. **Erster Aufruf auf der Konsole:**
    ```bash
-   sudo pacman -S --needed git base-devel
-   git clone https://github.com/A11myt/dotFiles.git ~/Workspace/Github/dotfiles
-   cd ~/Workspace/Github/dotfiles
+   curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash
    ```
-   Der Pfad ist nur eine Empfehlung: `dotdoctor` findet das Repo über seinen eigenen stow-Link, die Configs nutzen
-   `~` statt fester Pfade (`./check.sh` passt darauf auf). Formate, die `~` nicht auflösen (qt5ct/qt6ct, Timeshift),
-   liegen mit `@HOME@` im Repo; `install.sh` setzt das echte `$HOME` ein – ein anderer Benutzername als `jason`
-   geht also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines anderen Benutzers,
-   meldet `dotdoctor` das; Datei löschen und `./install.sh` erneut ausführen.
-3. **Alles installieren**:
+   Schritte `pruefen` (Arch, sudo) → `grundpakete` (git, base-devel) → `repo` (klont nach
+   `~/Workspace/Github/dotfiles`, HTTPS – SSH-Keys kommen erst mit dem Backup) → `installieren`: zeigt den Probelauf
+   von `install.sh --dry-run --packages --system`, fragt bei Dateien in `~`, die Links im Weg stehen (z. B. eine
+   Standard-`.zshrc`), ob sie nach `~/.dotfiles-backup/<Zeit>/` dürfen, und installiert dann. Endet mit
+   „neu starten, anmelden, bootstrap.sh noch einmal“ – der Schlüsselbund entsteht erst beim grafischen Login.
+3. **Neu starten**, am ReGreet-Login anmelden (legt den Schlüsselbund „login“ an), Terminal (SUPER+Return):
    ```bash
-   ./install.sh --packages --system
+   ~/Workspace/Github/dotfiles/bootstrap.sh
    ```
-   Das installiert Pakete (Repos, AUR über `yay`, Flatpak), verlinkt alle stow-Pakete, aktiviert den Secret-Hook,
-   kopiert die Systemdateien nach `/etc` (greetd/ReGreet, PAM, Timeshift, pacman, reflector, Akku-Ladegrenzen) und
-   aktiviert die Timer (Sitzung, Hell/Dunkel, Nachtlicht, Backup, Backup-Prüfung, dotdoctor-Wache).
-   Vorher zeigt `./install.sh --dry-run --packages --system`, was passieren würde. Liegen in `~` schon Dateien, wo
-   Links hin sollen (z. B. eine Standard-`.zshrc`), bricht `install.sh` ab und listet sie;
-   `./install.sh --move-conflicts …` verschiebt sie nach `~/.dotfiles-backup/<Zeit>/`. Das Skript darf beliebig oft
-   laufen: Was schon stimmt, bleibt; geänderte Dateien in `/etc` werden als `<datei>.vor-install` gesichert,
-   `/etc/timeshift/timeshift.json` wird nur beim ersten Mal kopiert.
-4. **Neu starten.** greetd zeigt den ReGreet-Login; mit dem Login-Passwort anmelden. Beim ersten Login legt
-   `pam_gnome_keyring` den Schlüsselbund „login“ mit genau diesem Passwort an.
-5. **Timeshift**: `timeshift.json` enthält die UUID der *alten* Root-Partition. Einmal `sudo timeshift-gtk`
-   (oder `sudo timeshift --list-devices`) öffnen und die neue Partition wählen.
-6. Weiter mit Abschnitt 2, danach `dotdoctor`.
+   Schritt `daten`: fragt das restic-Ziel (Beispiele im Prompt, legt `~/.config/backup/config` an) und das
+   restic-Passwort ab, bindet das alte Backup an, zeigt den Probelauf und holt nach Rückfrage die Daten zurück
+   (Einzelheiten und Handweg: Abschnitt 2). Storage Box: vorher den SSH-Key nach `~/.ssh/` legen (`chmod 600`);
+   Google Drive: vorher `rclone config`. Schritt `abschluss`: `dotdoctor`.
+4. **Offene Handgriffe abarbeiten:** `bootstrap.sh status` (oder `dotdoctor`, Abschnitt „Neuaufbau“) listet, was noch
+   fehlt, jeweils mit dem Befehl dazu:
+   | Punkt | erledigt, wenn … |
+   |---|---|
+   | Schlüsselbund | `~/.local/share/keyrings/login.keyring` existiert (einmal grafisch angemeldet) |
+   | Daten | `backup zurueckholen` lief (`~/.local/state/backup/last-restore`), oder `--ohne-daten` |
+   | Konten | Kalender/Postfächer da (kommen mit den Daten oder SUPER+I); jedes Postfach hat ein Passwort im Schlüsselbund |
+   | Wallpaper | einmal gewählt (SUPER+W, setzt auch die Matugen-Farben) |
+   | eigenes Backup | `backup run` und `backup verify` liefen auf *diesem* Rechner (zurückgeholte Stände zählen nicht) |
+
+   Ist alles grün, meldet `dotdoctor` einmal „Neuaufbau abgeschlossen“, danach verschwindet der Abschnitt. Bleibt
+   etwas bewusst offen (z. B. kein Mail-Konto mehr): `bootstrap.sh fertig`.
+
+Nützlich: `bootstrap.sh --ab installieren` wiederholt ab einem Schritt, `--nur-links` installiert ohne Pakete und
+`/etc`, `--ohne-daten` lässt das Backup aus, `--dir PFAD` nimmt einen anderen Ort fürs Repo.
+
+**Timeshift**: `install.sh --system` setzt beim ersten Kopieren die UUID der *neuen* Root-Partition
+(`findmnt -no UUID /`) als Ziel ein. Nur wenn die Snapshots auf eine andere Platte sollen: `sudo timeshift-gtk`.
+Kontrolle: `sudo timeshift --list` zeigt das Gerät ohne Fehlermeldung.
+
+### Von Hand (falls bootstrap.sh nicht geht)
+
+```bash
+sudo pacman -S --needed git base-devel
+git clone https://github.com/A11myt/dotFiles.git ~/Workspace/Github/dotfiles
+cd ~/Workspace/Github/dotfiles
+./install.sh --dry-run --packages --system   # Probelauf: Konflikte in ~, geänderte Systemdateien
+./install.sh --packages --system             # bei Konflikten: zusätzlich --move-conflicts
+```
+
+`install.sh` installiert Pakete (Repos, AUR über `yay`, Flatpak), verlinkt alle stow-Pakete, aktiviert den
+Secret-Hook, kopiert die Systemdateien nach `/etc` (greetd/ReGreet, PAM, Timeshift, pacman, reflector,
+Akku-Ladegrenzen) und aktiviert die Timer (Sitzung, Hell/Dunkel, Nachtlicht, Backup, Backup-Prüfung,
+dotdoctor-Wache). Es darf beliebig oft laufen: Was schon stimmt, bleibt; geänderte Dateien in `/etc` werden als
+`<datei>.vor-install` gesichert, `/etc/timeshift/timeshift.json` wird nur beim ersten Mal kopiert. Dann neu
+starten, anmelden, weiter mit Abschnitt 2.
+
+Der Repo-Pfad ist nur eine Empfehlung: `dotdoctor` findet das Repo über seinen eigenen stow-Link, die Configs nutzen
+`~` statt fester Pfade (`./check.sh` passt darauf auf). Formate, die `~` nicht auflösen (qt5ct/qt6ct, Timeshift),
+liegen mit `@HOME@` im Repo; `install.sh` setzt das echte `$HOME` ein – ein anderer Benutzername als `jason` geht
+also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines anderen Benutzers, meldet
+`dotdoctor` das; Datei löschen und `./install.sh` erneut ausführen.
 
 ## 2. Daten zurückholen (restic)
 
-1. **Zugangsdaten in den Schlüsselbund** (genau die Namen, die `backup` nachschlägt):
-   ```bash
-   secret-tool store --label="restic Backup-Passwort" backup restic-password   # restic-Passwort eingeben
-   # nur bei B2 zusätzlich (Namen wie SECRET_VARS in der config):
-   secret-tool store --label=B2_ACCOUNT_ID  backup B2_ACCOUNT_ID
-   secret-tool store --label=B2_ACCOUNT_KEY backup B2_ACCOUNT_KEY
-   ```
+`bootstrap.sh` erledigt die Schritte 1–3 im Schritt `daten`; von Hand (oder um später mehr zu holen) so:
+
+1. **Ziel eintragen**: `cp ~/.config/backup/config.example ~/.config/backup/config`, das richtige Ziel einkommentieren.
    Storage Box: vorher den SSH-Key aus dem Passwortmanager nach `~/.ssh/` legen (`chmod 600`).
    Google Drive: vorher `rclone config` (Remote `gdrive`, eigene client_id).
-2. **Ziel eintragen**: `cp ~/.config/backup/config.example ~/.config/backup/config`, das richtige Ziel einkommentieren.
-   **Nicht** `backup init` aufrufen – das Repository gibt es schon (es würde nur ein neues Passwort erzeugen, wenn
-   keins im Schlüsselbund liegt).
-3. **Verbindung prüfen**: `backup snapshots` – zeigt die Stände des alten Rechners.
-4. **Zurückholen** – erst in einen Zwischenordner, dann gezielt übernehmen (überschreibt nichts aus Versehen):
+2. **Anbinden**: `backup anbinden` fragt das restic-Passwort (und bei B2 die Zugangsdaten aus `SECRET_VARS`) ab,
+   legt es im Schlüsselbund ab und prüft es sofort gegen das Repository. Falsches Passwort → wird wieder entfernt,
+   einfach erneut aufrufen. **Nicht** `backup init` – das verweigert ein vorhandenes Repository und verweist hierher.
+   Zeigt am Ende die letzten Stände des alten Rechners.
+3. **Zurückholen** – was nach `~` kommt, steht in `~/.config/backup/restore.list` (im Repo: SSH, GnuPG, rclone,
+   Kalender/Postfächer der Oberfläche, Dokumente, Bilder, Workspace, Obsidian, Firefox, Shell-Verlauf):
    ```bash
-   backup restore ~ /tmp/r            # ganzer letzter Stand von ~  → /tmp/r/home/<du>/…
-   # Wichtiges zuerst und gezielt, z. B.:
-   rsync -a /tmp/r$HOME/.ssh/                    ~/.ssh/
-   rsync -a /tmp/r$HOME/.local/share/quickshell/ ~/.local/share/quickshell/   # Kalender, Postfächer
-   rsync -a /tmp/r$HOME/Dokumente/               ~/Dokumente/
-   chmod 600 ~/.ssh/id_* ~/.local/share/quickshell/{calendars,mail}.json
+   backup zurueckholen --probe        # zeigt je Pfad: neu / schon da / gehört den Dotfiles; dazu, was nicht im Backup ist
+   backup zurueckholen                # holt alles aus der Liste
+   backup zurueckholen ~/Videos       # oder einzelne Pfade
    ```
-   Einzelne Dateien: `backup restore ~/pfad/zur/datei` (landet in `~/restore`).
-   Ein älterer Stand: `backup snapshots`, dann `restic restore <id> --target /tmp/r --include ~/pfad` (vorher
-   `RESTIC_REPOSITORY`/`RESTIC_PASSWORD` setzen, z. B. `export RESTIC_PASSWORD=$(secret-tool lookup backup restic-password)`).
-   Symlinks aus dem alten `~` (Dotfiles) nicht drüberkopieren – die hat `install.sh` schon richtig gesetzt.
+   Was schon in `~` liegt, bleibt (ersetzen: `--ueberschreiben`); Links, die `install.sh` gesetzt hat, und alles
+   unter einem Link ins Dotfiles-Repo werden nie angefasst. Hieß der Benutzer früher anders, findet es die Dateien
+   trotzdem (nimmt den gesicherten Pfad des Stands). Ein älterer Stand: `backup snapshots`, dann
+   `--snapshot <id>`; nur Stände eines Rechners: `--host <name>`. `privat` in der Liste setzt danach `chmod go-rwx`.
+   Ergebnis steht in `~/.local/state/backup/last-restore`.
+4. **Einzelne Dateien** außerhalb der Liste: `backup restore ~/pfad/zur/datei` (landet in `~/restore`), oder
+   `backup zurueckholen ~/pfad`.
 5. **Passwörter der Oberfläche** (Postfächer, Twitch, SSH-Passphrase) liegen im Schlüsselbund. Zwei Wege:
-   - alten Schlüsselbund übernehmen (ist im Backup): abmelden, auf der Konsole (Strg+Alt+F2)
-     `rsync -a /tmp/r$HOME/.local/share/keyrings/ ~/.local/share/keyrings/`, wieder anmelden. Er entsperrt sich nur
+   - alten Schlüsselbund übernehmen (ist im Backup): angemeldet `backup restore ~/.local/share/keyrings` (landet in
+     `~/restore/home/<alter Name>/…`), dann abmelden, auf der Konsole (Strg+Alt+F2)
+     `cp -a ~/restore/home/*/.local/share/keyrings/. ~/.local/share/keyrings/`, wieder anmelden. (Nicht über
+     `backup zurueckholen`: das braucht den laufenden Schlüsselbund, der dabei ersetzt würde.) Er entsperrt sich nur
      automatisch, wenn das Login-Passwort dasselbe ist wie früher – sonst siehe Abschnitt 4. Das restic-Passwort aus
-     Schritt 1 ist dann doppelt drin, das stört nicht.
+     Schritt 2 ist dann doppelt drin, das stört nicht.
    - oder neu eintragen: SUPER+I → Konten (Dienste `qs-mail`, `qs-twitch`).
-6. **Prüfen**: `backup run` (erster Stand vom neuen Rechner), dann `backup verify` und `dotdoctor` – im Abschnitt
-   „Backup“ sollte alles grün sein.
+6. **Prüfen**: `backup run` (erster Stand vom neuen Rechner), dann `backup verify` und `dotdoctor` – in den
+   Abschnitten „Backup“ und „Neuaufbau“ sollte alles grün sein.
 
 ## 3. System zurückrollen (Timeshift)
 
