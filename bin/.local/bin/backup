@@ -6,11 +6,16 @@
 #   backup status     letzter Stand, Anzahl, Größe
 #   backup snapshots  alle Stände auflisten
 #   backup restore <pfad> [ziel]   Datei/Ordner aus dem letzten Stand zurückholen (Standard-Ziel: ~/restore)
+#   backup anbinden   neuer Rechner: vorhandenes Repository anbinden (Passwort abfragen statt neu erzeugen, prüfen)
+#   backup zurueckholen [--probe] [--ueberschreiben] [--snapshot ID] [--host NAME] [pfad …]
+#                     neuer Rechner: Pfade aus ~/.config/backup/restore.list (oder die angegebenen) nach ~ holen;
+#                     Vorhandenes bleibt, Links ins Dotfiles-Repo werden nie überschrieben
 #   backup verify     Backup prüfen: restic check mit Daten-Stichprobe + einzelne Dateien probeweise
 #                     wiederherstellen und mit dem Original vergleichen (läuft monatlich über backup-verify.timer)
 #
 # Konfiguration: ~/.config/backup/config   (RESTIC_REPOSITORY=…, SECRET_VARS=(…), optional VERIFY_DATA_SUBSET, VERIFY_SAMPLES)
 # Ausschlüsse:   ~/.config/backup/excludes
+# Neuaufbau:     ~/.config/backup/restore.list (was `backup zurueckholen` nach ~ holt)
 # Geheimnisse:   im GNOME-Schlüsselbund (secret-tool), nie in Dateien
 set -euo pipefail
 LOG_TOOL=backup source "$HOME/.config/scripts/log.sh"
@@ -27,7 +32,19 @@ die() {
     exit 1
 }
 
+RESTORE_LIST="$HOME/.config/backup/restore.list"
+
 secret() { secret-tool lookup backup "$1" 2>/dev/null; }
+
+# Zugangsdaten aus SECRET_VARS (config) abfragen, die noch nicht im Schlüsselbund liegen
+ask_secret_vars() {
+    local v val
+    for v in "${SECRET_VARS[@]:-}"; do
+        [[ -z $v || -n "$(secret "$v")" ]] && continue
+        read -rsp "Zugangsdatum $v: " val; echo
+        printf '%s' "$val" | secret-tool store --label="Backup $v" backup "$v"
+    done
+}
 
 load() {
     [[ -f $CONF ]] || { echo "backup: noch nicht eingerichtet (~/.config/backup/config fehlt)"; exit 0; }
@@ -50,7 +67,14 @@ init)
     [[ -f $CONF ]] || die "erst ~/.config/backup/config anlegen (siehe config.example)"
     # shellcheck source=/dev/null
     source "$CONF"
+    ask_secret_vars
     if [[ -z "$(secret restic-password)" ]]; then
+        # Gibt es das Repository schon (neuer Rechner, altes Backup)? Dann KEIN neues Passwort erzeugen.
+        export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-}"
+        RESTIC_PASSWORD="nur-pruefen" restic cat config >/dev/null 2>&1 && rc=0 || rc=$?
+        if (( rc != 10 )); then   # 10 = Repository existiert nicht (restic ≥ 0.17)
+            die "Repository existiert schon oder ist nicht erreichbar (restic Exit $rc) – altes Backup anbinden: backup anbinden"
+        fi
         pw="$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | cut -c1-32)"
         printf '%s' "$pw" | secret-tool store --label="restic Backup-Passwort" backup restic-password
         echo "Backup-Passwort erzeugt und im Schlüsselbund gespeichert:"
@@ -60,13 +84,181 @@ init)
         echo "WICHTIG: Dieses Passwort zusätzlich sicher notieren (Passwortmanager/Papier)."
         echo "Ohne es lässt sich das Backup nach einem Plattendefekt NICHT entschlüsseln."
     fi
-    for v in "${SECRET_VARS[@]:-}"; do
-        [[ -z $v || -n "$(secret "$v")" ]] && continue
-        read -rsp "Zugangsdatum $v: " val; echo
-        printf '%s' "$val" | secret-tool store --label="Backup $v" backup "$v"
-    done
     load
     restic cat config >/dev/null 2>&1 && echo "Repository existiert bereits." || restic init
+    ;;
+anbinden)
+    [[ -f $CONF ]] || die "erst ~/.config/backup/config anlegen: cp ~/.config/backup/config.example ~/.config/backup/config, Ziel einkommentieren"
+    # shellcheck source=/dev/null
+    source "$CONF"
+    [[ -n ${RESTIC_REPOSITORY:-} ]] || die "RESTIC_REPOSITORY fehlt in $CONF"
+    ask_secret_vars
+    neu=0
+    if [[ -z "$(secret restic-password)" ]]; then
+        read -rsp "restic-Passwort des vorhandenen Backups: " pw; echo
+        [[ -n $pw ]] || die "kein Passwort eingegeben"
+        printf '%s' "$pw" | secret-tool store --label="restic Backup-Passwort" backup restic-password
+        neu=1
+    fi
+    load
+    restic cat config >/dev/null 2>"$STAMP/anbinden.err" && rc=0 || rc=$?
+    if (( rc )); then
+        # falsches Passwort nicht im Schlüsselbund lassen, sonst scheitert jeder weitere Versuch still
+        (( neu )) && secret-tool clear backup restic-password 2>/dev/null
+        case $rc in
+            10) die "kein Repository unter $RESTIC_REPOSITORY (Tippfehler in der config? Neues Backup: backup init)" ;;
+            12) die "Passwort passt nicht zum Repository$( (( neu )) || echo ' (steht so im Schlüsselbund: secret-tool clear backup restic-password)')" ;;
+            *)  die "Repository nicht erreichbar (restic Exit $rc): $(tail -1 "$STAMP/anbinden.err")" ;;
+        esac
+    fi
+    rm -f "$STAMP/anbinden.err"
+    echo "Angebunden: $RESTIC_REPOSITORY"
+    restic snapshots --compact --latest 3
+    echo "Weiter: backup zurueckholen --probe   (zeigt, was nach ~ käme), dann backup zurueckholen"
+    ;;
+zurueckholen)
+    shift
+    probe=0 force=0 snap=latest host=() paths=()
+    while (( $# )); do
+        case $1 in
+            --probe|-n)       probe=1 ;;
+            --ueberschreiben) force=1 ;;
+            --snapshot)       snap=${2:?--snapshot braucht eine ID}; shift ;;
+            --host)           host=(--host "${2:?--host braucht einen Namen}"); shift ;;
+            -*) die "unbekannte Option für zurueckholen: $1" ;;
+            *)  paths+=("$1") ;;
+        esac
+        shift
+    done
+    load
+    # Ordner fürs Zwischenergebnis auf derselben Platte wie ~ (Dokumente passen nicht immer in ein RAM-/tmp)
+    tmp=$(mktemp -d "$STAMP/zurueckholen.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    # Plan: "relpfad<TAB>optionen" je Zeile, relativ zu ~
+    if (( ${#paths[@]} )); then
+        for p in "${paths[@]}"; do
+            p=$(realpath -m -s -- "$p")
+            [[ $p == "$HOME"/* ]] || die "nur Pfade unter ~ möglich: $p"
+            printf '%s\t-\n' "${p#"$HOME"/}"
+        done > "$tmp/plan"
+    else
+        [[ -f $RESTORE_LIST ]] || die "keine Liste: $RESTORE_LIST (oder Pfade angeben: backup zurueckholen ~/Dokumente)"
+        sed -E 's/#.*//; s/^[[:space:]]+//; s/[[:space:]]+$//' "$RESTORE_LIST" | awk 'NF { o = "-"; if (NF > 1 && $NF ~ /^(privat|-)$/) { o = $NF; $NF = ""; sub(/[ \t]+$/, "") }; print $0 "\t" o }' > "$tmp/plan"
+        [[ -s $tmp/plan ]] || die "$RESTORE_LIST enthält keine Pfade"
+    fi
+    # Welches $HOME hatte der alte Rechner? (anderer Benutzername → andere Pfade im Backup)
+    restic snapshots "$snap" "${host[@]}" --json > "$tmp/snap.json" 2> "$tmp/err" || die "Stand $snap nicht gefunden: $(tail -1 "$tmp/err")"
+    read -r snap_id old_home snap_info < <(python3 - "$tmp/snap.json" "$HOME" <<'PYEOF'
+import json, sys
+snaps = json.load(open(sys.argv[1], encoding="utf-8")) or []
+if not snaps:
+    sys.exit("kein passender Stand")
+s = snaps[-1]
+paths = s.get("paths") or []
+home = paths[0] if len(paths) == 1 else sys.argv[2]
+print(s.get("short_id") or s["id"][:8], home, f"{s.get('hostname', '?')} {s.get('time', '')[:16].replace('T', ' ')}")
+PYEOF
+    ) || die "Stand $snap nicht gefunden"
+    echo "Stand $snap_id vom $snap_info (altes ~: $old_home)"
+    includes=()
+    while IFS=$'\t' read -r rel _; do includes+=(--include "$old_home/$rel"); done < "$tmp/plan"
+    restic restore "$snap_id" --target "$tmp/r" "${includes[@]}" --quiet > "$tmp/restore.log" 2>&1 \
+        || die "restic restore fehlgeschlagen: $(tail -1 "$tmp/restore.log")"
+    # Dotfiles-Repo: dieses Skript liegt darin (bin/.local/bin/backup), ~/.local/bin/backup ist ein stow-Link
+    repo=${DOTFILES_REPO:-$(realpath -m "$(dirname "$(realpath "$0")")/../../..")}
+    python3 - "$tmp/plan" "$tmp/r$old_home" "$HOME" "$repo" "$probe" "$force" "$snap_id" "$STAMP/last-restore" <<'PYEOF'
+import json, os, shutil, stat, sys, time
+plan, src_home, home, repo, probe, force, snap, state = sys.argv[1:]
+probe, force = probe == "1", force == "1"
+
+
+def in_repo(p: str) -> bool:
+    r = os.path.realpath(p)
+    return r == repo or r.startswith(repo + os.sep)
+
+
+def blocked(dst: str) -> bool:
+    """Liegt dst (oder ein Ordner davor) als Link im Dotfiles-Repo? Dann gehört es install.sh/stow."""
+    rel = os.path.relpath(dst, home).split(os.sep)
+    for i in range(1, len(rel) + 1):
+        p = os.path.join(home, *rel[:i])
+        if os.path.islink(p) and in_repo(p):
+            return True
+    return False
+
+
+total = {"neu": 0, "ersetzt": 0, "vorhanden": 0, "dotfiles": 0}
+rows, missing = [], []
+for line in open(plan, encoding="utf-8"):
+    rel, opts = line.rstrip("\n").split("\t")
+    opts = set(opts.split(","))
+    src = os.path.join(src_home, rel)
+    if not os.path.lexists(src):
+        missing.append(rel)
+        continue
+    c = {"neu": 0, "ersetzt": 0, "vorhanden": 0, "dotfiles": 0}
+    entries = [src]
+    if os.path.isdir(src) and not os.path.islink(src):
+        for d, dirs, files in os.walk(src):
+            dirs.sort()
+            entries += [os.path.join(d, n) for n in sorted(dirs + files)]
+    for s in entries:
+        dst = os.path.join(home, os.path.relpath(s, src_home))
+        st = os.lstat(s)
+        if blocked(dst):
+            c["dotfiles"] += not stat.S_ISDIR(st.st_mode)
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            if not probe:
+                os.makedirs(dst, exist_ok=True)
+            continue
+        if os.path.lexists(dst):
+            # vorhandene Links (z. B. von install.sh) und Ordner werden nie ersetzt, Dateien nur mit --ueberschreiben
+            if not force or os.path.isdir(dst) or os.path.islink(dst):
+                c["vorhanden"] += 1
+                continue
+            c["ersetzt"] += 1
+            if not probe:
+                os.unlink(dst)
+        else:
+            c["neu"] += 1
+        if probe:
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if stat.S_ISLNK(st.st_mode):
+            os.symlink(os.readlink(s), dst)
+        else:
+            shutil.copy2(s, dst)
+    if "privat" in opts and not probe:   # nur für mich lesbar (SSH, Schlüsselbund, Zugangsdaten)
+        top = os.path.join(home, rel)
+        for p in [top] + [os.path.join(d, n) for d, ds, fs in os.walk(top) for n in ds + fs]:
+            if os.path.lexists(p) and not os.path.islink(p) and not blocked(p):
+                os.chmod(p, os.lstat(p).st_mode & 0o700)
+    for k in total:
+        total[k] += c[k]
+    rows.append((rel, c))
+
+w = max([len(r) for r, _ in rows] + [10])
+for rel, c in rows:
+    parts = [f"{c['neu']} neu"]
+    if c["ersetzt"]:
+        parts.append(f"{c['ersetzt']} ersetzt")
+    if c["vorhanden"]:
+        parts.append(f"{c['vorhanden']} schon da (bleiben)")
+    if c["dotfiles"]:
+        parts.append(f"{c['dotfiles']} gehören den Dotfiles (übersprungen)")
+    print(f"  ~/{rel:<{w}}  " + ", ".join(parts))
+for rel in missing:
+    print(f"  ~/{rel:<{w}}  nicht im Backup")
+if probe:
+    print("Probelauf – nichts geändert." + (" Vorhandenes ersetzen: --ueberschreiben" if total["vorhanden"] else ""))
+else:
+    with open(state, "w", encoding="utf-8") as f:
+        json.dump({"time": int(time.time()), "snapshot": snap, **total,
+                   "paths": [r for r, _ in rows], "missing": missing}, f, ensure_ascii=False)
+    print(f"Zurückgeholt: {total['neu'] + total['ersetzt']} Dateien" +
+          (f", {total['vorhanden']} vorhandene unverändert (ersetzen: --ueberschreiben)" if total["vorhanden"] else ""))
+PYEOF
     ;;
 run)
     load
@@ -165,5 +357,5 @@ restore)
     restic restore latest --include "$(realpath -m "$2")" --target "$target"
     echo "Wiederhergestellt nach $target"
     ;;
-*) sed -n '2,14p' "$0"; exit 1 ;;
+*) sed -n '2,19p' "$0"; exit 1 ;;
 esac

@@ -60,37 +60,34 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
 
 ## 2. Daten zurückholen (restic)
 
-1. **Zugangsdaten in den Schlüsselbund** (genau die Namen, die `backup` nachschlägt):
-   ```bash
-   secret-tool store --label="restic Backup-Passwort" backup restic-password   # restic-Passwort eingeben
-   # nur bei B2 zusätzlich (Namen wie SECRET_VARS in der config):
-   secret-tool store --label=B2_ACCOUNT_ID  backup B2_ACCOUNT_ID
-   secret-tool store --label=B2_ACCOUNT_KEY backup B2_ACCOUNT_KEY
-   ```
+1. **Ziel eintragen**: `cp ~/.config/backup/config.example ~/.config/backup/config`, das richtige Ziel einkommentieren.
    Storage Box: vorher den SSH-Key aus dem Passwortmanager nach `~/.ssh/` legen (`chmod 600`).
    Google Drive: vorher `rclone config` (Remote `gdrive`, eigene client_id).
-2. **Ziel eintragen**: `cp ~/.config/backup/config.example ~/.config/backup/config`, das richtige Ziel einkommentieren.
-   **Nicht** `backup init` aufrufen – das Repository gibt es schon (es würde nur ein neues Passwort erzeugen, wenn
-   keins im Schlüsselbund liegt).
-3. **Verbindung prüfen**: `backup snapshots` – zeigt die Stände des alten Rechners.
-4. **Zurückholen** – erst in einen Zwischenordner, dann gezielt übernehmen (überschreibt nichts aus Versehen):
+2. **Anbinden**: `backup anbinden` fragt das restic-Passwort (und bei B2 die Zugangsdaten aus `SECRET_VARS`) ab,
+   legt es im Schlüsselbund ab und prüft es sofort gegen das Repository. Falsches Passwort → wird wieder entfernt,
+   einfach erneut aufrufen. **Nicht** `backup init` – das verweigert ein vorhandenes Repository und verweist hierher.
+   Zeigt am Ende die letzten Stände des alten Rechners.
+3. **Zurückholen** – was nach `~` kommt, steht in `~/.config/backup/restore.list` (im Repo: SSH, GnuPG, rclone,
+   Kalender/Postfächer der Oberfläche, Dokumente, Bilder, Workspace, Obsidian, Firefox, Shell-Verlauf):
    ```bash
-   backup restore ~ /tmp/r            # ganzer letzter Stand von ~  → /tmp/r/home/<du>/…
-   # Wichtiges zuerst und gezielt, z. B.:
-   rsync -a /tmp/r$HOME/.ssh/                    ~/.ssh/
-   rsync -a /tmp/r$HOME/.local/share/quickshell/ ~/.local/share/quickshell/   # Kalender, Postfächer
-   rsync -a /tmp/r$HOME/Dokumente/               ~/Dokumente/
-   chmod 600 ~/.ssh/id_* ~/.local/share/quickshell/{calendars,mail}.json
+   backup zurueckholen --probe        # zeigt je Pfad: neu / schon da / gehört den Dotfiles / nicht im Backup
+   backup zurueckholen                # holt alles aus der Liste
+   backup zurueckholen ~/Videos       # oder einzelne Pfade
    ```
-   Einzelne Dateien: `backup restore ~/pfad/zur/datei` (landet in `~/restore`).
-   Ein älterer Stand: `backup snapshots`, dann `restic restore <id> --target /tmp/r --include ~/pfad` (vorher
-   `RESTIC_REPOSITORY`/`RESTIC_PASSWORD` setzen, z. B. `export RESTIC_PASSWORD=$(secret-tool lookup backup restic-password)`).
-   Symlinks aus dem alten `~` (Dotfiles) nicht drüberkopieren – die hat `install.sh` schon richtig gesetzt.
+   Was schon in `~` liegt, bleibt (ersetzen: `--ueberschreiben`); Links, die `install.sh` gesetzt hat, und alles
+   unter einem Link ins Dotfiles-Repo werden nie angefasst. Hieß der Benutzer früher anders, findet es die Dateien
+   trotzdem (nimmt den gesicherten Pfad des Stands). Ein älterer Stand: `backup snapshots`, dann
+   `--snapshot <id>`; nur Stände eines Rechners: `--host <name>`. `privat` in der Liste setzt danach `chmod go-rwx`.
+   Ergebnis steht in `~/.local/state/backup/last-restore`.
+4. **Einzelne Dateien** außerhalb der Liste: `backup restore ~/pfad/zur/datei` (landet in `~/restore`), oder
+   `backup zurueckholen ~/pfad`.
 5. **Passwörter der Oberfläche** (Postfächer, Twitch, SSH-Passphrase) liegen im Schlüsselbund. Zwei Wege:
-   - alten Schlüsselbund übernehmen (ist im Backup): abmelden, auf der Konsole (Strg+Alt+F2)
-     `rsync -a /tmp/r$HOME/.local/share/keyrings/ ~/.local/share/keyrings/`, wieder anmelden. Er entsperrt sich nur
+   - alten Schlüsselbund übernehmen (ist im Backup): angemeldet `backup restore ~/.local/share/keyrings` (landet in
+     `~/restore/home/<alter Name>/…`), dann abmelden, auf der Konsole (Strg+Alt+F2)
+     `cp -a ~/restore/home/*/.local/share/keyrings/. ~/.local/share/keyrings/`, wieder anmelden. (Nicht über
+     `backup zurueckholen`: das braucht den laufenden Schlüsselbund, der dabei ersetzt würde.) Er entsperrt sich nur
      automatisch, wenn das Login-Passwort dasselbe ist wie früher – sonst siehe Abschnitt 4. Das restic-Passwort aus
-     Schritt 1 ist dann doppelt drin, das stört nicht.
+     Schritt 2 ist dann doppelt drin, das stört nicht.
    - oder neu eintragen: SUPER+I → Konten (Dienste `qs-mail`, `qs-twitch`).
 6. **Prüfen**: `backup run` (erster Stand vom neuen Rechner), dann `backup verify` und `dotdoctor` – im Abschnitt
    „Backup“ sollte alles grün sein.

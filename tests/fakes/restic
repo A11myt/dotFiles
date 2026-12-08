@@ -4,9 +4,12 @@
 „Repository“ ist ein Ordner: $RESTIC_REPOSITORY/latest/<absoluter pfad> = Datei im letzten Stand.
 Jeder Aufruf wird in $RESTIC_REPOSITORY/calls.log protokolliert.
 
+$RESTIC_REPOSITORY/paths (optional, eine Zeile je Pfad) = gesicherte Pfade des Stands (snapshots --json).
+
 Fehler simulieren:
   FAKE_RESTIC_FAIL=<befehl>   dieser Befehl (check, ls, restore, backup …) endet mit Exit 1
   FAKE_RESTIC_CORRUPT=1       restore schreibt verfälschten Inhalt (gleiche Größe)
+  FAKE_RESTIC_PASSWORD=<pw>   richtiges Passwort; ein anderes endet wie bei restic mit Exit 12
 """
 import json
 import os
@@ -25,6 +28,9 @@ if not repo.is_dir():
 if not os.environ.get("RESTIC_PASSWORD"):
     print("Fatal: no password", file=sys.stderr)
     sys.exit(1)
+if os.environ.get("FAKE_RESTIC_PASSWORD", os.environ["RESTIC_PASSWORD"]) != os.environ["RESTIC_PASSWORD"]:
+    print("Fatal: wrong password or no key found", file=sys.stderr)
+    sys.exit(12)
 with open(repo / "calls.log", "a") as log:
     log.write(" ".join(args) + "\n")
 if os.environ.get("FAKE_RESTIC_FAIL") == cmd:
@@ -34,13 +40,18 @@ if os.environ.get("FAKE_RESTIC_FAIL") == cmd:
 latest = repo / "latest"
 
 
-def opt(name: str) -> str:
+def opts(name: str) -> list[str]:
+    out = []
     for i, a in enumerate(args):
         if a == name:
-            return args[i + 1]
-        if a.startswith(name + "="):
-            return a.split("=", 1)[1]
-    return ""
+            out.append(args[i + 1])
+        elif a.startswith(name + "="):
+            out.append(a.split("=", 1)[1])
+    return out
+
+
+def opt(name: str) -> str:
+    return (opts(name) or [""])[0]
 
 
 def mtime(t: float) -> str:
@@ -60,15 +71,23 @@ if cmd == "ls":
         if p.is_file():
             node["size"] = st.st_size
         print(json.dumps(node))
+elif cmd == "snapshots" and "--json" in args:
+    pf = repo / "paths"
+    paths = pf.read_text().split("\n") if pf.exists() else []
+    print(json.dumps([{"id": "abc12345" + "0" * 56, "short_id": "abc12345", "time": "2026-12-01T03:00:00.5+01:00",
+                       "hostname": "thinkpad", "paths": [p for p in paths if p]}]))
 elif cmd == "restore":
-    target, include = Path(opt("--target")), opt("--include")
-    src = latest / include.lstrip("/")
-    dst = target / include.lstrip("/")
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if src.is_file():
-        if os.environ.get("FAKE_RESTIC_CORRUPT"):
-            dst.write_bytes(b"X" * src.stat().st_size)
-        else:
-            shutil.copy2(src, dst)
+    target = Path(opt("--target"))
+    for include in opts("--include"):
+        src = latest / include.lstrip("/")
+        dst = target / include.lstrip("/")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_symlink() or src.is_file():
+            if os.environ.get("FAKE_RESTIC_CORRUPT"):
+                dst.write_bytes(b"X" * src.stat().st_size)
+            else:
+                shutil.copy2(src, dst, follow_symlinks=False)
+        elif src.is_dir():
+            shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
 # check, backup, forget, snapshots, stats, cat …: nur protokollieren
 sys.exit(0)
