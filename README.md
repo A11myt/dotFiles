@@ -31,7 +31,7 @@ Nicht gestowt:
 |---|---|
 | `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST`, zu aktivierende Dienste/Timer in `system/UNITS` (beides liest auch `dotdrift`) |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
-| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete |
+| `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete; `befehle.txt`: aufgerufene Programme → Paket |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
 | `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
@@ -152,6 +152,10 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wi
   Farbnamen sind Fehler) und prüft: `config.toml` ↔ `templates/` ↔ `wallthemes.toml [defer]`, erzeugte Repo-Dateien in
   `.gitignore`, Ausgabe gültiges JSON/TOML/Lua/CSS, `Theme.qml`, `layout.lua` und `hyprlock.conf` finden ihre Farben,
   `vscode-theme.py`/`godot-theme.py` laufen mit der Ausgabe in einem Wegwerf-`$HOME`.
+- `tests/test_befehle.py` – sammelt die aufgerufenen Programme (`python3 tests/befehle.py` zeigt sie mit Fundstelle:
+  Hyprland-Config, hypridle, Matugen-Hooks, QML, Python-Skripte) und verlangt für jedes einen Eintrag in
+  `packages/befehle.txt` (`befehl paket [über]`), dessen Paket in `packages/*.txt` steht oder zu `base` gehört –
+  damit nach einem Neuaufbau kein Programm still fehlt.
 Ist `stow` da, laufen zusätzlich `tests/test_install_stow.py`: `install.sh` mit echtem stow (zweiter Lauf ändert nichts)
 und die eigene Konfliktsuche von `install.sh` gegen `stow --simulate` in einem Dutzend Fällen (fremde Datei, absoluter Link,
 Link in ein anderes Paket, toter Link, gefalteter Ordner …). Anderes stow: `STOW=/pfad/zu/stow`.

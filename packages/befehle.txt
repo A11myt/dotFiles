@@ -1,0 +1,88 @@
+# Programme, die die Desktop-Config aufruft – und welches Paket sie liefert.
+#
+#   befehl   paket   [über]
+#
+# paket muss in pkglist.txt/aur.txt/flatpak.txt stehen, zu „base“ gehören (coreutils, grep, sed, systemd …)
+# oder über ein gelistetes Paket als Abhängigkeit kommen (dritte Spalte, z. B. python über python-dateutil).
+# tests/test_befehle.py prüft das und dass jeder Befehl, den Hyprland-Config, hypridle, Matugen-Hooks, QML und
+# Python-Skripte aufrufen, hier steht (Liste der Fundstellen: python3 tests/befehle.py).
+# Eigene Werkzeuge aus bin/ stehen nicht hier, die verlinkt stow.
+
+# ── Hyprland und Oberfläche ──
+hyprctl                 hyprland
+hyprpicker              hyprpicker
+hyprsunset              hyprsunset
+hyprlock                hyprlock
+qs                      quickshell
+matugen                 matugen-bin
+awww                    awww
+awww-daemon             awww
+regreet                 greetd-regreet
+/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1   polkit-gnome
+gnome-keyring-daemon    gnome-keyring
+ssh-add                 openssh
+secret-tool             libsecret
+notify-send             libnotify
+
+# ── Programme ──
+alacritty               alacritty
+nautilus                nautilus
+nvim                    neovim
+tmux                    tmux
+flatpak                 flatpak
+blueman-manager         blueman
+pavucontrol             pavucontrol
+nmtui                   networkmanager
+cava                    cava
+pywalfox                python-pywalfox
+xdg-open                xdg-utils
+xdg-user-dir            xdg-user-dirs
+
+# ── Audio, Helligkeit, Medien, Akku ──
+wpctl                   wireplumber
+pactl                   libpulse
+brightnessctl           brightnessctl
+playerctl               playerctl
+upower                  upower
+
+# ── Zwischenablage, Screenshots, Aufnahme ──
+wl-copy                 wl-clipboard
+wl-paste                wl-clipboard
+cliphist                cliphist
+satty                   satty
+wf-recorder             wf-recorder
+magick                  imagemagick
+
+# ── Werkzeuge ──
+jq                      jq
+curl                    curl
+less                    less
+restic                  restic
+yay                     yay
+checkupdates            pacman-contrib
+python3                 python          python-dateutil
+fc-list                 fontconfig      alacritty
+gsettings               glib2           nautilus
+gtk-update-icon-cache   gtk3            blueman
+
+# ── aus base ──
+bash                    bash
+sh                      bash
+cat                     coreutils
+chmod                   coreutils
+cut                     coreutils
+dirname                 coreutils
+ln                      coreutils
+mkdir                   coreutils
+readlink                coreutils
+rm                      coreutils
+sleep                   coreutils
+uname                   coreutils
+grep                    grep
+pgrep                   procps-ng
+pkill                   procps-ng
+ionice                  util-linux
+pacman                  pacman
+systemctl               systemd
+loginctl                systemd
+journalctl              systemd
