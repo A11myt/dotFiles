@@ -86,6 +86,17 @@ Windows-PC: eigenes Repo [dotfiles-windows](https://github.com/A11myt/dotfiles-w
 
 ## Installation
 
+Frisches Arch (archinstall, Profil *minimal*, Benutzer mit sudo) – ein Befehl, unterbrechbar, ein zweiter Aufruf macht
+beim ersten offenen Schritt weiter (`bootstrap.sh status`, `--probe`, `--ab <schritt>`, `--ja`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash
+```
+
+`bootstrap.sh` prüft die Voraussetzungen, installiert git/base-devel, klont nach `~/Workspace/Github/dotfiles`
+(`--dir` für woanders), zeigt den Probelauf von `install.sh`, fragt bei Konflikten in `~` nach und installiert dann
+mit `--packages --system`. Von Hand geht es so:
+
 ```bash
 git clone git@github.com:A11myt/dotFiles.git ~/Workspace/Github/dotfiles
 cd ~/Workspace/Github/dotfiles

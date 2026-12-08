@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# sudo-Attrappe für bootstrap.sh: protokolliert nach $HOME/sudo.log; pacman wird an die Attrappe weitergereicht.
+printf '%s\n' "$*" >> "$HOME/sudo.log"
+[[ -n ${FAKE_SUDO_FAIL:-} ]] && exit 1
+[[ $1 == pacman ]] && exec "$@"
+exit 0

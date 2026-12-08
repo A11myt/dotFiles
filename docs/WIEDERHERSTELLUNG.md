@@ -29,6 +29,9 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
 
 1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal* –
    Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen.
+   **Kurzweg für die Schritte 2 und 3:** `curl -fsSL https://raw.githubusercontent.com/A11myt/dotFiles/main/bootstrap.sh | bash`
+   – erledigt beides mit Probelauf und Rückfragen; bricht etwas ab, macht ein erneuter Aufruf dort weiter
+   (`bash ~/Workspace/Github/dotfiles/bootstrap.sh status` zeigt den Stand). Weiter dann mit Schritt 4.
 2. **Repo holen** (öffentlich, HTTPS reicht – SSH-Keys kommen erst mit dem Backup zurück):
    ```bash
    sudo pacman -S --needed git base-devel
