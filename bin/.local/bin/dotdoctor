@@ -748,6 +748,39 @@ def system_security_findings(unit_active, listening: list[tuple[str, str, int, s
     return out
 
 
+def read_sysctl_conf(path: Path) -> dict[str, str]:
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        k, eq, v = line.partition("=")
+        if eq and k.strip():
+            out[k.strip().lstrip("-")] = " ".join(v.split())
+    return out
+
+
+def sysctl_findings(conf: Path, proc_sys: Path) -> list[tuple[str, str, str]]:
+    """Kernel-Härtung aus system/sysctl/*.conf gegen die wirksamen Werte in /proc/sys (ohne root lesbar)."""
+    if not conf.exists():
+        return []
+    want = read_sysctl_conf(conf)
+    off, unknown = [], []
+    for key, val in want.items():
+        f = proc_sys / key.replace(".", "/")
+        try:
+            have = " ".join(f.read_text().split())
+        except FileNotFoundError:
+            unknown.append(key)              # Kernel kennt die Einstellung nicht (ältere Version, IPv6 aus …)
+            continue
+        except OSError:
+            continue                         # nur für root lesbar → nichts Verlässliches zu sagen
+        if have != val:
+            off.append(f"{key} = {have} (soll {val})")
+    if off:
+        return [("warn", f"Kernel-Härtung nicht wirksam: {len(off)} von {len(want)} Werten weichen ab",
+                 "sudo sysctl --system  (oder ./install.sh --system)\n" + "\n".join(off))]
+    return [("ok", f"Kernel-Härtung wirksam ({len(want) - len(unknown)} Werte, {conf.name})", "")]
+
+
 def _encrypted(mount: str) -> bool | None:
     rc, src = sh(f"findmnt -nro SOURCE --mountpoint {mount}")
     if rc or not src:
@@ -767,6 +800,7 @@ def check_security() -> int:
         {m: _encrypted(m) for m in ("/", "/home")},
         sshd_options(Path("/etc/ssh")),
         sh("pidof -q hypridle")[0] == 0)
+    found += sysctl_findings(DOTFILES / "system/sysctl/99-haertung.conf", PROC / "sys")
     for state, msg, detail in found:
         report(state, msg, detail)
     check_audit()

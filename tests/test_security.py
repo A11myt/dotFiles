@@ -176,6 +176,40 @@ class System(unittest.TestCase):
         self.assertEqual(self.by(self.findings(), "verschlüsselt (LUKS)")[0], "ok")
 
 
+class Sysctl(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.proc = Path(d.name)
+        self.conf = _env.ROOT / "system/sysctl/99-haertung.conf"
+        self.want = dd.read_sysctl_conf(self.conf)
+        for k, v in self.want.items():
+            f = self.proc / k.replace(".", "/")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(v + "\n")
+
+    def test_repo_datei_lesbar(self):
+        self.assertEqual(self.want["kernel.kptr_restrict"], "2")
+        self.assertGreater(len(self.want), 10)
+        self.assertNotIn("net.ipv4.ip_forward", self.want)      # Docker braucht Weiterleitung
+        self.assertNotIn("kernel.unprivileged_userns_clone", self.want)   # Flatpak/Chromium brauchen sie
+
+    def test_wirksam(self):
+        f = dd.sysctl_findings(self.conf, self.proc)
+        self.assertEqual(f[0][0], "ok")
+
+    def test_abweichung_und_unbekannt(self):
+        (self.proc / "kernel/dmesg_restrict").write_text("0\n")
+        (self.proc / "dev/tty/ldisc_autoload").unlink()
+        f = dd.sysctl_findings(self.conf, self.proc)
+        self.assertEqual(f[0][0], "warn")
+        self.assertIn("1 von", f[0][1])
+        self.assertIn("kernel.dmesg_restrict = 0 (soll 1)", f[0][2])
+
+    def test_ohne_datei(self):
+        self.assertEqual(dd.sysctl_findings(self.proc / "fehlt.conf", self.proc), [])
+
+
 AUDIT = "openssl\tHigh risk\t3.4.1-1\tCVE-2025-1\ncurl\tMedium risk\t8.12.0-1\tCVE-2025-2\nlibtiff\tLow risk\t\tCVE-2025-3\n"
 
 

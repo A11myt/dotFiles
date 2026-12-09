@@ -29,7 +29,7 @@ Nicht gestowt:
 
 | Ordner | Zweck |
 |---|---|
-| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift, Firewall `nftables` – eingehend zu, Docker-Tabellen bleiben unberührt) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST`, zu aktivierende Dienste/Timer in `system/UNITS` (beides liest auch `dotdrift`) |
+| `system/` | Dateien für `/etc` (greetd + ReGreet-Login, PAM-Keyring-Unlock, Akku-Ladegrenzen, Timeshift, Firewall `nftables` – eingehend zu, Docker-Tabellen bleiben unberührt; Kernel-Härtung per `sysctl.d`, sshd nur mit Schlüssel) – `install.sh --system`; Zuordnung Datei → Ziel in `system/MANIFEST`, zu aktivierende Dienste/Timer in `system/UNITS` (beides liest auch `dotdrift`) |
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete; `befehle.txt`: aufgerufene Programme → Paket |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen |
