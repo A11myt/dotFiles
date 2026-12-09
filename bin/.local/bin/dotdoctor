@@ -5,11 +5,13 @@
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
   dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
-  dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte, SSH-Schlüssel)
+  dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
+                       SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
-  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste, fehlende Programme
-                       und (höchstens wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste, fehlende Programme,
+                       Firewall aus, Sicherheitslücken mit Update (arch-audit) und (höchstens wöchentlich)
+                       Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
                        Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
 Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht.
@@ -615,6 +617,92 @@ def home_security_findings(home: Path) -> list[tuple[str, str, str]]:
     return out
 
 
+def active_firewalls(unit_active) -> list[str]:
+    return [u.removesuffix(".service") for u in FIREWALLS if unit_active(u)]
+
+
+def firewall_finding(fw: list[str]) -> tuple[str, str, str]:
+    return (("ok", f"Firewall aktiv ({', '.join(fw)})", "") if fw else
+            ("warn", "keine Firewall aktiv (nftables, ufw, firewalld)",
+             "Dienste im Netz sind für jeden im selben WLAN erreichbar\n"
+             "Regeln im Repo: system/nftables/nftables.conf → ./install.sh --system "
+             "(oder sudo systemctl enable --now nftables)"))
+
+
+AUDIT_FORMAT = "%n\t%s\t%v\t%c"   # Paket, Schwere („High risk“), Version mit Fix (leer = keiner), CVEs; Exit 1 nur bei Fehler
+AUDIT_URGENT = {"critical", "high"}
+
+
+def audit_findings(output: str | None) -> list[tuple[str, str, str]]:
+    """Ausgabe von `arch-audit --format AUDIT_FORMAT` → Befunde. None = arch-audit fehlt oder kam nicht durch.
+
+    Lücken mit Update: Kritisch/Hoch → ✗ (jetzt aktualisieren), sonst ⚠. Lücken ohne Update: nur zur Info (✓),
+    dagegen lässt sich außer Deinstallieren nichts tun.
+    """
+    if output is None:
+        return [("warn", "Sicherheitslücken nicht geprüft (arch-audit fehlt oder security.archlinux.org nicht erreichbar)",
+                 "sudo pacman -S --needed arch-audit")]
+    fixable, open_ = [], []
+    for line in output.splitlines():
+        f = line.split("\t")
+        if len(f) < 3 or not f[0]:
+            continue
+        name, sev, fix = f[0], (f[1].split() or ["?"])[0].lower(), f[2].strip()    # „High risk“ → high
+        (fixable if fix else open_).append((name, sev, fix))
+    out = []
+    if fixable:
+        urgent = [x for x in fixable if x[1] in AUDIT_URGENT]
+        n = len(fixable)
+        out.append(("fail" if urgent else "warn",
+                    f"{n} Paket{'e' if n != 1 else ''} mit bekannter Sicherheitslücke, Update verfügbar"
+                    + (f" ({len(urgent)} kritisch/hoch)" if urgent else ""),
+                    "sudo pacman -Syu\n" + "\n".join(f"{n_} → {fx} ({sev})" for n_, sev, fx in
+                                                       sorted(fixable, key=lambda x: (x[1] not in AUDIT_URGENT, x[0])))))
+    else:
+        out.append(("ok", "keine Sicherheitslücke, für die es schon ein Update gibt", ""))
+    if open_:
+        out.append(("ok", f"{len(open_)} Paket{'e' if len(open_) != 1 else ''} mit Lücke ohne Update (abwarten)",
+                    ", ".join(sorted(n for n, _, _ in open_))))
+    return out
+
+
+AUDIT_CACHE = HOME / ".cache/dotdoctor/arch-audit.txt"
+AUDIT_EVERY = 6 * 3600
+PACMAN_DB = Path("/var/lib/pacman/local")
+
+
+def audit_output(now: float, runner=None) -> str | None:
+    """arch-audit-Ausgabe, höchstens AUDIT_EVERY alt – und neu, sobald pacman seit dem letzten Abruf etwas
+    installiert hat (sonst stünde nach `pacman -Syu` noch die alte Lücke da). Spart dem Dashboard den Netzabruf."""
+    try:
+        age = now - AUDIT_CACHE.stat().st_mtime
+        changed = PACMAN_DB.exists() and PACMAN_DB.stat().st_mtime > AUDIT_CACHE.stat().st_mtime
+        if age < AUDIT_EVERY and not changed:
+            return AUDIT_CACHE.read_text()
+    except OSError:
+        pass
+    out = (runner or run_audit)()
+    if out is not None:
+        AUDIT_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        AUDIT_CACHE.write_text(out)
+    return out
+
+
+def run_audit() -> str | None:
+    if not shutil.which("arch-audit"):
+        return None
+    try:
+        r = subprocess.run(["arch-audit", "--format", AUDIT_FORMAT], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def check_audit() -> None:
+    for state, msg, detail in audit_findings(audit_output(time.time())):
+        report(state, msg, detail)
+
+
 def system_security_findings(unit_active, listening: list[tuple[str, str, int, str]],
                              encrypted: dict[str, bool | None], sshd: dict[str, str],
                              locker_running: bool) -> list[tuple[str, str, str]]:
@@ -622,13 +710,8 @@ def system_security_findings(unit_active, listening: list[tuple[str, str, int, s
 
     unit_active(name) -> bool; encrypted: {Mountpunkt: True/False/None (unbekannt)}.
     """
-    out = []
-    fw = [u.removesuffix(".service") for u in FIREWALLS if unit_active(u)]
-    out.append(("ok", f"Firewall aktiv ({', '.join(fw)})", "") if fw else
-               ("warn", "keine Firewall aktiv (nftables, ufw, firewalld)",
-                "Dienste im Netz sind für jeden im selben WLAN erreichbar\n"
-                "Regeln im Repo: system/nftables/nftables.conf → ./install.sh --system "
-                "(oder sudo systemctl enable --now nftables)"))
+    fw = active_firewalls(unit_active)
+    out = [firewall_finding(fw)]
 
     ports = sorted({(p, port, proc) for p, _, port, proc in listening if (p, port) not in EXPECTED_PORTS})
     if not ports:
@@ -686,6 +769,7 @@ def check_security() -> int:
         sh("pidof -q hypridle")[0] == 0)
     for state, msg, detail in found:
         report(state, msg, detail)
+    check_audit()
     return sum(f[0] != "ok" for f in found)
 
 
@@ -963,6 +1047,9 @@ def watch() -> int:
     check_failed_units()
     check_programs()
     check_drift(max_age=DRIFT_EVERY)
+    section("Sicherheit")           # nur, was sich unbemerkt ändert: Firewall aus, neue Lücken mit Update
+    report(*firewall_finding(active_firewalls(lambda u: sh(f"systemctl is-active --quiet {u}")[0] == 0)))
+    check_audit()
     for r in new_problems(RESULTS, WATCH_STATE):
         body = "\n".join(r["detail"]) or "Details: dotdoctor"
         try:

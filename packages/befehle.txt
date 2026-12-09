@@ -64,6 +64,10 @@ less                    less
 restic                  restic
 yay                     yay
 checkupdates            pacman-contrib
+arch-audit              arch-audit
+ss                      iproute2
+findmnt                 util-linux
+lsblk                   util-linux
 cmp                     diffutils
 python3                 python          python-dateutil
 fc-list                 fontconfig      alacritty

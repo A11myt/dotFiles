@@ -1,6 +1,7 @@
 adw-gtk-theme
 alacritty
 alsa-utils
+arch-audit
 aspnet-runtime
 audacity
 awww

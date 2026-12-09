@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# arch-audit-Attrappe: gibt im Format von dotdoctor (--format "%n\t%s\t%v\t%c") eine Lücke mit Update aus.
+[[ $1 == --format ]] || exit 2
+printf 'openssl\tHigh risk\t3.4.1-1\tCVE-2025-1\n'

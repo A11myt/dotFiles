@@ -1,5 +1,7 @@
 """dotdoctor, Abschnitt „Sicherheit“: Rechte privater Dateien, SSH-Schlüssel, ss-Ausgabe, sshd-Config, Befunde."""
 import base64
+import os
+import time
 import importlib.machinery
 import importlib.util
 import shutil
@@ -172,6 +174,54 @@ class System(unittest.TestCase):
         self.assertFalse([x for x in f if "/home" in x[1]])
         self.assertEqual(self.by(f, "hypridle")[0], "warn")
         self.assertEqual(self.by(self.findings(), "verschlüsselt (LUKS)")[0], "ok")
+
+
+AUDIT = "openssl\tHigh risk\t3.4.1-1\tCVE-2025-1\ncurl\tMedium risk\t8.12.0-1\tCVE-2025-2\nlibtiff\tLow risk\t\tCVE-2025-3\n"
+
+
+class Audit(unittest.TestCase):
+    def test_fehlt(self):
+        f = dd.audit_findings(None)
+        self.assertEqual(f[0][0], "warn")
+        self.assertIn("pacman -S --needed arch-audit", f[0][2])
+
+    def test_dringend_mit_update(self):
+        f = dd.audit_findings(AUDIT)
+        self.assertEqual(f[0][0], "fail")
+        self.assertIn("2 Pakete mit bekannter Sicherheitslücke, Update verfügbar (1 kritisch/hoch)", f[0][1])
+        self.assertEqual(f[0][2].splitlines()[:2], ["sudo pacman -Syu", "openssl → 3.4.1-1 (high)"])
+        self.assertEqual(f[1], ("ok", "1 Paket mit Lücke ohne Update (abwarten)", "libtiff"))
+
+    def test_nur_mittel(self):
+        f = dd.audit_findings("curl\tMedium risk\t8.12.0-1\tCVE-2025-2\n")
+        self.assertEqual([x[0] for x in f], ["warn"])
+
+    def test_sauber(self):
+        self.assertEqual([x[0] for x in dd.audit_findings("")], ["ok"])
+
+    def test_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            orig = dd.AUDIT_CACHE, dd.PACMAN_DB
+            self.addCleanup(lambda: (setattr(dd, "AUDIT_CACHE", orig[0]), setattr(dd, "PACMAN_DB", orig[1])))
+            dd.AUDIT_CACHE, dd.PACMAN_DB = Path(d) / "c/audit.txt", Path(d) / "pacman"
+            dd.PACMAN_DB.mkdir()
+            os.utime(dd.PACMAN_DB, (1000, 1000))
+            calls = []
+
+            def runner(out=AUDIT):
+                calls.append(1)
+                return out
+            now = time.time()
+            self.assertEqual(dd.audit_output(now, runner), AUDIT)
+            self.assertEqual(dd.audit_output(now + 60, runner), AUDIT)
+            self.assertEqual(len(calls), 1, "zweiter Aufruf aus dem Cache")
+            self.assertEqual(dd.audit_output(now + dd.AUDIT_EVERY + 1, runner), AUDIT)
+            self.assertEqual(len(calls), 2, "Cache abgelaufen")
+            os.utime(dd.PACMAN_DB)                            # pacman hat etwas installiert
+            os.utime(dd.AUDIT_CACHE, (now - 10, now - 10))
+            dd.audit_output(now, runner)
+            self.assertEqual(len(calls), 3, "nach pacman neu abfragen")
+            self.assertIsNone(dd.audit_output(now + 2 * dd.AUDIT_EVERY, lambda: None))
 
 
 if __name__ == "__main__":

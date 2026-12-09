@@ -752,6 +752,8 @@ class Watch(unittest.TestCase):
             self.assertIn("noch nie probeweise wiederhergestellt", notes)
             self.assertTrue((home / ".local/state/dotdoctor/watch.json").exists())
             self.assertTrue((home / ".local/state/dotdoctor/drift.json").exists())   # dotdrift lief mit
+            self.assertIn("-u critical -a dotdoctor Sicherheit: 1 Paket mit bekannter Sicherheitslücke", notes)
+            self.assertNotIn("keine Firewall", notes)              # systemctl-Attrappe: alles aktiv
             self.run_watch(home)
             self.assertEqual((home / "notify.log").read_text(), notes)
 
