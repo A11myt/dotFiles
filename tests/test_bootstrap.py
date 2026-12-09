@@ -174,6 +174,7 @@ class Ablauf(BootstrapTest):
         self.assertRegex(r.stdout, r"✓.*repo")
         self.assertRegex(r.stdout, r"installieren +offen")
         self.assertIn("Abschnitt Neuaufbau", r.stdout)       # offene Handgriffe kommen von dotdoctor --neuaufbau
+        self.assertIn("dotdoctor --programme", self.log("dotdoctor"))   # fehlende Programme
         self.assertEqual(r.returncode, 0)
 
     def test_status_vor_dem_ersten_lauf(self):

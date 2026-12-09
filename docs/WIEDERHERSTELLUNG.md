@@ -157,11 +157,29 @@ pacman-Update einen Stand an.
 | Leiste, Wallpaper, Autostart fehlen | Hyprland ist abgestürzt und im Safe Mode neu gestartet. `dotdoctor` zeigt es an; Logs: `~/.logs/hyprland/`, `~/.logs/hypr-session/`. Config-Fehler beheben, abmelden, neu anmelden. |
 | Leiste fehlt, sonst alles normal | `qs-restart`; Fehler stehen in `~/.logs/quickshell.log`. |
 | Eigene Tools per Tastenkürzel gehen nicht | Hyprland-PATH ohne `~/.local/bin` – `dotdoctor` prüft das; neu anmelden. |
+| Taste, Leiste oder Hook tut still nichts | Ein Programm fehlt: `dotdoctor --programme` zeigt fehlende Befehle aus `packages/befehle.txt` mit `pacman`-/`yay`-Befehl. |
+
+## Was vorab automatisch geprüft ist – und was nicht
+
+`./check.sh` (bzw. die Unit-Tests) prüft ohne echtes System, dass nach einem Neuaufbau nichts still bricht:
+
+- **Hyprland-Config** läuft mit einer Attrappe der `hl`-API fehlerfrei durch (0/1/2 externe Monitore, mit und ohne
+  Matugen-Farben, Greeter-Config), keine doppelten Tasten, aufgerufene Skripte liegen im Repo.
+- **Quickshell-IPC**: jedes `qs ipc call` (Tasten, Skripte, QML) trifft einen `IpcHandler`.
+- **Matugen-Templates** rendern zu gültigen Dateien, die Abnehmer (`Theme.qml`, `layout.lua`, `hyprlock.conf`, VS Code,
+  Godot) finden ihre Farben.
+- **Programme**: jedes aufgerufene Programm (Configs, QML, Python- und Shell-Skripte, systemd-Units) steht in
+  `packages/befehle.txt`, und dessen Paket wird von `install.sh --packages` installiert. Auf dem Rechner prüft
+  `dotdoctor` dieselbe Liste gegen den echten `PATH`.
+
+Nicht abgedeckt (nur auf echter Hardware zu sehen): ob Hyprland die Config wirklich so versteht wie die Attrappe,
+QML-Layout und -Laufzeitfehler, systemd-Units zur Laufzeit, `install.sh --system`, Treiber/Firmware, greetd/PAM und
+das echte restic-Backup.
 
 ## Danach immer
 
 ```bash
-dotdoctor            # alles grün?
+dotdoctor            # alles grün? (auch: fehlen Programme?)
 dotdrift             # Rechner wie im Repo? (Pakete, /etc, Timer aus system/UNITS, Links)
 systemctl --user list-timers   # backup, backup-verify, dotdoctor-watch, session-save, wallthemes-auto, nightlight
 ```

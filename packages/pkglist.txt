@@ -19,6 +19,7 @@ cpio
 cups
 curl
 dart-sass
+diffutils
 dkms
 docker
 docker-compose
