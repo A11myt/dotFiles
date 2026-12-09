@@ -626,7 +626,9 @@ def system_security_findings(unit_active, listening: list[tuple[str, str, int, s
     fw = [u.removesuffix(".service") for u in FIREWALLS if unit_active(u)]
     out.append(("ok", f"Firewall aktiv ({', '.join(fw)})", "") if fw else
                ("warn", "keine Firewall aktiv (nftables, ufw, firewalld)",
-                "Dienste im Netz sind dann für jeden im selben WLAN erreichbar"))
+                "Dienste im Netz sind für jeden im selben WLAN erreichbar\n"
+                "Regeln im Repo: system/nftables/nftables.conf → ./install.sh --system "
+                "(oder sudo systemctl enable --now nftables)"))
 
     ports = sorted({(p, port, proc) for p, _, port, proc in listening if (p, port) not in EXPECTED_PORTS})
     if not ports:

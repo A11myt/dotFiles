@@ -3,6 +3,7 @@
 system  reflector.timer                    # Spiegelliste aktuell halten
 system  paccache.timer                     # Paket-Cache aufräumen
 system  greetd.service                     # Login (ReGreet)
+system  nftables.service        now        # Firewall: eingehend zu (system/nftables/nftables.conf)
 user    ssh-agent.socket        now
 user    session-save.timer                 # offene Programme merken (session)
 user    hyprlog-mirror.service             # Hyprland-Protokoll übersteht Abstürze (~/.logs/hyprland)

@@ -233,9 +233,12 @@ class InstallTest(InstallBase):
         self.assertEqual(conf.read_bytes(), (_env.ROOT / "system/pacman/pacman.conf").read_bytes())
         self.assertTrue((self.root / "etc/timeshift/timeshift.json").exists())
         self.assertIn("systemctl enable greetd.service", self.log("sudo"))
+        self.assertIn("systemctl enable --now nftables.service", self.log("sudo"))
+        self.assertTrue((self.root / "etc/nftables.conf").exists())
         self.assertIn("--user enable backup-verify.timer", self.log("systemctl"))
         first = len(self.installs())
-        self.assertEqual(first, 8)
+        manifest = (_env.ROOT / "system/MANIFEST").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(first, sum(1 for l in manifest if l.strip() and not l.startswith("#")))   # jede Datei einmal
 
         out = self.ok("--system")
         self.assertEqual(len(self.installs()), first, "zweiter Lauf darf keine Systemdatei neu schreiben")
