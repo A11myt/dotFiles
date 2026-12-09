@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -394,6 +395,26 @@ class HomeDrift(unittest.TestCase):
         found = dotdrift.repo_changes(self.repo, ["app", "zsh"])
         self.assertEqual(sorted((i["kind"], i["name"]) for i in found), [
             ("geändert", "app/.config/app/a.conf"), ("unversioniert", "app/.config/app/neu.conf")])
+
+    def test_geheimnis_im_arbeitsbaum(self):
+        shutil.copytree(_env.ROOT / "hooks", self.repo / "hooks")
+        token = "gh" + "p_" + "A" * 36                    # zusammengesetzt, sonst schlägt der Hook hier selbst an
+        (self.home / ".config/app/auth.json").write_text(f'{{"token": "{token}"}}\n')
+        (self.home / ".config/app/b.conf").write_text("b\nkey=" + token + "\n")
+        (self.home / ".config/app/.env").write_text("X=1\n")
+        (self.home / ".config/app/harmlos.conf").write_text("ghp_kurz\n")
+        (self.home / ".config/app/bild.bin").write_bytes(b"\0\1" + token.encode())
+        found = {i["name"]: i["kind"] for i in dotdrift.repo_changes(self.repo, ["app"])}
+        self.assertEqual(found["app/.config/app/auth.json"], "geheimnis")
+        self.assertEqual(found["app/.config/app/b.conf"], "geheimnis")      # geänderte Datei zählt auch
+        self.assertEqual(found["app/.config/app/.env"], "geheimnis")        # Dateiname reicht
+        self.assertEqual(found["app/.config/app/harmlos.conf"], "unversioniert")
+        self.assertEqual(found["app/.config/app/bild.bin"], "unversioniert")
+
+    def test_ohne_muster_datei(self):
+        self.assertEqual(dotdrift.secret_patterns(self.repo), (None, None))
+        (self.home / ".config/app/.env").write_text("X=1\n")
+        self.assertEqual(dotdrift.repo_changes(self.repo, ["app"])[0]["kind"], "unversioniert")
 
     def test_nicht_verlinkt(self):
         (self.home / ".zshrc").unlink()

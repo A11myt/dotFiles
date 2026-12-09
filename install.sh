@@ -229,7 +229,7 @@ put() {
 }
 
 if (( SYSTEM )); then
-    log "Systemdateien nach /etc (system/MANIFEST: greetd/ReGreet, PAM, pacman, Timeshift …)"
+    log "Systemdateien nach /etc (system/MANIFEST: greetd/ReGreet, PAM, pacman, Timeshift, Firewall, Härtung …)"
     # Quelle Ziel Optionen [Hinweis] – Optionen: einmal (Ziel gehört danach dem Rechner), vorlage (@HOME@ ersetzen)
     while read -r -u 3 src dst opts hint; do   # eigener Kanal: sudo im Schleifenrumpf darf stdin nicht leeren
         [[ -z $src || $src == \#* ]] && continue
@@ -247,6 +247,7 @@ if (( SYSTEM )); then
         [[ -z $hint ]] || note "$hint"
     done 3< system/MANIFEST
     run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
+    run sudo sysctl --quiet --system || note "sysctl: nicht alle Werte gesetzt (dotdoctor zeigt welche)"   # Kernel-Härtung
     run sudo install -d -o "$USER" -g greeter -m 755 "$SYSROOT/var/lib/greeter-theme"
     log "Dienste und Timer aktivieren (system/UNITS)"
     while read -r -u 3 level unit opt _; do

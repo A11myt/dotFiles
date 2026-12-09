@@ -1,6 +1,7 @@
 adw-gtk-theme
 alacritty
 alsa-utils
+arch-audit
 aspnet-runtime
 audacity
 awww
@@ -72,6 +73,7 @@ nano
 nautilus
 neovim
 networkmanager
+nftables
 noto-fonts-emoji
 npm
 nvm

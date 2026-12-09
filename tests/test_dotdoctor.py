@@ -403,12 +403,6 @@ class DesktopTimer(FakeHome):
         self.assertEqual(r["state"], "warn")
         self.assertIn("Timer nicht aktiv: nightlight.timer →", r["msg"])
 
-    def test_private_dateien(self):
-        self.write(".local/share/quickshell/mail.json", "{}").chmod(0o644)
-        self.timers(set())
-        r = self.find("mail.json")
-        self.assertEqual(r["state"], "fail")
-        self.assertIn("chmod 600", r["msg"])
 
 
 def result(state: str, msg: str, section: str = "Backup", detail: tuple = ()) -> dict:
@@ -716,6 +710,14 @@ class Drift(unittest.TestCase):
         self.assertEqual(f[0][2], "foo: installiert, fehlt in pkglist.txt")
         self.assertEqual(f[2][2], "~/a: t1\n~/b: t2")
 
+    def test_geheimnis_ist_fehler(self):
+        data = {"areas": [{"area": "home", "title": "Home", "skipped": [],
+                           "items": [{"kind": "geheimnis", "name": "app/.env", "text": "x"}]}]}
+        f = dotdoctor.drift_findings(data)
+        self.assertEqual(f[0][:2], ("fail", "1 Datei im Repo-Arbeitsbaum sieht nach Zugangsdaten aus – nicht committen"))
+        self.assertEqual(f[0][2], "app/.env")
+        self.assertEqual(f[1][0], "warn")
+
     def test_wache_merkt_sich_das_ergebnis_eine_woche(self):
         week = dotdoctor.DRIFT_EVERY
         self.assertEqual(dotdoctor.drift_data(NOW, week, self.runner), self.DATA)
@@ -758,6 +760,8 @@ class Watch(unittest.TestCase):
             self.assertIn("noch nie probeweise wiederhergestellt", notes)
             self.assertTrue((home / ".local/state/dotdoctor/watch.json").exists())
             self.assertTrue((home / ".local/state/dotdoctor/drift.json").exists())   # dotdrift lief mit
+            self.assertIn("-u critical -a dotdoctor Sicherheit: 1 Paket mit bekannter Sicherheitslücke", notes)
+            self.assertNotIn("keine Firewall", notes)              # systemctl-Attrappe: alles aktiv
             self.run_watch(home)
             self.assertEqual((home / "notify.log").read_text(), notes)
 

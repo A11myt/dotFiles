@@ -10,5 +10,8 @@ pam.d/greetd                       /etc/pam.d/greetd                        -
 pacman/pacman.conf                 /etc/pacman.conf                         -
 reflector/reflector.conf           /etc/xdg/reflector/reflector.conf        -
 tmpfiles/battery-thresholds.conf   /etc/tmpfiles.d/battery-thresholds.conf  -
+nftables/nftables.conf             /etc/nftables.conf                       -
+sysctl/99-haertung.conf            /etc/sysctl.d/99-haertung.conf           -
+ssh/10-haertung.conf               /etc/ssh/sshd_config.d/10-haertung.conf  -
 # sichert auf die Root-Partition dieses Rechners (UUID beim ersten Kopieren eingesetzt) und schließt das eigene $HOME aus
 timeshift/timeshift.json           /etc/timeshift/timeshift.json            einmal,vorlage  Timeshift-Ziel = Root-Partition (andere Platte? sudo timeshift-gtk)

@@ -24,6 +24,7 @@ Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -396,6 +397,34 @@ def git_lines(repo: Path, *args: str) -> list[str] | None:
     return [l for l in r[1].split("\0") if l]
 
 
+def secret_patterns(repo: Path) -> tuple[re.Pattern | None, re.Pattern | None]:
+    """(Inhalt, Dateiname) aus hooks/secrets.conf – dieselben Muster wie der pre-commit-Hook."""
+    conf = repo / "hooks/secrets.conf"
+    if not conf.exists():
+        return None, None
+    found: dict[str, list[str]] = {"inhalt": [], "datei": []}
+    for line in conf.read_text(encoding="utf-8").splitlines():
+        kind, _, rx = line.partition(" ")
+        if kind in found and rx.strip():
+            found[kind].append(rx.strip())
+    return tuple(re.compile("|".join(found[k])) if found[k] else None for k in ("inhalt", "datei"))
+
+
+def looks_secret(repo: Path, path: str, patterns) -> bool:
+    content, name = patterns
+    if name and name.search(path):
+        return True
+    if content:
+        try:
+            with open(repo / path, "rb") as fh:
+                data = fh.read(1 << 20)
+        except OSError:
+            return False
+        if b"\0" not in data[:8192] and content.search(data.decode("utf-8", "replace")):   # Binärdateien wie grep -I
+            return True
+    return False
+
+
 def repo_changes(repo: Path, pkgs: list[str]) -> list[dict] | None:
     """Dateien in den stow-Paketen, die nicht committet sind. Typisch: Ein Programm schreibt über einen gefalteten
     Ordner-Link (~/.config/x → Repo) direkt ins Repo – neue Dateien fehlen sonst nach einem Neuaufbau."""
@@ -403,13 +432,18 @@ def repo_changes(repo: Path, pkgs: list[str]) -> list[dict] | None:
     if lines is None:
         return None
     found, skip_next = [], False
+    patterns = secret_patterns(repo)
     for entry in lines:
         if skip_next:           # bei Umbenennungen folgt der alte Name als eigener Eintrag
             skip_next = False
             continue
         code, path = entry[:2], entry[3:]
         skip_next = "R" in code or "C" in code
-        if code == "??":
+        if code.strip() != "D" and looks_secret(repo, path, patterns):
+            found.append({"kind": "geheimnis", "name": path,
+                          "text": "sieht nach Zugangsdaten aus – NICHT committen: in .gitignore eintragen oder "
+                                  "das Programm woanders speichern lassen"})
+        elif code == "??":
             found.append({"kind": "unversioniert", "name": path,
                           "text": "neu im Repo, nicht versioniert → committen oder in .gitignore"})
         else:
@@ -494,7 +528,8 @@ def describe(item: dict) -> str:
 SIGN = {"neu": "\033[32m+\033[0m", "fehlt": "\033[31m−\033[0m", "liste": "\033[33m↔\033[0m",
         "geändert": "\033[33m~\033[0m", "pacnew": "\033[33m!\033[0m", "unlesbar": "\033[33m?\033[0m",
         "übernommen": "\033[32m✓\033[0m", "aus": "\033[31m−\033[0m", "maskiert": "\033[33m!\033[0m",
-        "unversioniert": "\033[32m+\033[0m", "unverlinkt": "\033[31m−\033[0m", "tot": "\033[31m✗\033[0m"}
+        "unversioniert": "\033[32m+\033[0m", "unverlinkt": "\033[31m−\033[0m", "tot": "\033[31m✗\033[0m",
+        "geheimnis": "\033[31m!\033[0m"}
 HINT = {"pakete": "dotdrift pakete --write übernimmt den Stand dieses Rechners (danach git diff packages/ prüfen)",
         "etc": "dotdrift etc --write übernimmt geänderte Dateien ins Repo · ./install.sh --system schreibt das Repo nach /etc"}
 HINT["dienste"] = "dotdrift dienste --write trägt auf dem Rechner aktivierte Repo-Units in system/UNITS ein"
