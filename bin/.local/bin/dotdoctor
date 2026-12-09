@@ -801,6 +801,11 @@ def check_security() -> int:
         sshd_options(Path("/etc/ssh")),
         sh("pidof -q hypridle")[0] == 0)
     found += sysctl_findings(DOTFILES / "system/sysctl/99-haertung.conf", PROC / "sys")
+    if (DOTFILES / "hooks/pre-commit").exists():
+        hooks = sh(f"git -C {shlex.quote(str(DOTFILES))} config --get core.hooksPath")[1]
+        found.append(("ok", "Secret-Check vor jedem Commit aktiv (hooks/pre-commit)", "") if hooks == "hooks" else
+                     ("warn", "Secret-Check vor Commits nicht aktiv – das Repo ist öffentlich",
+                      f"git -C {DOTFILES} config core.hooksPath hooks  (macht ./install.sh)"))
     for state, msg, detail in found:
         report(state, msg, detail)
     check_audit()
@@ -935,6 +940,10 @@ def drift_findings(data: dict) -> list[tuple[str, str, str]]:
     """dotdrift --json → Befunde je Bereich. Abweichungen sind Warnungen: nichts ist kaputt, aber ein Neuaufbau
     aus dem Repo würde anders aussehen als dieser Rechner."""
     out = []
+    secrets = [i for a in data.get("areas", []) for i in a.get("items", []) if i.get("kind") == "geheimnis"]
+    if secrets:          # öffentliches Repo: das ist kein „weicht ab“, sondern ein Leck kurz vor dem Commit
+        out.append(("fail", f"{len(secrets)} Datei{'en' if len(secrets) > 1 else ''} im Repo-Arbeitsbaum "
+                            "sieht nach Zugangsdaten aus – nicht committen", "\n".join(i["name"] for i in secrets)))
     for a in data.get("areas", []):
         items = [i for i in a.get("items", []) if i.get("kind") != "übernommen"]
         if items:

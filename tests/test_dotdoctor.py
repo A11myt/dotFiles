@@ -710,6 +710,14 @@ class Drift(unittest.TestCase):
         self.assertEqual(f[0][2], "foo: installiert, fehlt in pkglist.txt")
         self.assertEqual(f[2][2], "~/a: t1\n~/b: t2")
 
+    def test_geheimnis_ist_fehler(self):
+        data = {"areas": [{"area": "home", "title": "Home", "skipped": [],
+                           "items": [{"kind": "geheimnis", "name": "app/.env", "text": "x"}]}]}
+        f = dotdoctor.drift_findings(data)
+        self.assertEqual(f[0][:2], ("fail", "1 Datei im Repo-Arbeitsbaum sieht nach Zugangsdaten aus – nicht committen"))
+        self.assertEqual(f[0][2], "app/.env")
+        self.assertEqual(f[1][0], "warn")
+
     def test_wache_merkt_sich_das_ergebnis_eine_woche(self):
         week = dotdoctor.DRIFT_EVERY
         self.assertEqual(dotdoctor.drift_data(NOW, week, self.runner), self.DATA)
