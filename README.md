@@ -33,7 +33,7 @@ Nicht gestowt:
 | `home-templates/` | Dateien für `~`, deren Format `~` nicht auflöst (qt5ct/qt6ct): `install.sh` legt sie einmalig an und ersetzt `@HOME@` durch das echte `$HOME`; danach schreiben fontgen/qt5ct hinein |
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete; `befehle.txt`: aufgerufene Programme → Paket |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen; Muster in `secrets.conf`, die nutzt auch `dotdrift home` (✗ in dotdoctor, wenn ein Programm Zugangsdaten über einen stow-Link ins Repo geschrieben hat) |
-| `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme |
+| `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme; `SICHERHEIT.md` – Firewall, Härtung, was `dotdoctor --sicherheit` prüft, Laptop verloren |
 | `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
@@ -113,6 +113,7 @@ dotdoctor                            # danach: ist alles grün?
 dotdrift                             # stimmt der Rechner mit dem Repo überein?
 ```
 
+Laptop weg, Firewall-Ausnahme, ⚠ unter „Sicherheit“: **[docs/SICHERHEIT.md](docs/SICHERHEIT.md)**.
 Platte tot, Update kaputt, Login hängt: **[docs/WIEDERHERSTELLUNG.md](docs/WIEDERHERSTELLUNG.md)** (Neuinstallation,
 restic-Restore, Timeshift-Rollback, greetd/Schlüsselbund).
 

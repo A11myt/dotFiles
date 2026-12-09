@@ -33,7 +33,8 @@ Der Weg ist ein Befehl, zweimal aufgerufen: `bootstrap.sh` (im Repo-Wurzelordner
 (`~/.local/state/bootstrap/erledigt`), ein erneuter Aufruf macht beim ersten offenen Schritt weiter; `--probe`
 zeigt nur, was passieren würde.
 
-1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal* –
+1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal*,
+   *Disk encryption* (LUKS – nachträglich nicht mehr möglich, dotdoctor warnt sonst; siehe [SICHERHEIT.md](SICHERHEIT.md)) –
    Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen. Das Login-Passwort ist das,
    das später den Schlüsselbund entsperrt (gleiches wie früher → der alte Schlüsselbund passt, Abschnitt 2, Punkt 5).
 2. **Erster Aufruf auf der Konsole:**
