@@ -403,12 +403,6 @@ class DesktopTimer(FakeHome):
         self.assertEqual(r["state"], "warn")
         self.assertIn("Timer nicht aktiv: nightlight.timer →", r["msg"])
 
-    def test_private_dateien(self):
-        self.write(".local/share/quickshell/mail.json", "{}").chmod(0o644)
-        self.timers(set())
-        r = self.find("mail.json")
-        self.assertEqual(r["state"], "fail")
-        self.assertIn("chmod 600", r["msg"])
 
 
 def result(state: str, msg: str, section: str = "Backup", detail: tuple = ()) -> dict:

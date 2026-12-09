@@ -5,6 +5,8 @@
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
   dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
+  dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte, SSH-Schlüssel)
+  dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste, fehlende Programme
                        und (höchstens wöchentlich) Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
@@ -469,6 +471,222 @@ def check_failed_units() -> None:
     report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
 
 
+# ── Sicherheit ─────────────────────────────────────────────────────────────
+FIREWALLS = ("nftables.service", "ufw.service", "firewalld.service", "iptables.service")
+EXPECTED_PORTS = {("udp", 68), ("udp", 546)}        # DHCP-Clients (IPv4/IPv6) müssen lauschen
+SSH_SKIP = {"known_hosts", "known_hosts.old", "config", "authorized_keys", "environment"}
+PRIVATE_FILES = (".local/share/quickshell/calendars.json", ".local/share/quickshell/mail.json",
+                 ".git-credentials", ".netrc")
+
+
+def parse_listening(ss_out: str) -> list[tuple[str, str, int, str]]:
+    """`ss -Htulnp` → [(proto, adresse, port, prozess)] nur für Sockets, die von außen erreichbar sind.
+
+    Loopback (127.x, ::1, %lo) zählt nicht; Prozessnamen sieht ss ohne root nur für eigene Prozesse.
+    """
+    out = []
+    for line in ss_out.splitlines():
+        f = line.split()
+        if len(f) < 5 or f[0] not in ("tcp", "udp"):
+            continue
+        host, _, port = f[4].rpartition(":")
+        if not port.isdigit():
+            continue
+        host, _, iface = host.partition("%")
+        host = host.strip("[]")
+        if iface == "lo" or host.startswith("127.") or host in ("::1", "::ffff:127.0.0.1"):
+            continue
+        m = re.search(r'users:\(\("([^"]+)"', line)
+        out.append((f[0], host, int(port), m.group(1) if m else ""))
+    return out
+
+
+def sshd_options(etc_ssh: Path) -> dict[str, str]:
+    """Wirksame sshd-Optionen (klein geschrieben) wie sshd sie liest: erster Treffer gewinnt,
+    sshd_config.d/*.conf zuerst (Arch: `Include` steht ganz oben in sshd_config)."""
+    files = sorted((etc_ssh / "sshd_config.d").glob("*.conf")) + [etc_ssh / "sshd_config"]
+    opts: dict[str, str] = {}
+    for f in files:
+        try:
+            text = f.read_text(errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line.lower().startswith("match "):
+                break                               # ab Match gelten Regeln nur bedingt
+            k, _, v = line.partition(" ")
+            if k and k.lower() != "include":
+                opts.setdefault(k.lower(), v.strip().lower())
+    return opts
+
+
+def key_protected(text: str) -> bool | None:
+    """Hat der private SSH-Schlüssel eine Passphrase? None, wenn das Format unbekannt ist."""
+    if "BEGIN OPENSSH PRIVATE KEY" in text:
+        import base64
+        body = "".join(l for l in text.splitlines() if l and not l.startswith("-----"))
+        try:
+            raw = base64.b64decode(body)
+        except ValueError:
+            return None
+        magic = b"openssh-key-v1\0"
+        if not raw.startswith(magic) or len(raw) < len(magic) + 4:
+            return None
+        n = int.from_bytes(raw[len(magic):len(magic) + 4], "big")
+        return raw[len(magic) + 4:len(magic) + 4 + n] != b"none"
+    if "PRIVATE KEY-----" in text:                  # PEM: verschlüsselt = Proc-Type-Kopf oder PKCS#8 ENCRYPTED
+        return "ENCRYPTED" in text
+    return None
+
+
+def _mode(p: Path) -> int:
+    return p.stat().st_mode & 0o777
+
+
+def _tilde(home: Path, p: Path) -> str:
+    return "~/" + str(p.relative_to(home)) if p != home else "~"
+
+
+def ssh_private_keys(home: Path) -> list[tuple[Path, str]]:
+    """Private Schlüssel in ~/.ssh als (Pfad, Dateianfang) – erkannt am PEM-/OpenSSH-Kopf, nicht am Namen."""
+    ssh = home / ".ssh"
+    keys = []
+    if ssh.is_dir():
+        for p in sorted(ssh.iterdir()):
+            if not p.is_file() or p.suffix == ".pub" or p.name in SSH_SKIP:
+                continue
+            try:
+                head = p.read_text(errors="replace")[:8192]
+            except OSError:
+                continue
+            if "PRIVATE KEY-----" in head:
+                keys.append((p, head))
+    return keys
+
+
+def loose_permissions(home: Path) -> list[tuple[Path, int, bool]]:
+    """Private Pfade mit zu offenen Rechten als (Pfad, Soll-Rechte, schlimm = für andere schreib-/lesbare Geheimnisse)."""
+    loose = []
+    if _mode(home) & 0o077:
+        loose.append((home, 0o700, bool(_mode(home) & 0o022)))
+    for d in (".ssh", ".gnupg"):
+        p = home / d
+        if p.is_dir() and not p.is_symlink() and _mode(p) & 0o077:
+            loose.append((p, 0o700, bool(_mode(p) & 0o022)))
+    files = [home / rel for rel in PRIVATE_FILES] + [p for p, _ in ssh_private_keys(home)]
+    for p in files:
+        if p.is_file() and not p.is_symlink() and _mode(p) & 0o077:
+            loose.append((p, 0o600, True))
+    return loose
+
+
+def fix_permissions(home: Path) -> list[str]:
+    """dotdoctor --rechte: zu offene Rechte privater Pfade schließen. Rückgabe: ausgeführte chmod-Befehle."""
+    done = []
+    for p, mode, _ in loose_permissions(home):
+        p.chmod(mode)
+        done.append(f"chmod {mode:o} {_tilde(home, p)}")
+    return done
+
+
+def home_security_findings(home: Path) -> list[tuple[str, str, str]]:
+    """Rechte von ~, ~/.ssh, ~/.gnupg, privaten Dateien und SSH-Schlüsseln – nur Dateisystem, damit testbar."""
+    out = []
+    loose = loose_permissions(home)
+    keys = ssh_private_keys(home)
+    bare = [p.name for p, head in keys if key_protected(head) is False]
+
+    if loose:
+        worst = "fail" if any(b for _, _, b in loose) else "warn"
+        out.append((worst, f"{len(loose)} private Datei{'en' if len(loose) != 1 else ''}/Ordner für andere "
+                           f"zugänglich (dotdoctor --rechte repariert)",
+                    "\n".join(f"chmod {m:o} {_tilde(home, p)}  (jetzt {_mode(p):o})" for p, m, _ in loose)))
+    else:
+        out.append(("ok", "private Dateien und Ordner nur für dich lesbar (~, ~/.ssh, ~/.gnupg, Konten)", ""))
+    if (home / ".git-credentials").exists():
+        out.append(("warn", "Git-Zugangsdaten im Klartext (~/.git-credentials) → löschen, gh auth git-credential "
+                            "nutzt den Schlüsselbund", ""))
+    if bare:
+        out.append(("warn", f"SSH-Schlüssel ohne Passphrase: {', '.join(bare)}",
+                    "ssh-keygen -p -f ~/.ssh/<schlüssel> (Passphrase im Schlüsselbund: ssh-askpass-keyring.sh)"))
+    elif keys:
+        out.append(("ok", f"SSH-Schlüssel mit Passphrase ({len(keys)})", ""))
+    return out
+
+
+def system_security_findings(unit_active, listening: list[tuple[str, str, int, str]],
+                             encrypted: dict[str, bool | None], sshd: dict[str, str],
+                             locker_running: bool) -> list[tuple[str, str, str]]:
+    """Firewall, offene Ports, sshd, Plattenverschlüsselung, Bildschirmsperre – Eingaben vorab erhoben, damit testbar.
+
+    unit_active(name) -> bool; encrypted: {Mountpunkt: True/False/None (unbekannt)}.
+    """
+    out = []
+    fw = [u.removesuffix(".service") for u in FIREWALLS if unit_active(u)]
+    out.append(("ok", f"Firewall aktiv ({', '.join(fw)})", "") if fw else
+               ("warn", "keine Firewall aktiv (nftables, ufw, firewalld)",
+                "Dienste im Netz sind dann für jeden im selben WLAN erreichbar"))
+
+    ports = sorted({(p, port, proc) for p, _, port, proc in listening if (p, port) not in EXPECTED_PORTS})
+    if not ports:
+        out.append(("ok", "keine Dienste aus dem Netz erreichbar", ""))
+    else:
+        detail = "\n".join(f"{p} {port}" + (f" ({proc})" if proc else "") for p, port, proc in ports)
+        n = len({(p, port) for p, port, _ in ports})
+        out.append(("ok" if fw else "warn",
+                    f"{n} Port{'s' if n != 1 else ''} lausch{'en' if n != 1 else 't'} im Netz"
+                    + (" (Firewall filtert)" if fw else " – ohne Firewall offen"), detail))
+
+    if unit_active("sshd.service"):
+        bad = []
+        if sshd.get("passwordauthentication", "yes") != "no":
+            bad.append("PasswordAuthentication no")
+        if sshd.get("kbdinteractiveauthentication", "yes") != "no" and sshd.get("usepam", "no") == "yes":
+            bad.append("KbdInteractiveAuthentication no")
+        if sshd.get("permitrootlogin", "prohibit-password") == "yes":
+            bad.append("PermitRootLogin no")
+        out.append(("warn", "SSH-Server läuft und erlaubt Passwort-/Root-Login",
+                    "in /etc/ssh/sshd_config.d/10-haertung.conf: " + ", ".join(bad)) if bad else
+                   ("ok", "SSH-Server läuft, nur mit Schlüssel", ""))
+
+    for mnt, enc in encrypted.items():
+        if enc is False:
+            out.append(("warn", f"{mnt} liegt unverschlüsselt auf der Platte – geht der Laptop verloren, "
+                                "sind die Daten lesbar", "LUKS geht nur per Neuinstallation (archinstall: "
+                                "Disk encryption), siehe docs/WIEDERHERSTELLUNG.md"))
+        elif enc:
+            out.append(("ok", f"{mnt} verschlüsselt (LUKS)", ""))
+
+    out.append(("ok", "Bildschirmsperre bei Inaktivität (hypridle läuft)", "") if locker_running else
+               ("warn", "hypridle läuft nicht → keine automatische Sperre", "hypridle & (startet sonst mit Hyprland)"))
+    return out
+
+
+def _encrypted(mount: str) -> bool | None:
+    rc, src = sh(f"findmnt -nro SOURCE --mountpoint {mount}")
+    if rc or not src:
+        return None
+    src = src.splitlines()[0].split("[", 1)[0]       # btrfs: /dev/mapper/root[/@]
+    rc, types = sh(f"lsblk -nso TYPE {shlex.quote(src)}")
+    return None if rc or not types else "crypt" in types.split()
+
+
+def check_security() -> int:
+    """Abschnitt „Sicherheit“. Rückgabe: Zahl der Befunde mit ⚠/✗."""
+    section("Sicherheit")
+    rc, ss_out = sh("ss -Htulnp")
+    found = home_security_findings(HOME) + system_security_findings(
+        lambda u: sh(f"systemctl is-active --quiet {u}")[0] == 0,
+        parse_listening(ss_out) if rc == 0 else [],
+        {m: _encrypted(m) for m in ("/", "/home")},
+        sshd_options(Path("/etc/ssh")),
+        sh("pidof -q hypridle")[0] == 0)
+    for state, msg, detail in found:
+        report(state, msg, detail)
+    return sum(f[0] != "ok" for f in found)
+
+
 # ── Neuaufbau (bootstrap.sh) ───────────────────────────────────────────────
 BOOTSTRAP_STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "bootstrap"
 BOOTSTRAP_STEPS = ("pruefen", "grundpakete", "repo", "installieren", "daten", "abschluss")   # wie in bootstrap.sh
@@ -784,13 +1002,6 @@ def check_desktop() -> None:
         except ValueError as e:
             report("fail", "Quickshell config.json kaputt – Einstellungen werden ignoriert", str(e))
 
-    # private Dateien (Kalender-Adressen, Postfächer): nur für dich lesbar
-    for f in (HOME / ".local/share/quickshell/calendars.json", HOME / ".local/share/quickshell/mail.json"):
-        if f.exists():
-            mode = f.stat().st_mode & 0o777
-            report("ok" if mode == 0o600 else "fail", f"{f.name} privat (600)" if mode == 0o600
-                   else f"{f.name} ist für andere lesbar ({oct(mode)}) → chmod 600 {f}")
-
     # Timer für Sitzung, Hell/Dunkel, Nachtlicht
     off = []
     for t in ("session-save.timer", "wallthemes-auto.timer", "nightlight.timer"):
@@ -817,6 +1028,15 @@ def main() -> int:
         elif not RESULTS:
             print("Kein Neuaufbau offen.")
         return 1 if n else 0
+    if "--rechte" in sys.argv:
+        done = fix_permissions(HOME)
+        print("\n".join(done) if done else "Rechte privater Dateien schon in Ordnung.")
+        return 0
+    if "--sicherheit" in sys.argv:
+        check_security()
+        if JSON:
+            print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
+        return 1 if failures else 0
     if "--programme" in sys.argv:
         n = check_programs()
         if JSON:
@@ -829,6 +1049,7 @@ def main() -> int:
     check_dotfiles()
     check_system("--updates" in sys.argv)
     check_backup()
+    check_security()
     check_drift()
     check_programs()
     check_desktop()
