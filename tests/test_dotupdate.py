@@ -1,5 +1,6 @@
 """dotupdate: holt nur per fast-forward, bricht bei lokalen Änderungen/Konflikten ab, ändert mit --check nichts."""
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ if [[ $1 == --dry-run ]]; then cat "$(dirname "$0")/probe.txt"; fi
 class DotupdateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = {**os.environ, "HOME": str(self.tmp), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null"}
         self.origin, self.up, self.repo = self.tmp / "origin.git", self.tmp / "up", self.tmp / "repo"
@@ -38,9 +40,10 @@ class DotupdateTest(unittest.TestCase):
         self.git("-C", str(where), "add", "-A")
         self.git("-C", str(where), "commit", "-q", "-m", msg)
 
-    def neu_upstream(self, probe="keine Konflikte\n"):
+    def neu_upstream(self, probe="keine Konflikte\n", datei="neu.txt"):
         (self.up / "probe.txt").write_text(probe)
-        (self.up / "neu.txt").write_text(probe)
+        (self.up / datei).parent.mkdir(parents=True, exist_ok=True)
+        (self.up / datei).write_text(probe)
         self.commit(self.up, "neu")
         self.git("-C", str(self.up), "push", "-q", "origin", "HEAD:main")
 
@@ -93,6 +96,20 @@ class DotupdateTest(unittest.TestCase):
         r = self.run_()
         self.assertEqual(r.returncode, 1)
         self.assertIn("erst pushen", r.stderr)
+
+    def test_system_nur_hinweis_ohne_yes(self):
+        self.neu_upstream(datei="system/x.conf")
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("dotupdate --yes", r.stdout)
+        self.assertEqual(self.log(), "lauf --dry-run\nlauf \n")
+
+    def test_yes_zieht_system_und_pakete_nach(self):
+        self.neu_upstream(datei="system/x.conf")
+        self.neu_upstream(datei="packages/pkglist.txt")
+        r = self.run_("--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.log(), "lauf --dry-run\nlauf \nlauf --system --packages\n")
 
 
 if __name__ == "__main__":

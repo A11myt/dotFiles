@@ -58,6 +58,7 @@ wf-recorder             wf-recorder
 magick                  imagemagick
 
 # ── Werkzeuge ──
+git                     git
 jq                      jq
 curl                    curl
 less                    less
