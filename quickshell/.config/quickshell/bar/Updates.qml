@@ -19,6 +19,8 @@ Pill {
     property bool hasResult: false       // bis zur ersten Antwort Lade-Symbol statt „aktuell“
     property var pkgs: []                // { name, from, to, aur, important }
     property string reboot: ""           // "7.2.9 → 7.2.11"
+    property var blockers: []            // ✗ aus `sysupdate --check` (Arch-News mit Eingriff, Akku, Platz, Sperre)
+    property var hints: []               // ⚠ daraus (Arch-News, kein Snapshot …)
     property date checkedAt
     property date nextCheck
 
@@ -32,14 +34,25 @@ Pill {
         proc.running = true
     }
 
+    // eine JSON-Zeile von `sysupdate --check --json`; fehlt sysupdate, bleibt alles leer
+    function readPreflight(line) {
+        let r
+        try { r = JSON.parse(line) } catch (e) { return }
+        blockers = (r.results ?? []).filter(x => x.state === "fail").map(x => x.msg)
+        hints = (r.results ?? []).filter(x => x.state === "warn").map(x => x.msg)
+    }
+
     function parse(out) {
+        blockers = []
+        hints = []
         const lines = out.split("\n")
         const result = []
         let section = ""
         let repoCode = 1
         for (const l of lines) {
             if (l.startsWith("__REPO_EXIT:")) { repoCode = Number(l.split(":")[1]); continue }
-            if (l === "__REPO__" || l === "__AUR__") { section = l; continue }
+            if (l === "__REPO__" || l === "__AUR__" || l === "__SYSUPDATE__") { section = l; continue }
+            if (section === "__SYSUPDATE__") { readPreflight(l); continue }
             if (l.startsWith("__KERNEL:")) {
                 const [run, inst] = l.slice(9).split(" ")
                 const norm = (inst ?? "").replace(/\.(arch\d)/, "-$1")
@@ -59,7 +72,8 @@ Pill {
         command: ["bash", "-c", `
             echo __REPO__; checkupdates --nocolor 2>/dev/null; echo "__REPO_EXIT:$?"
             echo __AUR__;  yay -Qua --color never 2>/dev/null
-            echo "__KERNEL:$(uname -r) $(pacman -Q linux 2>/dev/null | cut -d' ' -f2)"`]
+            echo "__KERNEL:$(uname -r) $(pacman -Q linux 2>/dev/null | cut -d' ' -f2)"
+            echo __SYSUPDATE__; ~/.local/bin/sysupdate --check --json 2>/dev/null`]
         stdout: StdioCollector {
             onStreamFinished: {
                 const r = root.parse(text)
@@ -127,6 +141,7 @@ Pill {
     onClicked: e => e.button === Qt.RightButton ? check() : (upgrade.running = true)
 
     color: status === "error" ? Qt.alpha(Theme.error, 0.2)
+         : blockers.length && pkgs.length ? Qt.alpha(Theme.error, 0.2)
          : hasImportant ? Qt.alpha(Theme.error, 0.15)
          : pkgs.length >= many ? Qt.alpha(Theme.tertiary, 0.2)
          : (hovered ? hoverColor : Qt.alpha(Theme.surfaceVariant, 0.05))
@@ -137,7 +152,7 @@ Pill {
             : !root.hasResult ? "󰑓"
             : root.pkgs.length === 0 ? "󰗠" + boot
             : `󰚰 ${root.repoCount && root.aurCount ? root.repoCount + " · " + root.aurCount : root.pkgs.length}` + boot
-        color: root.status === "error" || root.hasImportant ? Theme.error
+        color: root.status === "error" || root.hasImportant || (root.blockers.length && root.pkgs.length) ? Theme.error
              : root.pkgs.length ? Theme.primary : (root.hovered ? Theme.primary : Theme.fg)
         opacity: root.status === "checking" ? 0.6 : 1
     }
@@ -150,6 +165,9 @@ Pill {
             const l = []
             if (root.status === "error") l.push(`Prüfung fehlgeschlagen – neuer Versuch ${fmt(root.nextCheck)}`, "")
             if (root.reboot) l.push(`󰜉 Neustart nötig: Kernel ${root.reboot}`, "")
+            if (root.blockers.length) l.push("Vor dem Update klären:", ...root.blockers.map(b => `  ✗ ${b}`), "")
+            const news = root.hints.filter(h => h.startsWith("Arch-News"))
+            if (news.length) l.push(...news.map(h => `  ⚠ ${h}`), "")
             if (root.pkgs.length === 0 && root.status !== "error") l.push("System ist aktuell")
             else if (root.pkgs.length) {
                 l.push(`${root.pkgs.length} Updates  (${root.repoCount} Repo · ${root.aurCount} AUR)`, "")
