@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""sysupdate – Arch-Systemupdate mit Vorabprüfung und Nachher-Bericht.
+
+  sysupdate            Vorabprüfung → bestätigen → yay -Syu (sonst sudo pacman -Syu) → flatpak update → Bericht
+  sysupdate --check    nur die Vorabprüfung (ändert nichts; Exit 1, wenn etwas das Update blockiert)
+  sysupdate --json     mit --check: Ergebnis als JSON
+  sysupdate --ja       nicht nachfragen (pacman/yay fragen trotzdem selbst)
+  sysupdate --gelesen  angezeigte Arch-News mit „manual intervention“ als gelesen merken
+  sysupdate --trotzdem trotz Blocker (✗) aktualisieren
+
+Vorabprüfung: pacman-Sperre, Netzteil/Akku, freier Platz auf / und /boot, Arch-News seit dem letzten Update (✗ bei
+„manual intervention“, bis als gelesen gemerkt), Timeshift-Snapshot vor dem Update (timeshift-autosnap), noch offener
+Neustart. Danach: neue .pacnew/.pacsave-Dateien, Neustart nötig, fehlgeschlagene Dienste.
+Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json (liest dotdoctor).
+"""
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+SELF_REPO = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/sysupdate
+DOTFILES = SELF_REPO if (SELF_REPO / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+SCRIPTS = DOTFILES / "quickshell/.config/quickshell/scripts"
+STATE = HOME / ".local/state/sysupdate"
+# Systempfade als Konstanten, damit die Tests sie umbiegen können
+PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+PACMAN_LOG = Path("/var/log/pacman.log")
+MODULES = Path("/usr/lib/modules")
+POWER_SUPPLY = Path("/sys/class/power_supply")
+ETC = Path("/etc")
+AUTOSNAP = (Path("/usr/share/libalpm/hooks/00-timeshift-autosnap.hook"), Path("/etc/timeshift-autosnap.conf"))
+ARCH_FEED = [{"name": "Arch Linux", "url": "https://archlinux.org/feeds/news/"}]
+
+GIB = 1024 ** 3
+MIB = 1024 ** 2
+ROOT_FAIL, ROOT_WARN = 2 * GIB, 5 * GIB
+BOOT_FAIL, BOOT_WARN = 80 * MIB, 150 * MIB
+BAT_MIN = 30
+INTERVENTION = re.compile(r"manual intervention|intervention required|requires? (manual )?action|action required", re.I)
+
+C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m✗\033[0m"}
+Finding = tuple[str, str, str]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def last_upgrade(log: Path | None = None) -> int:
+    """Zeitpunkt des letzten `pacman -Syu` (gleiche Auswertung wie das Dashboard in health.py)."""
+    return _load("health", SCRIPTS / "health.py").last_upgrade(log or PACMAN_LOG)
+
+
+def human(n: float) -> str:
+    return f"{n / GIB:.1f} GiB" if n >= GIB else f"{n / MIB:.0f} MiB"
+
+
+# ── Vorabprüfung (reine Funktionen: Eingaben rein, Befunde raus) ─────────────────────────────────────────
+
+def lock_finding(lock: Path) -> Finding:
+    if lock.exists():
+        return ("fail", f"pacman ist gesperrt ({lock}) – läuft schon ein Update?",
+                f"Läuft nichts mehr: sudo rm {lock}")
+    return ("ok", "pacman ist frei", "")
+
+
+def power_findings(ps: Path) -> list[Finding]:
+    """Netzteil/Akku aus /sys/class/power_supply. Ohne Akku (Desktop) nichts zu melden."""
+    if not ps.is_dir():
+        return []
+    def read(p: Path) -> str:
+        try:
+            return p.read_text().strip()
+        except OSError:
+            return ""
+    mains = [d for d in ps.iterdir() if read(d / "type") == "Mains"]
+    bats = [d for d in ps.iterdir() if read(d / "type") == "Battery" and read(d / "capacity").isdigit()]
+    if not bats:
+        return []
+    if any(read(d / "online") == "1" for d in mains):
+        return [("ok", "Netzteil angeschlossen", "")]
+    cap = sum(int(read(d / "capacity")) for d in bats) // len(bats)
+    if cap < BAT_MIN:
+        return [("fail", f"Akku bei {cap} % ohne Netzteil – ein abgebrochenes Update kann das System zerlegen",
+                 "Netzteil anschließen")]
+    return [("warn", f"kein Netzteil (Akku {cap} %) – besser anschließen", "")]
+
+
+def space_findings(usage, is_mount) -> list[Finding]:
+    """Freier Platz auf / und (falls eigene Partition) /boot. usage(path) → freie Bytes."""
+    out = []
+    free = usage("/")
+    state = "fail" if free < ROOT_FAIL else "warn" if free < ROOT_WARN else "ok"
+    out.append((state, f"/: {human(free)} frei", "Platz schaffen: sudo paccache -rk2, yay -Sc" if state != "ok" else ""))
+    for boot in ("/boot", "/efi"):
+        if is_mount(boot):
+            free = usage(boot)
+            state = "fail" if free < BOOT_FAIL else "warn" if free < BOOT_WARN else "ok"
+            out.append((state, f"{boot}: {human(free)} frei",
+                        "Kernel/initramfs passen evtl. nicht mehr (alte Fallback-Images löschen)" if state != "ok" else ""))
+    return out
+
+
+def news_findings(news: list[dict] | None, since: int, acked: set[str]) -> list[Finding]:
+    """Arch-News seit dem letzten Update. „manual intervention“ ist ✗, bis als gelesen gemerkt."""
+    if news is None:
+        return [("warn", "Arch-News nicht erreichbar – vor dem Update selbst auf archlinux.org/news schauen", "")]
+    fresh = [n for n in news if not n.get("error") and n.get("time", 0) > since]
+    if not fresh:
+        return [("ok", "keine Arch-News seit dem letzten Update", "")]
+    out = []
+    for n in fresh:
+        key = n.get("link") or n["title"]
+        day = time.strftime("%d.%m.", time.localtime(n["time"]))
+        if INTERVENTION.search(n["title"]) and key not in acked:
+            out.append(("fail", f"Arch-News {day}: {n['title']}", f"{n.get('link', '')}\nlesen, erledigen, dann: sysupdate --gelesen"))
+        else:
+            out.append(("warn" if key not in acked else "ok", f"Arch-News {day}: {n['title']}", n.get("link", "")))
+    return out
+
+
+def snapshot_finding(paths=AUTOSNAP) -> Finding:
+    if any(p.exists() for p in paths):
+        return ("ok", "Timeshift-Snapshot vor dem Update (timeshift-autosnap)", "")
+    return ("warn", "kein automatischer Snapshot vor dem Update – timeshift-autosnap fehlt",
+            "yay -S timeshift-autosnap (steht in packages/aur.txt)")
+
+
+def installed_kernels(modules: Path) -> list[str]:
+    return sorted(d.name for d in modules.iterdir() if (d / "vmlinuz").exists()) if modules.is_dir() else []
+
+
+def reboot_pending(modules: Path, running: str) -> str:
+    """Leer, wenn der laufende Kernel installiert ist; sonst „läuft X, installiert Y“."""
+    inst = installed_kernels(modules)
+    if not inst or running in inst:
+        return ""
+    return f"läuft {running}, installiert {', '.join(inst)}"
+
+
+def preflight(news: list[dict] | None, acked: set[str]) -> list[Finding]:
+    out = [lock_finding(PACMAN_LOCK)]
+    out += power_findings(POWER_SUPPLY)
+    out += space_findings(lambda p: shutil.disk_usage(p).free, os.path.ismount)
+    out += news_findings(news, last_upgrade(), acked)
+    out.append(snapshot_finding())
+    pending = reboot_pending(MODULES, os.uname().release)
+    if pending:
+        out.append(("warn", f"Neustart vom letzten Update steht noch aus ({pending})", ""))
+    return out
+
+
+# ── Arch-News und gemerkter Zustand ───────────────────────────────────────────────────────────────────────
+
+def fetch_news() -> list[dict] | None:
+    override = os.environ.get("SYSUPDATE_NEWS")          # Tests: Datei mit news.py-Ausgabe
+    try:
+        if override:
+            data = json.loads(Path(override).read_text())
+        else:
+            r = subprocess.run([sys.executable, "-I", str(SCRIPTS / "news.py"), json.dumps(ARCH_FEED)],
+                               capture_output=True, text=True, timeout=20)
+            data = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if data and all(n.get("error") for n in data):
+        return None
+    return data
+
+
+def read_acked() -> set[str]:
+    try:
+        return set((STATE / "news-gelesen").read_text().split("\n")) - {""}
+    except OSError:
+        return set()
+
+
+def write_acked(keys: set[str]) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "news-gelesen").write_text("\n".join(sorted(keys)) + "\n")
+
+
+def config_leftovers(etc: Path) -> list[str]:
+    """.pacnew/.pacsave unter /etc (unlesbare Ordner überspringen)."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(etc, onerror=lambda e: None):
+        out += [os.path.join(dirpath, f) for f in filenames if f.endswith((".pacnew", ".pacsave"))]
+    return sorted(out)
+
+
+def failed_units() -> list[str]:
+    out = []
+    for scope in ([], ["--user"]):
+        r = subprocess.run(["systemctl", *scope, "--failed", "--plain", "--no-legend"], capture_output=True, text=True)
+        out += [("user: " if scope else "") + l.split()[0] for l in r.stdout.splitlines() if l.strip()]
+    return out
+
+
+# ── Ausgabe ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def show(title: str, findings: list[Finding]) -> None:
+    print(f"\n\033[1m{title}\033[0m")
+    for state, msg, detail in findings:
+        print(f"  {C[state]} {msg}")
+        for line in detail.strip().splitlines():
+            print(f"      {line}")
+
+
+def ask(question: str) -> bool:
+    try:
+        return input(f"{question} [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+    except EOFError:
+        return False
+
+
+def write_state(data: dict) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = STATE / "last.json.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    tmp.replace(STATE / "last.json")
+
+
+def update_commands() -> list[list[str]]:
+    cmds = [["yay", "-Syu"] if shutil.which("yay") else ["sudo", "pacman", "-Syu"]]
+    if shutil.which("flatpak"):
+        cmds.append(["flatpak", "update", "--noninteractive"])
+    return cmds
+
+
+def main(argv: list[str]) -> int:
+    known = {"--check", "--json", "--ja", "-y", "--gelesen", "--trotzdem", "-h", "--help"}
+    bad = [a for a in argv if a not in known]
+    if bad:
+        print(f"sysupdate: unbekannte Option: {bad[0]}", file=sys.stderr)
+        return 2
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return 0
+    yes = "--ja" in argv or "-y" in argv
+
+    news = fetch_news()
+    acked = read_acked()
+    if "--gelesen" in argv and news:
+        since = last_upgrade()
+        acked |= {n.get("link") or n["title"] for n in news if not n.get("error") and n.get("time", 0) > since}
+        write_acked(acked)
+    found = preflight(news, acked)
+    blockers = [f for f in found if f[0] == "fail"]
+
+    if "--check" in argv:
+        if "--json" in argv:
+            print(json.dumps({"time": int(time.time()), "blocked": bool(blockers),
+                              "results": [{"state": s, "msg": m, "detail": d.splitlines()} for s, m, d in found]},
+                             ensure_ascii=False))
+        else:
+            show("Vor dem Update", found)
+        return 1 if blockers else 0
+
+    show("Vor dem Update", found)
+    if blockers and "--trotzdem" not in argv:
+        print(f"\n{len(blockers)} Punkt(e) blockieren das Update (✗). Klären oder mit --trotzdem erzwingen.")
+        return 1
+    if not yes and not ask("\nJetzt aktualisieren?"):
+        print("Abgebrochen.")
+        return 1
+
+    before = set(config_leftovers(ETC))
+    start = time.time()
+    results = []
+    for cmd in update_commands():
+        print(f"\n\033[1m$ {' '.join(cmd)}\033[0m", flush=True)
+        rc = subprocess.run(cmd).returncode
+        results.append({"cmd": " ".join(cmd), "rc": rc})
+        if rc != 0:
+            break                                   # nach kaputtem Systemupdate nicht noch Flatpaks anfassen
+    ok = all(r["rc"] == 0 for r in results)
+
+    after = config_leftovers(ETC)
+    new_left = [p for p in after if p not in before]
+    pending = reboot_pending(MODULES, os.uname().release)
+    failed = failed_units()
+    report: list[Finding] = [("ok" if ok else "fail",
+                              "Update durchgelaufen" if ok else f"Update fehlgeschlagen ({results[-1]['cmd']}: Exit {results[-1]['rc']})",
+                              "" if ok else "Rückweg: docs/WIEDERHERSTELLUNG.md, Abschnitt 3 (Timeshift)")]
+    if new_left:
+        report.append(("warn", f"{len(new_left)} neue .pacnew/.pacsave-Datei(en) – Config abgleichen", "\n".join(new_left)))
+    elif after:
+        report.append(("warn", f"{len(after)} ältere .pacnew/.pacsave-Datei(en) offen", "\n".join(after)))
+    if pending:
+        report.append(("warn", f"Neustart nötig ({pending})", ""))
+    if failed:
+        report.append(("fail", "fehlgeschlagene Dienste", "\n".join(failed)))
+    show("Nach dem Update", report)
+
+    write_state({"time": int(start), "duration": int(time.time() - start), "ok": ok, "steps": results,
+                 "pacnew": after, "newPacnew": new_left, "reboot": pending, "failedUnits": failed,
+                 "forced": bool(blockers)})
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

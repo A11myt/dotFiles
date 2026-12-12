@@ -117,9 +117,10 @@ Pill {
         onExited: code => code === 0 ? settle.restart() : root.check()
     }
 
+    // sysupdate: Vorabprüfung (Arch-News, Akku, Platz, Snapshot) → yay -Syu → Bericht (.pacnew, Neustart)
     Process {
         id: upgrade
-        command: ["alacritty", "--class", "updates-term", "-e", "bash", "-c", "yay -Syu; echo; read -rsn1 -p 'Fertig – Taste drücken…'"]
+        command: ["alacritty", "--class", "updates-term", "-e", "bash", "-c", "sysupdate; echo; read -rsn1 -p 'Fertig – Taste drücken…'"]
         onExited: root.check()   // Terminal zu → sofort neu zählen
     }
 
