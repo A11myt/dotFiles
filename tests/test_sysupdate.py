@@ -85,6 +85,12 @@ class Preflight(Tmp):
         self.assertEqual(states(su.news_findings([], 100, set())), ["ok"])
         self.assertEqual(states(su.news_findings(None, 100, set())), ["warn"])
 
+    def test_news_ohne_update_im_log(self):
+        with mock.patch.object(su, "last_upgrade", return_value=0):
+            self.assertGreater(su.news_since(), time.time() - 15 * 86400)
+        with mock.patch.object(su, "last_upgrade", return_value=123):
+            self.assertEqual(su.news_since(), 123)
+
     def test_snapshot(self):
         hook = self.tmp / "hook"
         self.assertEqual(su.snapshot_finding((hook,))[0], "warn")

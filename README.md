@@ -34,7 +34,7 @@ Nicht gestowt:
 | `packages/` | `pkglist.txt` (Repos), `aur.txt`, `flatpak.txt` – gepflegt mit `dotdrift pakete --write`; `ignore.txt`: bewusst nur lokal installierte Pakete; `befehle.txt`: aufgerufene Programme → Paket |
 | `hooks/` | `pre-commit`: Secret-Check (Repo ist öffentlich) – blockiert u. a. Tokens, Schlüssel, private Kalender-Adressen; Muster in `secrets.conf`, die nutzt auch `dotdrift home` (✗ in dotdoctor, wenn ein Programm Zugangsdaten über einen stow-Link ins Repo geschrieben hat) |
 | `docs/` | `WIEDERHERSTELLUNG.md` – Neuaufbau von Null, Daten zurückholen, Rollback, Login-Probleme; `SICHERHEIT.md` – Firewall, Härtung, was `dotdoctor --sicherheit` prüft, Laptop verloren |
-| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
+| `tests/` | Unit-Tests der Python-Skripte (Kalender/iCal, Obsidian-Termine, Tastenkürzel, Nachrichten-Feeds, Systemupdate, Mail-Kopfzeilen) von `backup`/`unit-failed` gegen Attrappen in `tests/fakes/`, `install.sh` in einem Wegwerf-`$HOME` (Probelauf, Konflikte, zweiter Lauf ändert nichts), `log.sh`, `sysupdate` (Vorabprüfung, Lauf mit yay-Attrappe, `.pacnew`-Abgleich, Verlauf/Zurücksetzen aus pacman.log), `wallthemes`/`fontgen` (Config-Bearbeitung, Argumentprüfung, Sonnenstand) ohne matugen/fc-list, statische Prüfung der systemd-Units – laufen in `./check.sh` |
 
 ## Oberfläche (Quickshell)
 
@@ -134,6 +134,11 @@ dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo
 dotdrift dienste --write             # von Hand aktivierte Repo-Timer in system/UNITS eintragen
 qs-restart                           # Oberfläche neu starten, vorher qs-check --schnell (Log: ~/.logs/quickshell.log)
 qs-check                             # QML prüfen: Lint + Prüfstand (Fehler mit Datei:Zeile und auslösendem Schritt)
+sysupdate                            # Systemupdate mit Vorabprüfung (Arch-News, Akku, Platz, Snapshot) und Bericht
+sysupdate --check                    # nur prüfen, ob etwas gegen ein Update spricht
+sysupdate pacnew                     # .pacnew/.pacsave abgleichen (Repo-Dateien aus system/ gegen das Repo)
+sysupdate verlauf                    # was haben die letzten Updates geändert?
+sysupdate zurueck <paket>            # Paket auf die Version vor dem letzten Upgrade (aus dem Paket-Cache)
 ```
 
 ## Prüfen

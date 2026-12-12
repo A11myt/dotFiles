@@ -51,6 +51,7 @@ MIB = 1024 ** 2
 ROOT_FAIL, ROOT_WARN = 2 * GIB, 5 * GIB
 BOOT_FAIL, BOOT_WARN = 80 * MIB, 150 * MIB
 BAT_MIN = 30
+NEWS_FALLBACK_DAYS = 14
 INTERVENTION = re.compile(r"manual intervention|intervention required|requires? (manual )?action|action required", re.I)
 
 C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m✗\033[0m"}
@@ -67,6 +68,11 @@ def _load(name: str, path: Path):
 def last_upgrade(log: Path | None = None) -> int:
     """Zeitpunkt des letzten `pacman -Syu` (gleiche Auswertung wie das Dashboard in health.py)."""
     return _load("health", SCRIPTS / "health.py").last_upgrade(log or PACMAN_LOG)
+
+
+def news_since() -> int:
+    """Ab wann Arch-News zählen: letztes Systemupdate; ohne eins im Log (frisch installiert) die letzten 14 Tage."""
+    return last_upgrade() or int(time.time()) - NEWS_FALLBACK_DAYS * 86400
 
 
 def human(n: float) -> str:
@@ -160,7 +166,7 @@ def preflight(news: list[dict] | None, acked: set[str]) -> list[Finding]:
     out = [lock_finding(PACMAN_LOCK)]
     out += power_findings(POWER_SUPPLY)
     out += space_findings(lambda p: shutil.disk_usage(p).free, os.path.ismount)
-    out += news_findings(news, last_upgrade(), acked)
+    out += news_findings(news, news_since(), acked)
     out.append(snapshot_finding())
     pending = reboot_pending(MODULES, os.uname().release)
     if pending:
@@ -504,7 +510,7 @@ def main(argv: list[str]) -> int:
     news = fetch_news()
     acked = read_acked()
     if "--gelesen" in argv and news:
-        since = last_upgrade()
+        since = news_since()
         acked |= {n.get("link") or n["title"] for n in news if not n.get("error") and n.get("time", 0) > since}
         write_acked(acked)
     found = preflight(news, acked)

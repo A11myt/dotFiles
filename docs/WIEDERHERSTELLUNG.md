@@ -10,8 +10,12 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
 | Was ist passiert? | Abschnitt |
 |---|---|
 | Login-Bildschirm kommt nicht / Schlüsselbund bleibt gesperrt / Leiste fehlt | [4. Login-Probleme](#4-login-probleme-greetd-schlüsselbund-hyprland) |
-| System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) |
+| System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) (ein einzelnes Paket: `sysupdate zurueck`) |
 | Platte tot / Laptop neu | [1. Neuinstallation](#1-neuinstallation-von-null) (`bootstrap.sh`, holt auch die Daten zurück) |
+
+**Vorsorge bei jedem Update:** `sysupdate` statt `yay -Syu` (Klick auf die Update-Anzeige der Leiste) – stoppt bei
+Arch-News mit „manual intervention“, Akku unter 30 % ohne Netzteil, vollem `/` oder `/boot` und laufendem pacman,
+und zeigt danach liegen gebliebene `.pacnew` (`sysupdate pacnew`) und einen nötigen Neustart.
 
 **Vorsorge, solange der alte Rechner noch läuft:** `dotdrift` zeigt, was nur auf dem Rechner existiert und nach
 einem Neuaufbau fehlen würde (nachinstallierte Pakete, in `/etc` geänderte Dateien, von Hand aktivierte Timer,
