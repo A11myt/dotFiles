@@ -271,6 +271,8 @@ def lint(src: Path = QS, qmllint: str | None = None, types: Path | None = None) 
                 ln, col = (w.get("line") or 1) - 1, (w.get("column") or 1) - 1
                 name = src_lines[ln][col:col + (w.get("length") or 0)] if ln < len(src_lines) else ""
                 wid, msg, is_error = "unknown-name", f'Unbekannter Name "{name}" (ReferenceError zur Laufzeit)', True
+            if wid == "property-override" and "final member" in msg:
+                is_error = True  # Qt ignoriert die eigene Eigenschaft/Funktion still (z. B. function focus())
             why = known_false(wid, msg)
             found.append({"file": rel, "line": w.get("line") or 0, "col": w.get("column") or 0, "id": wid,
                           "type": w.get("type", ""), "msg": msg, "why": why, "error": why is None and is_error})

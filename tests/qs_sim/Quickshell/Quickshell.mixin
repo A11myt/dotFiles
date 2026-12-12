@@ -1,0 +1,26 @@
+    property QtObject qsSimScreen: QtObject {
+        property string name: "eDP-1"
+        property string model: "Prüfstand"
+        property int x: 0
+        property int y: 0
+        property int width: 1920
+        property int height: 1080
+        property real devicePixelRatio: 1
+    }
+    property var screens: [qsSimScreen]
+    property string shellDir: "@SHELLDIR@"
+    property string configDir: "@SHELLDIR@"
+    property string shellRoot: "@SHELLDIR@"
+    property string dataDir: "@HOME@/.local/share/quickshell"
+    property string stateDir: "@HOME@/.local/state/quickshell"
+    property string cacheDir: "@HOME@/.cache/quickshell"
+    property var qsSimEnv: (@ENV@)
+    function env(variable) { return qsSimEnv[variable] ?? null }
+    function execDetached(command) { QsSim.log("exec", command) }
+    function shellPath(path) { return shellDir + "/" + path }
+    function configPath(path) { return configDir + "/" + path }
+    function dataPath(path) { return dataDir + "/" + path }
+    function statePath(path) { return stateDir + "/" + path }
+    function cachePath(path) { return cacheDir + "/" + path }
+    function hasVersion(major, minor, features) { return true }
+    function hasQtVersion(major, minor) { return true }

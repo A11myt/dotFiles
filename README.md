@@ -136,7 +136,7 @@ qs-restart                           # Oberfläche neu starten (Log: ~/.logs/qui
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
@@ -157,6 +157,14 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   Typen. Stil (unqualifizierter Zugriff, ungenutzte Importe …) nur mit `--alle`; bekannte Fehlalarme mit Begründung in
   `KNOWN_FALSE`. `tests/test_qml_lint.py` prüft per Gegenprobe, dass eingebaute Tippfehler auffallen.
   Braucht `qmllint` (`qt6-declarative`, sonst `pip install PySide6-Essentials`) und `zstd`; fehlt beides, übersprungen.
+- `tests/qs_sim.py` – startet die ganze Oberfläche (`shell.qml`) in einer echten QML-Engine (PySide6, ohne Bildschirm)
+  mit **Attrappen aller Quickshell-Typen**: `tests/qs_stubgen.py` erzeugt sie aus denselben Typdateien wie der Lint
+  (Eigenschaften, Signale, Methoden, Enums ohne Funktion), Typen mit Verhalten stehen in `tests/qs_sim/` (`Process`
+  startet nichts und meldet nur den Befehl, `FileView` liest echt, `Variants`/`ScriptModel` erzeugen Delegaten,
+  `*.mixin` ergänzt erzeugte Typen). Gemeldet werden Laufzeitfehler beim Start (TypeError, ReferenceError, falsche
+  Werte), fehlende Komponenten und eigene Funktionen/Eigenschaften, die ein finales Qt-Mitglied verdecken und deshalb
+  still ignoriert werden. `tests/test_qs_sim.py` prüft zusätzlich, dass alle `IpcHandler` entstanden sind, und
+  macht die Gegenprobe. Von Hand: `python3 tests/qs_sim.py` (eine JSON-Zeile je Meldung/gestartetem Befehl).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 - `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,

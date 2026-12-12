@@ -76,6 +76,14 @@ case $rc in
     *) echo "$out"; bad "QML-Lint (Details: python3 tests/qs_lint.py --alle)" ;;
 esac
 
+# ── Quickshell-Prüfstand: shell.qml mit Attrappen starten (PySide6) ─
+out=$(python3 tests/qs_sim.py 2>&1); rc=$?
+case $rc in
+    0) ok "QML-Prüfstand: Oberfläche startet ohne Laufzeitfehler" ;;
+    2) skip "QML-Prüfstand: ${out##*$'\n'}" ;;
+    *) grep '"t": "error"' <<<"$out"; bad "QML-Prüfstand (Details: python3 tests/qs_sim.py)" ;;
+esac
+
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
 NOT_STOWED=" system packages hooks docs tests home-templates "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
