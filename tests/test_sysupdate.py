@@ -271,5 +271,93 @@ class Pacnew(Tmp):
         self.assertEqual(self.run_([])[0], 0)
 
 
+LOG = """[2026-12-01T10:00:00+0100] [PACMAN] Running 'pacman -Syu'
+[2026-12-01T10:00:00+0100] [PACMAN] starting full system upgrade
+[2026-12-01T10:00:05+0100] [ALPM] transaction started
+[2026-12-01T10:00:06+0100] [ALPM] upgraded linux (6.17.9.arch1-1 -> 6.18.1.arch1-1)
+[2026-12-01T10:00:06+0100] [ALPM] installed neu (1.0-1)
+[2026-12-01T10:00:06+0100] [ALPM-SCRIPTLET] ==> Building initcpio
+[2026-12-01T10:00:07+0100] [ALPM] transaction completed
+[2026-12-05T09:00:00+0100] [PACMAN] Running 'pacman -S --config /etc/pacman.conf -- extra/mesa extra/foo'
+[2026-12-05T09:00:01+0100] [ALPM] transaction started
+[2026-12-05T09:00:02+0100] [ALPM] upgraded mesa (1:25.0.1-1 -> 1:25.1.0-1)
+[2026-12-05T09:00:02+0100] [ALPM] upgraded linux (6.18.1.arch1-1 -> 6.18.2.arch1-1)
+[2026-12-05T09:00:02+0100] [ALPM] removed alt (0.9-2)
+[2026-12-05T09:00:03+0100] [ALPM] transaction interrupted
+"""
+
+
+class Verlauf(Tmp):
+    def setUp(self):
+        super().setUp()
+        self.cache = self.tmp / "pkg"
+        self.cache.mkdir()
+        for f in ("linux-6.18.1.arch1-1-x86_64.pkg.tar.zst", "linux-6.18.1.arch1-1-x86_64.pkg.tar.zst.sig",
+                  "linux-headers-6.18.1.arch1-1-x86_64.pkg.tar.zst", "mesa-1:25.0.1-1-x86_64.pkg.tar.zst"):
+            (self.cache / f).touch()
+        self.write("pacman.log", LOG)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.calls = self.tmp / "calls"
+        (self.bin / "sudo").write_text(f'#!/bin/bash\necho "$*" >> "{self.calls}"\n')
+        (self.bin / "sudo").chmod(0o755)
+        for p in [mock.patch.object(su, "PACMAN_LOG", self.tmp / "pacman.log"),
+                  mock.patch.object(su, "PKG_CACHE", self.cache),
+                  mock.patch.dict(os.environ, {"PATH": f"{self.bin}:/usr/bin:/bin"})]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def main(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = su.main(list(args))
+        return rc, out.getvalue()
+
+    def test_transaktionen(self):
+        t = su.transactions(LOG)
+        self.assertEqual(len(t), 2)
+        self.assertEqual((t[0]["cmd"], t[0]["ok"]), ("pacman -Syu", True))
+        self.assertEqual(t[0]["changes"][1], {"action": "installed", "name": "neu", "old": "", "new": "1.0-1"})
+        self.assertFalse(t[1]["ok"])
+        self.assertEqual(t[1]["changes"][2], {"action": "removed", "name": "alt", "old": "0.9-2", "new": ""})
+
+    def test_cache(self):
+        self.assertEqual(su.cached("linux", "6.18.1.arch1-1", self.cache).name, "linux-6.18.1.arch1-1-x86_64.pkg.tar.zst")
+        self.assertIsNone(su.cached("linux", "6.17.9.arch1-1", self.cache))
+        self.assertEqual(su.cached("mesa", "1:25.0.1-1", self.cache).name, "mesa-1:25.0.1-1-x86_64.pkg.tar.zst")
+
+    def test_plan(self):
+        files, problems = su.rollback_plan(["linux", "mesa", "neu"], su.transactions(LOG), self.cache)
+        self.assertEqual([f.name.split("-")[0] for f in files], ["linux", "mesa"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("neu", problems[0])
+
+    def test_verlauf(self):
+        rc, out = self.main("verlauf")
+        self.assertEqual(rc, 0)
+        self.assertIn("mesa 1:25.0.1-1 → 1:25.1.0-1", out)
+        self.assertIn("abgebrochen", out)
+        self.assertLess(out.index("2026-12-05"), out.index("2026-12-01"))     # neueste zuerst
+        self.assertEqual(len(json.loads(self.main("verlauf", "1", "--json")[1])), 1)
+
+    def test_zurueck_paket(self):
+        rc, out = self.main("zurueck", "linux", "--ja")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.calls.read_text().split(), ["pacman", "-U", str(self.cache / "linux-6.18.1.arch1-1-x86_64.pkg.tar.zst")])
+        self.assertIn("IgnorePkg = linux", out)
+
+    def test_zurueck_letzte_transaktion(self):
+        rc, out = self.main("zurueck", "--ja")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.calls.read_text().split()), 4)           # pacman -U mesa linux
+
+    def test_zurueck_fehlt_im_cache(self):
+        (self.cache / "mesa-1:25.0.1-1-x86_64.pkg.tar.zst").unlink()
+        rc, out = self.main("zurueck", "--ja")
+        self.assertEqual(rc, 1)
+        self.assertIn("archive.archlinux.org/packages/m/mesa/", out)
+        self.assertFalse(self.calls.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

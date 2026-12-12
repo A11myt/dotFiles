@@ -138,6 +138,14 @@ also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines 
 Timeshift sichert nur das System (rsync-Modus, `~` ist ausgenommen); `timeshift-autosnap` legt vor jedem
 pacman-Update einen Stand an.
 
+- **Nur ein Paket ist schuld** (System startet, Programm X kaputt seit dem Update) – kleiner als ein Rollback:
+  ```bash
+  sysupdate verlauf              # letzte Transaktionen: wann, welcher Befehl, welches Paket von → nach
+  sysupdate zurueck mesa         # Version vor dem letzten Upgrade aus /var/cache/pacman/pkg installieren
+  sysupdate zurueck              # alle Upgrades der letzten Transaktion zurücksetzen (fragt vorher)
+  ```
+  Fehlt die alte Version im Cache, nennt `sysupdate zurueck` die Adresse im Arch Linux Archive. Danach das Paket in
+  `/etc/pacman.conf` unter `IgnorePkg` eintragen, bis der Fehler behoben ist (sonst hebt es das nächste Update wieder).
 - **System startet noch** (Konsole reicht, Strg+Alt+F2):
   ```bash
   sudo timeshift --list
@@ -146,7 +154,7 @@ pacman-Update einen Stand an.
 - **System startet nicht mehr**: Arch-Live-USB booten, Netz verbinden, `pacman -Sy timeshift` (im Live-System, liegt
   im RAM), dann `timeshift --restore` und beim Fragen nach dem Ziel die Root-Partition wählen. Alternativ:
   vom Live-USB `arch-chroot` und das kaputte Paket mit `pacman -U /var/cache/pacman/pkg/<alte-version>` zurücksetzen.
-- Danach: `dotdoctor` (Kernel ≙ installiertes Paket? .pacnew-Dateien?).
+- Danach: `dotdoctor` (Kernel ≙ installiertes Paket? .pacnew-Dateien? → `sysupdate pacnew`).
 
 ## 4. Login-Probleme (greetd, Schlüsselbund, Hyprland)
 

@@ -10,6 +10,9 @@
   sysupdate pacnew     .pacnew/.pacsave unter /etc einzeln abgleichen (Diff, übernehmen, behalten, zusammenführen);
                        Dateien aus system/MANIFEST gegen die Repo-Version, damit das Repo die Quelle bleibt
   sysupdate pacnew --liste  nur auflisten (Exit 1, wenn welche offen sind)
+  sysupdate verlauf [n] [--json]   die letzten n (5) pacman-Transaktionen: wann, Befehl, was von → nach
+  sysupdate zurueck <paket …>      Pakete auf die Version vor ihrem letzten Upgrade zurücksetzen (aus dem Paket-Cache)
+  sysupdate zurueck                alle Upgrades der letzten Transaktion zurücksetzen (fragt vorher)
 
 Vorabprüfung: pacman-Sperre, Netzteil/Akku, freier Platz auf / und /boot, Arch-News seit dem letzten Update (✗ bei
 „manual intervention“, bis als gelesen gemerkt), Timeshift-Snapshot vor dem Update (timeshift-autosnap), noch offener
@@ -39,6 +42,7 @@ PACMAN_LOG = Path("/var/log/pacman.log")
 MODULES = Path("/usr/lib/modules")
 POWER_SUPPLY = Path("/sys/class/power_supply")
 ETC = Path("/etc")
+PKG_CACHE = Path("/var/cache/pacman/pkg")
 AUTOSNAP = (Path("/usr/share/libalpm/hooks/00-timeshift-autosnap.hook"), Path("/etc/timeshift-autosnap.conf"))
 ARCH_FEED = [{"name": "Arch Linux", "url": "https://archlinux.org/feeds/news/"}]
 
@@ -330,6 +334,127 @@ def pacnew_main(argv: list[str]) -> int:
         print(f"  {f}: {what}")
     return 1 if any(w == "Fehler" for _, w in done) else 0
 
+# ── Verlauf und Rückweg ───────────────────────────────────────────────────────────────────────────────────
+
+_LINE = re.compile(r"^\[([^\]]+)\] \[(\w+)\] (.*)$")
+_CHANGE = re.compile(r"^(upgraded|downgraded|installed|removed|reinstalled) (\S+) \((.*)\)$")
+
+
+def transactions(text: str) -> list[dict]:
+    """pacman.log → Transaktionen {time, cmd, ok, changes: [{action, name, old, new}]}, älteste zuerst."""
+    out, cmd, cur = [], "", None
+    for line in text.splitlines():
+        m = _LINE.match(line)
+        if not m:
+            continue
+        stamp, who, msg = m.groups()
+        if who == "PACMAN" and msg.startswith("Running '"):
+            cmd = msg[len("Running '"):].rstrip("'")
+        elif who == "ALPM" and msg == "transaction started":
+            cur = {"time": stamp, "cmd": cmd, "ok": None, "changes": []}
+            out.append(cur)
+        elif cur is not None and who == "ALPM" and msg.startswith("transaction "):
+            cur["ok"] = msg == "transaction completed"
+            cur = None
+        elif cur is not None and (c := _CHANGE.match(msg)):
+            action, name, ver = c.groups()
+            old, _, new = ver.partition(" -> ")
+            if not new:                    # installed/removed: nur eine Version
+                old, new = (ver, "") if action == "removed" else ("", ver)
+            cur["changes"].append({"action": action, "name": name, "old": old, "new": new})
+    return out
+
+
+def cached(name: str, version: str, cache: Path) -> Path | None:
+    """Paketdatei <name>-<version>-<arch>.pkg.tar.* im Cache."""
+    pat = re.compile(rf"^{re.escape(name)}-{re.escape(version)}-[^-]+\.pkg\.tar\.(zst|xz|gz)$")
+    hits = sorted(p for p in cache.glob(f"{name}-*") if pat.match(p.name)) if cache.is_dir() else []
+    return hits[0] if hits else None
+
+
+def last_upgrade_of(name: str, txs: list[dict]) -> dict | None:
+    for t in reversed(txs):
+        for c in t["changes"]:
+            if c["name"] == name and c["action"] == "upgraded":
+                return {**c, "time": t["time"]}
+    return None
+
+
+def archive_url(name: str, version: str) -> str:
+    return f"https://archive.archlinux.org/packages/{name[0]}/{name}/  (Datei {name}-{version}-…)"
+
+
+def rollback_plan(names: list[str], txs: list[dict], cache: Path) -> tuple[list[Path], list[str]]:
+    """Paketdateien zum Zurücksetzen und Probleme (nie upgegradet, nicht im Cache)."""
+    files, problems = [], []
+    for n in names:
+        c = last_upgrade_of(n, txs)
+        if not c:
+            problems.append(f"{n}: kein Upgrade in pacman.log gefunden")
+            continue
+        f = cached(n, c["old"], cache)
+        if f:
+            files.append(f)
+        else:
+            problems.append(f"{n} {c['old']}: nicht im Paket-Cache – {archive_url(n, c['old'])}")
+    return files, problems
+
+
+def read_log() -> str:
+    try:
+        return PACMAN_LOG.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def verlauf_main(argv: list[str]) -> int:
+    n = next((int(a) for a in argv if a.isdigit()), 5)
+    txs = [t for t in transactions(read_log()) if t["changes"]][-n:]
+    if "--json" in argv:
+        print(json.dumps(txs, ensure_ascii=False))
+        return 0
+    if not txs:
+        print("Keine Transaktionen in pacman.log.")
+        return 0
+    sym = {"upgraded": "↑", "downgraded": "↓", "installed": "+", "removed": "−", "reinstalled": "="}
+    for t in reversed(txs):
+        state = "" if t["ok"] else "  \033[31m(abgebrochen)\033[0m" if t["ok"] is False else "  \033[33m(unvollständig)\033[0m"
+        print(f"\n\033[1m{t['time'][:16].replace('T', ' ')}\033[0m  {t['cmd'] or '?'}  – {len(t['changes'])} Paket(e){state}")
+        for c in t["changes"]:
+            ver = f"{c['old']} → {c['new']}" if c["old"] and c["new"] else c["old"] or c["new"]
+            print(f"  {sym[c['action']]} {c['name']} {ver}")
+    print("\nZurück: sysupdate zurueck <paket> · ganzes System: sudo timeshift --list (Snapshot vor dem Update)")
+    return 0
+
+
+def zurueck_main(argv: list[str]) -> int:
+    yes = "--ja" in argv or "-y" in argv
+    names = [a for a in argv if not a.startswith("-")]
+    txs = transactions(read_log())
+    if not names:
+        last = next((t for t in reversed(txs) if any(c["action"] == "upgraded" for c in t["changes"])), None)
+        if not last:
+            print("Kein Upgrade in pacman.log gefunden.")
+            return 1
+        names = [c["name"] for c in last["changes"] if c["action"] == "upgraded"]
+        print(f"Letztes Upgrade {last['time'][:16].replace('T', ' ')}: {len(names)} Paket(e)")
+    files, problems = rollback_plan(names, txs, PKG_CACHE)
+    for f in files:
+        print(f"  ↓ {f.name}")
+    for p in problems:
+        print(f"  ✗ {p}")
+    if problems:
+        print("Nichts geändert: erst die fehlenden Pakete klären (oder nur die übrigen angeben).")
+        return 1
+    if not yes and not ask("Diese Versionen installieren?"):
+        print("Abgebrochen.")
+        return 1
+    rc = subprocess.run(as_root(["pacman", "-U", *map(str, files)])).returncode
+    if rc == 0:
+        print("Zurückgesetzt. Damit das nächste Update sie nicht gleich wieder hebt: in /etc/pacman.conf "
+              f"IgnorePkg = {' '.join(names)} (wieder entfernen, sobald der Fehler behoben ist).")
+    return 0 if rc == 0 else 1
+
 
 # ── Ausgabe ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -363,8 +488,9 @@ def update_commands() -> list[list[str]]:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["pacnew"]:
-        return pacnew_main(argv[1:])
+    sub = {"pacnew": pacnew_main, "verlauf": verlauf_main, "zurueck": zurueck_main}
+    if argv[:1] and argv[0] in sub:
+        return sub[argv[0]](argv[1:])
     known = {"--check", "--json", "--ja", "-y", "--gelesen", "--trotzdem", "-h", "--help"}
     bad = [a for a in argv if a not in known]
     if bad:
