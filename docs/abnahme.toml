@@ -94,7 +94,7 @@ name = "dotdoctor --json schnell genug fürs Gesundheits-Widget"
 bereich = "Selbstüberwachung"
 todo = "1f91d5"
 hinweis = "Dauert es länger als 6 s, den Abschnitt dotdrift im Widget über den Wochen-Merker cachen."
-befehl = "dotdoctor --json > /dev/null || true"
+befehl = "dotdoctor --json > /dev/null; rc=$?; [[ $rc != 127 ]]   # Befunde (Exit 1) sind hier egal, nur die Dauer"
 max_sekunden = 6
 dateien = ["bin/.local/bin/dotdoctor", "bin/.local/bin/dotdrift"]
 
