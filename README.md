@@ -170,7 +170,9 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   (`STATES`: fast leerer Akku, Musik, Bluetooth-Kopfhörer, Lautsprecher/Mikrofon, Fenster/Arbeitsflächen, Apps,
   Tray, WLAN, eine Benachrichtigung – mit Gegenprobe, ob er ankommt). Jede gestartete `Process`/`execDetached`-Zeile
   wird geprüft: Repo-Skripte müssen existieren, Programme in `packages/befehle.txt` stehen (auch zur Laufzeit
-  zusammengesetzte Befehle). `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  zusammengesetzte Befehle). Nebenwirkungsfreie Repo-Skripte (`RUN_SCRIPTS`: `keybinds.py`, `sysstat.sh`,
+  `slowstat.sh`) laufen wirklich, ihre Ausgabe geht an das QML (Exit ≠ 0 ist ein Fehler); alle anderen Befehle
+  startet die Attrappe nicht. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`

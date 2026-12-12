@@ -18,8 +18,8 @@ jobs:
       - name: Werkzeuge
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck lua-check lua5.1 stow pyflakes3 python3-dateutil zstd
-      - name: qmllint (PySide6) für den QML-Teil
+          sudo apt-get install -y -qq shellcheck lua-check lua5.1 stow pyflakes3 python3-dateutil zstd libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - name: PySide6 für QML-Lint und Quickshell-Prüfstand
         run: python3 -m pip install --user --break-system-packages PySide6-Essentials && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./check.sh
 ```

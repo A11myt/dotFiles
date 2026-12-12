@@ -59,12 +59,15 @@ class CommandProblemsTest(unittest.TestCase):
             ev("bash", "-c", "unbekanntes-tool --x && hyprctl reload"),
             ev("hyprctl", "dispatch", "x"),
             ev(),
+            {"t": "ran", "data": {"command": ["python3", "/x/tree/qs/scripts/keybinds.py"], "code": 1,
+                                  "err": "Traceback: kaputt"}, "step": "cheatsheet toggle"},
         ])
         text = "\n".join(bad)
         self.assertIn("scripts/gibtsnicht.sh fehlt", text)
         self.assertIn("scripts/fehlt.py fehlt", text)
         self.assertIn("unbekanntes-tool: nicht in packages/befehle.txt", text)
         self.assertIn("Process ohne Befehl", text)
+        self.assertIn("keybinds.py endet mit Code 1 (Schritt: cheatsheet toggle): Traceback: kaputt", text)
         self.assertNotIn("wallthemes", text)
         self.assertNotIn("hyprctl: nicht", text)
 
@@ -94,6 +97,9 @@ class QsSimTest(unittest.TestCase):
                 events = sim(None, "--zustand", state, "--klicken")
                 errors = [e for e in events if e["t"] == "error"]
                 self.assertEqual(errors, [], f"Zustand {state}:\n" + fmt(errors))
+                ran = [e["data"] for e in events if e["t"] == "ran"]
+                self.assertTrue(any(r["command"][-1].endswith("keybinds.py") and r["code"] == 0 for r in ran),
+                                "keybinds.py ist im Prüfstand nicht gelaufen")
                 done = [e for e in events if e["t"] == "done"]
                 self.assertTrue(done and done[0]["data"] > 50, "Durchklicken nicht bis zum Ende gelaufen")
 

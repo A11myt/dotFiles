@@ -44,6 +44,36 @@ IGNORE = [
 ]
 
 
+# Repo-Skripte ohne Nebenwirkungen, die der Prüfstand wirklich ausführt (mit dem Wegwerf-$HOME), damit
+# auch die Auswertung ihrer Ausgabe im QML läuft. Alles andere startet die Attrappe nicht.
+RUN_SCRIPTS = {"keybinds.py", "sysstat.sh", "slowstat.sh"}
+
+
+def make_runner(tmp: Path):
+    """QObject für QML (QsSimRunner.run(argv) → JSON {ran, code, out}): führt nur RUN_SCRIPTS aus."""
+    import subprocess
+    from PySide6.QtCore import QObject, Slot
+
+    home = tmp / "home"
+    scripts = tmp / "tree/qs/scripts"
+
+    class Runner(QObject):
+        @Slot(list, result=str)
+        def run(self, argv):
+            argv = [str(a) for a in argv]
+            script = next((Path(a) for a in argv[:2] if Path(a).parent == scripts), None)
+            if not script or script.name not in RUN_SCRIPTS:
+                return json.dumps({"ran": False})
+            env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+            try:
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=20, env=env, cwd=str(home))
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return json.dumps({"ran": True, "code": 127, "out": "", "err": str(e)})
+            return json.dumps({"ran": True, "code": r.returncode, "out": r.stdout, "err": r.stderr[-500:]})
+
+    return Runner()
+
+
 def write_theme(dst: Path) -> None:
     """colors.json (Matugen-Vorlage mit der Test-Palette aus tests/matugen_render.py) und fonts.json
     (fontgen-Vorlage mit dem Standardprofil) – wie nach install.sh, damit Theme.qml echte Werte hat."""
@@ -73,6 +103,7 @@ def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
            "XDG_STATE_HOME": str(home / ".local/state"), "XDG_CACHE_HOME": str(home / ".cache"),
            "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"}
     write_theme(home / ".config/quickshell")
+    (home / ".config/hypr").symlink_to(ROOT / "hypr/.config/hypr")   # keybinds.py liest die echte Config
     qs_stubgen.generate(types, tmp / "stubs", OVERRIDES, {
         "SHELLDIR": str(tmp / "tree/qs"), "HOME": str(home), "ENV": json.dumps(env)})
     mapping = qs_lint.module_tree(src, tmp / "tree")
@@ -181,6 +212,8 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
         app = QGuiApplication.instance() or QGuiApplication(["qs_sim"])
         qInstallMessageHandler(handler)
         engine = QQmlEngine()
+        runner = make_runner(tmp)
+        engine.rootContext().setContextProperty("QsSimRunner", runner)
         # Quickshell liefert Symbole über image://icon/… – hier ein leeres Bild
         from PySide6.QtGui import QColor, QPixmap
         from PySide6.QtQuick import QQuickImageProvider
@@ -355,6 +388,10 @@ def command_problems(events: list[dict]) -> list[str]:
         return False
 
     for e in events:
+        if e["t"] == "ran" and e["data"].get("code"):
+            name = Path(str(e["data"]["command"][-1])).name
+            bad.add(f"{name} endet mit Code {e['data']['code']} (Schritt: {e.get('step')}): "
+                    f"{(e['data'].get('err') or '').strip()[-200:]}")
         if e["t"] not in ("process", "exec") or not isinstance(e.get("data"), list):
             continue
         argv = [str(a) for a in e["data"]]
