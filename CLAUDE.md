@@ -19,12 +19,14 @@ Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/
 
 Muss mit „Alles grün.“ enden. Auf der claude-box fehlen `shellcheck`, `pyflakes` und `python-dateutil` (für die
 Unit-Tests in `tests/`) systemweit; nachrüsten mit
-`python3 -m venv /tmp/sc && /tmp/sc/bin/pip install shellcheck-py pyflakes python-dateutil && PATH=/tmp/sc/bin:$PATH ./check.sh`.
+`python3 -m venv /tmp/sc && /tmp/sc/bin/pip install shellcheck-py pyflakes python-dateutil PySide6-Essentials && PATH=/tmp/sc/bin:$PATH ./check.sh`
+(PySide6 bringt `pyside6-qmllint` für den QML-Teil mit; die Quickshell-Typen lädt `tests/qs_lint.py` beim ersten Lauf aus dem Arch-Archiv).
 Echtes GNU stow fehlt ebenfalls; ohne Build nachrüsten: Quelltext von ftp.gnu.org/gnu/stow entpacken, in `bin/stow.in`,
 `lib/Stow.pm.in`, `lib/Stow/Util.pm.in` `@PERL@`→`/usr/bin/perl`, `@VERSION@`→Version, `@USE_LIB_PMDIR@`→`use lib "<ziel>/lib";`
 ersetzen und als `<ziel>/bin/stow`, `<ziel>/lib/…` ablegen; dann `STOW=<ziel>/bin/stow` oder auf den PATH (sonst werden
 `tests/test_install_stow.py` und der stow-Teil von `check.sh` übersprungen).
 Einzelne Tests: `python3 -m unittest discover -s tests -v`. Die Tests laufen fest in `Europe/Berlin` (Sommerzeit-Fälle).
 
-Nicht automatisch prüfbar (braucht das echte System): Quickshell-QML, Hyprland-Laufzeit, systemd-Units,
+Nicht automatisch prüfbar (braucht das echte System): Aussehen und Verhalten der Quickshell-Oberfläche (statisch prüft
+`tests/qs_lint.py`), Hyprland-Laufzeit, systemd-Units,
 `install.sh --system`. Solche Änderungen im PR als „nicht getestet“ markieren.

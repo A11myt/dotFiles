@@ -136,10 +136,10 @@ qs-restart                           # Oberfläche neu starten (Log: ~/.logs/qui
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
-Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.
+Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):
 
@@ -149,6 +149,14 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wi
   aufgerufene `~/.local/bin/…`-Dateien, die es nicht gibt, und unbekannte `hl.dsp`-Aktionen in Skripten/QML.
   Von Hand: `lua5.1 tests/hl_sim.lua hypr/.config/hypr hyprland.lua` (eine JSON-Zeile je Taste/Befehl/Fehler).
   Neue Hyprland-Funktionen in `hl_sim.lua` eintragen.
+- `tests/qs_lint.py` – qmllint über das ganze Quickshell-QML **mit den echten Quickshell-Typen**: vom Rechner
+  (`/usr/lib/qt6/qml/Quickshell`) oder aus dem gepinnten Arch-Paket (einmaliger Download nach
+  `~/.cache/dotfiles-qmllint`, sha256 geprüft). Baut die `qs.*`-Module nach (je Ordner eins, `pragma Singleton`) und
+  flickt Typdateien, an denen qmllint sonst scheitert. Fehler (Test rot): Syntax, kaputte Importe, unbekannte
+  Eigenschaften/Funktionen eigener Singletons und von Quickshell-Typen, unbekannte Namen (ReferenceError), falsche
+  Typen. Stil (unqualifizierter Zugriff, ungenutzte Importe …) nur mit `--alle`; bekannte Fehlalarme mit Begründung in
+  `KNOWN_FALSE`. `tests/test_qml_lint.py` prüft per Gegenprobe, dass eingebaute Tippfehler auffallen.
+  Braucht `qmllint` (`qt6-declarative`, sonst `pip install PySide6-Essentials`) und `zstd`; fehlt beides, übersprungen.
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 - `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,

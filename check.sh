@@ -68,6 +68,14 @@ if python3 -c 'import dateutil' 2>/dev/null; then
     else echo "$out"; bad "Unit-Tests"; fi
 else skip "Unit-Tests: python-dateutil fehlt"; fi
 
+# ── Quickshell-QML (qmllint mit den echten Quickshell-Typen) ─────
+out=$(python3 tests/qs_lint.py 2>&1); rc=$?
+case $rc in
+    0) ok "QML: ${out##*$'\n'}" ;;
+    2) skip "QML-Lint: ${out##*$'\n'}" ;;
+    *) echo "$out"; bad "QML-Lint (Details: python3 tests/qs_lint.py --alle)" ;;
+esac
+
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
 NOT_STOWED=" system packages hooks docs tests home-templates "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
