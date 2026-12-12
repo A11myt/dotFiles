@@ -76,6 +76,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`) und fehlende Programme aus `packages/befehle.txt` (mit Installationsbefehl, `--programme`: nur dieser Teil); Sicherheit (`--sicherheit`: Firewall, offene Ports, sshd, Plattenverschlüsselung, Rechte von `~/.ssh`/`~/.gnupg`/Kontodateien, SSH-Schlüssel ohne Passphrase, automatische Sperre, bekannte Lücken in installierten Paketen per `arch-audit` – ✗ bei kritisch/hoch mit verfügbarem Update; `--rechte` schließt zu offene Rechte); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme inkl. abgeschalteter Firewall und neuer Sicherheitslücken, Abweichungen höchstens wöchentlich) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `dotupdate` | Repo sicher auf den Stand von `origin` bringen: holt, zeigt neue Commits, nur fast-forward (bricht bei lokalen Änderungen oder ungepushten Commits ab), dann `install.sh --dry-run` und nur bei „keine Konflikte“ `install.sh`; `--check` zeigt nur, ob es etwas Neues gibt (Exit 10); geänderte `system/`, `packages/` → Hinweis, `--yes` führt `install.sh --system`/`--packages` gleich mit aus; Hinweise bei geänderter Hyprland-/Quickshell-Config |
+| `qs-check` | Quickshell-QML aus dem Repo prüfen, bevor es live geht: qmllint mit den installierten Quickshell-Typen und (mit `pyside6`) der Prüfstand – Start, Zustand „belebt“, alle Panels/IPC-Funktionen (`tests/qs_lint.py`, `tests/qs_sim.py`); `--schnell` nur Lint. Läuft automatisch in `qs-restart` und in `dotupdate`, wenn sich `quickshell/` geändert hat |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich); neuer Rechner: `backup anbinden` (vorhandenes Backup, Passwort wird geprüft), `backup zurueckholen [--probe]` holt die Pfade aus `~/.config/backup/restore.list` nach `~` (Vorhandenes und Dotfiles-Links bleiben) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -130,7 +131,8 @@ dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete
 dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
 dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo holen, dann git diff system/
 dotdrift dienste --write             # von Hand aktivierte Repo-Timer in system/UNITS eintragen
-qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
+qs-restart                           # Oberfläche neu starten, vorher qs-check --schnell (Log: ~/.logs/quickshell.log)
+qs-check                             # QML prüfen: Lint + Prüfstand (Fehler mit Datei:Zeile und auslösendem Schritt)
 ```
 
 ## Prüfen

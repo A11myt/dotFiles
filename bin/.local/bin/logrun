@@ -1,6 +1,7 @@
 #!/bin/sh
 # logrun <name> <befehl …> – Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen.
 # Ist das Log größer als 1 MB, wird es vorher zu <name>.log.1 (eine alte Kopie bleibt, mehr nicht).
+# Jeder Start beginnt mit einer Zeile „── <datum> logrun: <befehl> ──“.
 [ $# -ge 2 ] || { echo "logrun <name> <befehl …>" >&2; exit 2; }
 name=$1; shift
 dir="$HOME/.logs"; log="$dir/$name.log"
@@ -8,4 +9,6 @@ mkdir -p "$dir"
 if [ -f "$log" ] && [ "$(stat -c%s "$log")" -gt 1048576 ]; then
   mv -f "$log" "$log.1"
 fi
+# Startzeile: dotdoctor wertet nur Meldungen seit dem letzten Start aus
+printf '── %s logrun: %s ──\n' "$(date '+%F %T')" "$*" >> "$log"
 exec "$@" >> "$log" 2>&1

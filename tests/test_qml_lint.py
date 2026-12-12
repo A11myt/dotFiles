@@ -85,5 +85,20 @@ class QmlLintTest(unittest.TestCase):
             self.assertNotIn('Unbekannter Name "a"', msgs)
 
 
+@unittest.skipUnless(TYPES, WHY)
+class QsCheckTest(unittest.TestCase):
+    def test_schnell(self):
+        """bin/qs-check --schnell: der Lint-Teil, wie ihn qs-restart und dotupdate aufrufen."""
+        import os
+        import subprocess
+        import sys
+        script = qs_lint.ROOT / "bin/.local/bin/qs-check"
+        r = subprocess.run([sys.executable, str(script), "--schnell"], capture_output=True, text=True, timeout=300,
+                           env={**os.environ, "DOTFILES_REPO": str(qs_lint.ROOT)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("✓ QML-Lint: keine Fehler", r.stdout)
+        self.assertNotIn("Prüfstand", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
