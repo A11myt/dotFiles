@@ -160,6 +160,24 @@ def check_matugen() -> None:
 
 
 # ── Hyprland ───────────────────────────────────────────────────────────────
+QML_ERROR = re.compile(r"(ERROR|TypeError|ReferenceError|is not defined|Cannot assign|Unable to assign|is not a type)")
+
+
+def qml_log_errors(text: str) -> list[str]:
+    """QML-Fehler aus dem Quickshell-Log – nur seit dem letzten Start (Zeile „── … logrun: …“ von logrun),
+    ohne Farbcodes, gleiche Meldungen nur einmal (Bindungen melden denselben Fehler oft hundertfach)."""
+    lines = text.splitlines()
+    starts = [i for i, l in enumerate(lines) if l.startswith("── ") and " logrun: " in l]
+    lines = lines[starts[-1] + 1:] if starts else lines[-400:]
+    out: list[str] = []
+    for line in lines:
+        if QML_ERROR.search(line):
+            clean = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+            if clean not in out:
+                out.append(clean)
+    return out
+
+
 def check_hyprland() -> None:
     section("Hyprland")
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
@@ -205,12 +223,10 @@ def check_hyprland() -> None:
         report("fail", "Quickshell läuft nicht (Leiste/Benachrichtigungen fehlen) → qs-restart")
     else:
         log = HOME / ".logs/quickshell.log"
-        errs = []
-        if log.exists():
-            errs = [l for l in log.read_text(errors="replace").splitlines()[-400:]
-                    if re.search(r"(ERROR|TypeError|ReferenceError|is not defined|Cannot assign)", l)]
+        errs = qml_log_errors(log.read_text(errors="replace")) if log.exists() else []
         report("warn" if errs else "ok", "Quickshell läuft ohne QML-Fehler" if not errs
-               else f"Quickshell meldet {len(errs)} Fehler im Log", "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", e)[:160] for e in errs[-3:]))
+               else f"Quickshell meldet {len(errs)} Fehler seit dem Start → qs-check prüft den Repo-Stand",
+               "\n".join(e[:160] for e in errs[-3:]))
 
     lua = HOME / ".config/hypr/themes/matugen.lua"
     if shutil.which("lua") and not lua.exists():

@@ -156,7 +156,7 @@ pacman-Update einen Stand an.
 | Login-Bildschirm ohne Farben/Wallpaper | `/var/lib/greeter-theme` fehlt oder gehört nicht dir: `sudo install -d -o $USER -g greeter -m 755 /var/lib/greeter-theme`, dann Wallpaper neu wählen (SUPER+W). |
 | Schlüsselbund fragt nach Passwort / Mail und Backup gehen nicht | Schlüsselbund-Passwort ≠ Login-Passwort (z. B. nach `passwd`). In Seahorse („Passwörter und Verschlüsselung“) den Bund „Anmeldung“ auf das Login-Passwort ändern. Prüfen, dass `/etc/pam.d/greetd` die zwei `pam_gnome_keyring`-Zeilen enthält (`install.sh --system`). |
 | Leiste, Wallpaper, Autostart fehlen | Hyprland ist abgestürzt und im Safe Mode neu gestartet. `dotdoctor` zeigt es an; Logs: `~/.logs/hyprland/`, `~/.logs/hypr-session/`. Config-Fehler beheben, abmelden, neu anmelden. |
-| Leiste fehlt, sonst alles normal | `qs-restart`; Fehler stehen in `~/.logs/quickshell.log`. |
+| Leiste fehlt, sonst alles normal | `qs-restart`; Fehler stehen in `~/.logs/quickshell.log` (`dotdoctor` zeigt die seit dem letzten Start). `qs-check` sagt, ob das QML im Repo selbst kaputt ist (Datei:Zeile); dann den letzten Stand zurückholen (`git log quickshell/`, `git checkout <commit> -- quickshell/`). |
 | Eigene Tools per Tastenkürzel gehen nicht | Hyprland-PATH ohne `~/.local/bin` – `dotdoctor` prüft das; neu anmelden. |
 | Taste, Leiste oder Hook tut still nichts | Ein Programm fehlt: `dotdoctor --programme` zeigt fehlende Befehle aus `packages/befehle.txt` mit `pacman`-/`yay`-Befehl. |
 

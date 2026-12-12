@@ -53,11 +53,12 @@ Pill {
         const e = DesktopEntries.heuristicLookup(cls)
         return Quickshell.iconPath(e?.icon ?? cls.toLowerCase(), "application-x-executable")
     }
-    function focus(target) {
+    // nicht „focus“ nennen: finales Item-Mitglied, Qt würde die Funktion still ignorieren
+    function focusWorkspace(target) {
         Quickshell.execDetached(["hyprctl", "dispatch", `hl.dsp.focus({ workspace = ${typeof target === "number" ? target : '"' + target + '"'} })`])
     }
 
-    onScrolled: e => focus(e.angleDelta.y > 0 ? "e-1" : "e+1")
+    onScrolled: e => focusWorkspace(e.angleDelta.y > 0 ? "e-1" : "e+1")
 
     Repeater {
         model: root.ids
@@ -134,7 +135,7 @@ Pill {
                     font.pixelSize: 10
                 }
             }
-            MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.focus(ws.modelData) }
+            MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.focusWorkspace(ws.modelData) }
             Tooltip { target: ws; show: ws.wsHovered; text: ws.classes.length ? ws.classes.join(", ") : "leer" }
         }
     }

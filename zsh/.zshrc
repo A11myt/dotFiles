@@ -38,4 +38,4 @@ typeset -U path                              # doppelte Einträge raus
 
 # ── Aliase ───────────────────────────────────────────────────────────────────
 alias jrun='./gradlew build -q && java -cp app/build/classes/java/main'
-alias qs-restart='qs kill; setsid -f ~/.local/bin/logrun quickshell qs'   # Oberfläche neu starten
+alias qs-restart='qs-check --schnell; qs kill; setsid -f ~/.local/bin/logrun quickshell qs'   # Oberfläche neu starten (vorher QML prüfen)

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""qs-check – Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geht.
+
+  qs-check             qmllint mit den installierten Quickshell-Typen + Prüfstand (Start, Zustand
+                       „belebt“, alle Panels/IPC-Funktionen) – der Prüfstand braucht pyside6
+  qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und dotupdate es auf)
+  qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
+
+Exit 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt).
+Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def find_repo() -> Path:
+    env = os.environ.get("DOTFILES_REPO")
+    if env:
+        return Path(env)
+    repo = Path(__file__).resolve().parents[3]           # <repo>/bin/.local/bin/qs-check
+    return repo if (repo / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+
+
+def main(argv: list[str]) -> int:
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return 0
+    repo = find_repo()
+    tests = repo / "tests"
+    if not (tests / "qs_lint.py").exists():
+        print(f"qs-check: {tests}/qs_lint.py fehlt – Repo nicht gefunden (DOTFILES_REPO setzen)", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(tests))
+    import qs_lint
+
+    rc = 0
+    qmllint = qs_lint.find_qmllint()
+    if not qmllint:
+        print("– qmllint fehlt (Paket qt6-declarative) – QML nicht prüfbar")
+        return 2
+    try:
+        types, origin = qs_lint.quickshell_types()
+        found = qs_lint.lint(qmllint=qmllint, types=types)
+    except RuntimeError as e:
+        print(f"– QML-Lint nicht möglich: {e}")
+        return 2
+    errors = [f for f in found if f["error"]]
+    show = found if "--alle" in argv else errors
+    for f in show:
+        mark = "✗" if f["error"] else "·"
+        print(f"  {mark} {f['file'].removeprefix('quickshell/.config/quickshell/')}:{f['line']} [{f['id']}] {f['msg']}")
+    if errors:
+        print(f"✗ QML-Lint: {len(errors)} Fehler ({origin})")
+        rc = 1
+    else:
+        print(f"✓ QML-Lint: keine Fehler ({len(found)} Hinweise, {origin})")
+
+    if "--schnell" in argv:
+        return rc
+    if importlib.util.find_spec("PySide6") is None:
+        print("– Prüfstand übersprungen: pyside6 fehlt (sudo pacman -S pyside6)")
+        return rc
+    r = subprocess.run([sys.executable, str(tests / "qs_sim.py"), "--zustand", "belebt", "--klicken"],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode == 2:
+        print(f"– Prüfstand nicht möglich: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
+        return rc
+    events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
+    errs = [e for e in events if e["t"] == "error"]
+    for e in errs:
+        where = f"{e['file'].removeprefix('quickshell/.config/quickshell/')}:{e['line']}" if e["file"] else ""
+        step = f"  (bei: {e['step']})" if e.get("step") else ""
+        print(f"  ✗ {where} {e['msg']}{step}".replace("  ✗  ", "  ✗ "))
+    if errs:
+        print(f"✗ Prüfstand: {len(errs)} Laufzeitfehler")
+        return 1
+    done = next((e["data"] for e in events if e["t"] == "done"), 0)
+    print(f"✓ Prüfstand: Start und {done} Schritte (Panels, Seiten, Zustand „belebt“) ohne Laufzeitfehler")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

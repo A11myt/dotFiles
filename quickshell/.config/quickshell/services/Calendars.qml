@@ -9,7 +9,7 @@ import qs
 Singleton {
     id: root
     property var calendars: []          // [{ name, url }]
-    property var events: []             // aus scripts/calendar.py
+    property var events: []             // aus scripts/ical_events.py
     property var errors: []
     property bool loading: proc.running
     readonly property string file: Quickshell.env("HOME") + "/.local/share/quickshell/calendars.json"

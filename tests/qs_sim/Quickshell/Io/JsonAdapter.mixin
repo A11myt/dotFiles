@@ -1,0 +1,6 @@
+    property var qsSimFile: null
+    function qsSimApply(text) {
+        let obj
+        try { obj = JSON.parse(text) } catch (e) { return }
+        for (const k in obj) if (k in this && typeof this[k] !== "function") this[k] = obj[k]
+    }

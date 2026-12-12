@@ -497,8 +497,17 @@ class Hyprland(SysFake):
         self.answers["pgrep -x qs"] = (0, "4242")
         self.write(".logs/quickshell.log", "INFO ok\n\x1b[31mERROR\x1b[0m Bar.qml:12: TypeError: x\nINFO weiter\n")
         dotdoctor.check_hyprland()
-        r = self.find("Quickshell meldet 1 Fehler")
+        r = self.find("Quickshell meldet 1 Fehler seit dem Start")
         self.assertEqual((r["state"], r["detail"]), ("warn", ["ERROR Bar.qml:12: TypeError: x"]))
+
+    def test_qml_log_nur_seit_dem_start(self):
+        log = ("── 2026-12-01 10:00:00 logrun: qs ──\nERROR alt.qml:1: TypeError: weg\n"
+               "── 2026-12-02 09:00:00 logrun: qs ──\nINFO start\n"
+               "\x1b[33mWARN\x1b[0m Bar.qml:3: ReferenceError: a is not defined\n"
+               "WARN Bar.qml:3: ReferenceError: a is not defined\nINFO ok\n")
+        self.assertEqual(dotdoctor.qml_log_errors(log), ["WARN Bar.qml:3: ReferenceError: a is not defined"])
+        self.assertEqual(dotdoctor.qml_log_errors("INFO ok\nERROR x.qml:1: TypeError: y\n"),
+                         ["ERROR x.qml:1: TypeError: y"])
 
     def test_matugen_lua(self):
         self.tools = {"lua"}

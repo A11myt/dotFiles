@@ -97,6 +97,19 @@ class DotupdateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("erst pushen", r.stderr)
 
+    def test_quickshell_geaendert_ruft_qs_check(self):
+        """Neues QML → qs-check --schnell aus dem Repo; meldet es Fehler, zeigt dotupdate den Weg zurück."""
+        qc = self.up / "bin/.local/bin/qs-check"
+        qc.parent.mkdir(parents=True)
+        qc.write_text('#!/bin/sh\necho "qs-check $* repo=$DOTFILES_REPO"\nexit 1\n')
+        qc.chmod(0o755)
+        self.neu_upstream(datei="quickshell/.config/quickshell/shell.qml")
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"qs-check --schnell repo={self.repo}", r.stdout)
+        self.assertIn("qs-check meldet Probleme", r.stdout)
+        self.assertIn("reset --hard", r.stdout)
+
     def test_system_nur_hinweis_ohne_yes(self):
         self.neu_upstream(datei="system/x.conf")
         r = self.run_()
