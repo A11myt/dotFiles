@@ -64,5 +64,12 @@ if (( ${#extra[@]} )); then
     fi
 fi
 grep -q '^hypr/' <<<"$changed" && echo "Hinweis: Hyprland-Config geändert – lädt automatisch neu, sonst: hyprctl reload"
-grep -q '^quickshell/' <<<"$changed" && echo "Hinweis: Quickshell geändert – lädt QML meist selbst neu, sonst neu anmelden"
+if grep -q '^quickshell/' <<<"$changed"; then
+    echo "Hinweis: Quickshell geändert – lädt QML meist selbst neu, sonst: qs-restart"
+    # neues QML gegen das installierte Quickshell prüfen (qmllint, ein paar Sekunden)
+    if [[ -x $repo/bin/.local/bin/qs-check ]]; then
+        DOTFILES_REPO=$repo "$repo/bin/.local/bin/qs-check" --schnell \
+            || echo "Hinweis: qs-check meldet Probleme im neuen QML – Details: qs-check; zurück: git -C \"$repo\" reset --hard ${old:0:12} && \"$repo/install.sh\""
+    fi
+fi
 exit 0

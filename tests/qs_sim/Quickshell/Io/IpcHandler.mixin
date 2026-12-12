@@ -1,0 +1,4 @@
+import Quickshell
+    property string target: ""
+    property bool enabled: true
+    Component.onCompleted: QsSim.register(target, this)

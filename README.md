@@ -76,6 +76,7 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`) und fehlende Programme aus `packages/befehle.txt` (mit Installationsbefehl, `--programme`: nur dieser Teil); Sicherheit (`--sicherheit`: Firewall, offene Ports, sshd, Plattenverschlüsselung, Rechte von `~/.ssh`/`~/.gnupg`/Kontodateien, SSH-Schlüssel ohne Passphrase, automatische Sperre, bekannte Lücken in installierten Paketen per `arch-audit` – ✗ bei kritisch/hoch mit verfügbarem Update; `--rechte` schließt zu offene Rechte); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme inkl. abgeschalteter Firewall und neuer Sicherheitslücken, Abweichungen höchstens wöchentlich) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `dotupdate` | Repo sicher auf den Stand von `origin` bringen: holt, zeigt neue Commits, nur fast-forward (bricht bei lokalen Änderungen oder ungepushten Commits ab), dann `install.sh --dry-run` und nur bei „keine Konflikte“ `install.sh`; `--check` zeigt nur, ob es etwas Neues gibt (Exit 10); geänderte `system/`, `packages/` → Hinweis, `--yes` führt `install.sh --system`/`--packages` gleich mit aus; Hinweise bei geänderter Hyprland-/Quickshell-Config |
+| `qs-check` | Quickshell-QML aus dem Repo prüfen, bevor es live geht: qmllint mit den installierten Quickshell-Typen und (mit `pyside6`) der Prüfstand – Start, Zustand „belebt“, alle Panels/IPC-Funktionen (`tests/qs_lint.py`, `tests/qs_sim.py`); `--schnell` nur Lint. Läuft automatisch in `qs-restart` und in `dotupdate`, wenn sich `quickshell/` geändert hat |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich); neuer Rechner: `backup anbinden` (vorhandenes Backup, Passwort wird geprüft), `backup zurueckholen [--probe]` holt die Pfade aus `~/.config/backup/restore.list` nach `~` (Vorhandenes und Dotfiles-Links bleiben) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -130,16 +131,17 @@ dotdrift                             # was fehlt im Repo / ist veraltet? (Pakete
 dotdrift pakete --write              # Paketlisten auf den Stand des Rechners bringen, dann git diff packages/
 dotdrift etc --write                 # in /etc geänderte Systemdateien ins Repo holen, dann git diff system/
 dotdrift dienste --write             # von Hand aktivierte Repo-Timer in system/UNITS eintragen
-qs-restart                           # Oberfläche neu starten (Log: ~/.logs/quickshell.log)
+qs-restart                           # Oberfläche neu starten, vorher qs-check --schnell (Log: ~/.logs/quickshell.log)
+qs-check                             # QML prüfen: Lint + Prüfstand (Fehler mit Datei:Zeile und auslösendem Schritt)
 ```
 
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
-Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wird der Teil übersprungen.
+Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):
 
@@ -149,6 +151,30 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `stow`), wi
   aufgerufene `~/.local/bin/…`-Dateien, die es nicht gibt, und unbekannte `hl.dsp`-Aktionen in Skripten/QML.
   Von Hand: `lua5.1 tests/hl_sim.lua hypr/.config/hypr hyprland.lua` (eine JSON-Zeile je Taste/Befehl/Fehler).
   Neue Hyprland-Funktionen in `hl_sim.lua` eintragen.
+- `tests/qs_lint.py` – qmllint über das ganze Quickshell-QML **mit den echten Quickshell-Typen**: vom Rechner
+  (`/usr/lib/qt6/qml/Quickshell`) oder aus dem gepinnten Arch-Paket (einmaliger Download nach
+  `~/.cache/dotfiles-qmllint`, sha256 geprüft). Baut die `qs.*`-Module nach (je Ordner eins, `pragma Singleton`) und
+  flickt Typdateien, an denen qmllint sonst scheitert. Fehler (Test rot): Syntax, kaputte Importe, unbekannte
+  Eigenschaften/Funktionen eigener Singletons und von Quickshell-Typen, unbekannte Namen (ReferenceError), falsche
+  Typen. Stil (unqualifizierter Zugriff, ungenutzte Importe …) nur mit `--alle`; bekannte Fehlalarme mit Begründung in
+  `KNOWN_FALSE`. `tests/test_qml_lint.py` prüft per Gegenprobe, dass eingebaute Tippfehler auffallen.
+  Braucht `qmllint` (`qt6-declarative`, sonst `pip install PySide6-Essentials`) und `zstd`; fehlt beides, übersprungen.
+- `tests/qs_sim.py` – startet die ganze Oberfläche (`shell.qml`) in einer echten QML-Engine (PySide6, ohne Bildschirm)
+  mit **Attrappen aller Quickshell-Typen**: `tests/qs_stubgen.py` erzeugt sie aus denselben Typdateien wie der Lint
+  (Eigenschaften, Signale, Methoden, Enums ohne Funktion), Typen mit Verhalten stehen in `tests/qs_sim/` (`Process`
+  startet nichts und meldet nur den Befehl, `FileView` liest echt, `Variants`/`ScriptModel` erzeugen Delegaten,
+  `*.mixin` ergänzt erzeugte Typen). Gemeldet werden Laufzeitfehler beim Start (TypeError, ReferenceError, falsche
+  Werte), fehlende Komponenten und eigene Funktionen/Eigenschaften, die ein finales Qt-Mitglied verdecken und deshalb
+  still ignoriert werden. `--klicken` ruft danach jede `IpcHandler`-Funktion auf wie `qs ipc call` (alle Panels und
+  Seiten auf und zu, Launcher-Suche, Kalender-Monat, Sperre …), `--zustand leer|belebt` setzt vorher einen Zustand
+  (`STATES`: fast leerer Akku, Musik, Bluetooth-Kopfhörer, Lautsprecher/Mikrofon, Fenster/Arbeitsflächen, Apps,
+  Tray, WLAN, eine Benachrichtigung – mit Gegenprobe, ob er ankommt). Jede gestartete `Process`/`execDetached`-Zeile
+  wird geprüft: Repo-Skripte müssen existieren, Programme in `packages/befehle.txt` stehen (auch zur Laufzeit
+  zusammengesetzte Befehle). Nebenwirkungsfreie Repo-Skripte (`RUN_SCRIPTS`: `keybinds.py`, `sysstat.sh`,
+  `slowstat.sh`) laufen wirklich, ihre Ausgabe geht an das QML (Exit ≠ 0 ist ein Fehler); alle anderen Befehle
+  startet die Attrappe nicht. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
+  Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 - `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,

@@ -1,0 +1,26 @@
+import Quickshell
+    property var command: []
+    property bool running: false
+    // Startet nichts – meldet nur, was gestartet würde. Ausnahme: nebenwirkungsfreie Repo-Skripte
+    // (tests/qs_sim.py RUN_SCRIPTS) laufen wirklich, ihre Ausgabe geht an stdout-Parser und exited().
+    // Wie Quickshell erst nach dem Aufbau starten (command kann nach running gesetzt werden).
+    onRunningChanged: if (running) Qt.callLater(() => { if (running) qsSimStart() })
+    function qsSimStart() {
+        QsSim.log("process", command)
+        if (typeof QsSimRunner === "undefined") return
+        const r = JSON.parse(QsSimRunner.run(command))
+        if (!r.ran) return
+        QsSim.log("ran", { command: command, code: r.code, err: r.err })
+        qsSimFeed(stdout, r.out)
+        running = false
+        exited(r.code, 0)
+    }
+    function qsSimFeed(parser, out) {
+        if (!parser) return
+        if (parser.qsSimType === "StdioCollector") { parser.text = out; parser.streamFinished() }
+        else if (parser.qsSimType === "SplitParser")
+            for (const l of out.split(parser.splitMarker || "\n")) if (l !== "") parser.read(l)
+    }
+    function exec(cmd) { if (cmd) command = cmd.command ?? cmd; running = true }
+    function startDetached() { QsSim.log("process", command) }
+    function write(data) { }
