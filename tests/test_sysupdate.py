@@ -202,5 +202,74 @@ class Lauf(Tmp):
         self.assertEqual(su.main(["--quatsch"]), 2)
 
 
+class Pacnew(Tmp):
+    """sysupdate pacnew mit sudo-Attrappe (führt nur aus) und Antworten per input()."""
+
+    def setUp(self):
+        super().setUp()
+        self.etc = self.tmp / "etc"
+        self.sys = self.tmp / "system"
+        self.write("system/MANIFEST", "pacman/pacman.conf  /etc/pacman.conf  -\n"
+                                      "ts/t.json  /etc/timeshift/t.json  einmal,vorlage\n")
+        self.write("system/pacman/pacman.conf", "repo\n")
+        self.write("etc/pacman.conf", "repo\n")
+        self.write("etc/pacman.conf.pacnew", "paket\n")
+        self.write("etc/locale.gen", "alt\n")
+        self.write("etc/locale.gen.pacnew", "neu\n")
+        self.write("etc/weg.conf.pacsave", "gesichert\n")
+        self.write("etc/timeshift/t.json.pacnew", "{}\n")
+        bin_ = self.tmp / "bin"
+        bin_.mkdir()
+        (bin_ / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
+        (bin_ / "sudo").chmod(0o755)
+        for p in [mock.patch.object(su, "ETC", self.etc), mock.patch.object(su, "SYSTEM", self.sys),
+                  mock.patch.dict(os.environ, {"PATH": f"{bin_}:/usr/bin:/bin"})]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_(self, answers, *args):
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch("builtins.input", side_effect=list(answers)):
+            rc = su.main(["pacnew", *args])
+        return rc, out.getvalue()
+
+    def test_klassifizierung(self):
+        m = su.read_manifest(self.sys / "MANIFEST")
+        self.assertEqual(m, {"/etc/pacman.conf": "pacman/pacman.conf"})     # „einmal“ gehört dem Rechner
+        e = su.classify(str(self.etc / "pacman.conf.pacnew"), self.etc, m)
+        self.assertEqual((e["kind"], e["repo"], e["target"]), ("pacnew", "pacman/pacman.conf", str(self.etc / "pacman.conf")))
+        self.assertIsNone(su.classify(str(self.etc / "weg.conf.pacsave"), self.etc, m)["repo"])
+
+    def test_liste(self):
+        rc, out = self.run_([], "--liste")
+        self.assertEqual(rc, 1)
+        self.assertIn("Repo: system/pacman/pacman.conf", out)
+        self.assertEqual(len(out.splitlines()), 4)
+
+    def test_abgleich(self):
+        # Reihenfolge: locale.gen (übernehmen), pacman.conf (ins Repo), timeshift (behalten), weg.conf (löschen)
+        rc, out = self.run_(["x", "ü", "n", "b", "l"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.etc / "locale.gen").read_text(), "neu\n")
+        self.assertEqual((self.etc / "locale.gen.vor-pacnew").read_text(), "alt\n")
+        self.assertEqual((self.sys / "pacman/pacman.conf").read_text(), "paket\n")
+        self.assertEqual((self.etc / "pacman.conf").read_text(), "repo\n")      # /etc erst mit install.sh --system
+        self.assertIn("-repo", out)
+        self.assertEqual(su.config_leftovers(self.etc), [])
+
+    def test_ueberspringen(self):
+        rc, out = self.run_(["s", "r", "s", "w"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.sys / "pacman/pacman.conf").read_text(), "repo\n")
+        self.assertEqual((self.etc / "weg.conf").read_text(), "gesichert\n")
+        self.assertEqual(su.config_leftovers(self.etc), [str(self.etc / "locale.gen.pacnew"),
+                                                         str(self.etc / "timeshift/t.json.pacnew")])
+
+    def test_keine(self):
+        for f in su.config_leftovers(self.etc):
+            os.remove(f)
+        self.assertEqual(self.run_([])[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

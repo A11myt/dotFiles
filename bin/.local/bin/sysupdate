@@ -7,12 +7,16 @@
   sysupdate --ja       nicht nachfragen (pacman/yay fragen trotzdem selbst)
   sysupdate --gelesen  angezeigte Arch-News mit „manual intervention“ als gelesen merken
   sysupdate --trotzdem trotz Blocker (✗) aktualisieren
+  sysupdate pacnew     .pacnew/.pacsave unter /etc einzeln abgleichen (Diff, übernehmen, behalten, zusammenführen);
+                       Dateien aus system/MANIFEST gegen die Repo-Version, damit das Repo die Quelle bleibt
+  sysupdate pacnew --liste  nur auflisten (Exit 1, wenn welche offen sind)
 
 Vorabprüfung: pacman-Sperre, Netzteil/Akku, freier Platz auf / und /boot, Arch-News seit dem letzten Update (✗ bei
 „manual intervention“, bis als gelesen gemerkt), Timeshift-Snapshot vor dem Update (timeshift-autosnap), noch offener
 Neustart. Danach: neue .pacnew/.pacsave-Dateien, Neustart nötig, fehlgeschlagene Dienste.
 Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json (liest dotdoctor).
 """
+import difflib
 import importlib.util
 import json
 import os
@@ -27,6 +31,7 @@ HOME = Path.home()
 SELF_REPO = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/sysupdate
 DOTFILES = SELF_REPO if (SELF_REPO / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
 SCRIPTS = DOTFILES / "quickshell/.config/quickshell/scripts"
+SYSTEM = DOTFILES / "system"
 STATE = HOME / ".local/state/sysupdate"
 # Systempfade als Konstanten, damit die Tests sie umbiegen können
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
@@ -205,6 +210,127 @@ def failed_units() -> list[str]:
     return out
 
 
+# ── .pacnew/.pacsave abgleichen ───────────────────────────────────────────────────────────────────────────
+
+def read_manifest(path: Path) -> dict[str, str]:
+    """Ziel unter /etc → Quelle in system/ (nur vom Repo verwaltete Dateien, nicht „einmal“)."""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        f = line.split(None, 3)
+        if len(f) < 3 or f[0].startswith("#") or "einmal" in f[2].split(","):
+            continue
+        out[f[1]] = f[0]
+    return out
+
+
+def classify(leftover: str, etc: Path, manifest: dict[str, str]) -> dict:
+    """Eine .pacnew/.pacsave: Zieldatei, Art und (falls vom Repo verwaltet) die Quelle in system/."""
+    kind = "pacnew" if leftover.endswith(".pacnew") else "pacsave"
+    target = leftover[: -len("." + kind)]
+    as_etc = "/etc/" + os.path.relpath(target, etc)            # MANIFEST nennt echte /etc-Pfade
+    return {"file": leftover, "target": target, "kind": kind, "repo": manifest.get(as_etc)}
+
+
+def as_root(cmd: list[str]) -> list[str]:
+    return cmd if os.geteuid() == 0 else ["sudo", *cmd]
+
+
+def read_any(path: str) -> str:
+    try:
+        return Path(path).read_text(errors="replace")
+    except PermissionError:
+        return subprocess.run(as_root(["cat", path]), capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+
+
+def unified(a_text: str, b_text: str, a: str, b: str) -> str:
+    return "".join(difflib.unified_diff(a_text.splitlines(True), b_text.splitlines(True), a, b))
+
+
+def choose(question: str, options: dict[str, str]) -> str:
+    keys = "  ".join(f"[{k}] {v}" for k, v in options.items())
+    while True:
+        try:
+            a = input(f"  {question} {keys}: ").strip().lower()[:1]
+        except EOFError:
+            return "s"
+        if a in options:
+            return a
+
+
+def handle(e: dict, system: Path) -> str:
+    """Eine Datei interaktiv abgleichen. Rückgabe: was passiert ist (für die Zusammenfassung)."""
+    f, t = e["file"], e["target"]
+    print(f"\n\033[1m{f}\033[0m" + (f"  (Repo: system/{e['repo']})" if e["repo"] else ""))
+    run = lambda cmd: subprocess.run(as_root(cmd)).returncode == 0        # noqa: E731
+    if e["kind"] == "pacsave":
+        exists = os.path.exists(t)
+        print(f"  Paket entfernt, Config gesichert.{' Ziel existiert wieder: ' + t if exists else ''}")
+        a = choose("Was tun?", {"l": "löschen", "w": "wiederherstellen", "s": "überspringen"} if not exists
+                   else {"l": "löschen", "s": "überspringen"})
+        if a == "l":
+            return "gelöscht" if run(["rm", "--", f]) else "Fehler"
+        if a == "w":
+            return "wiederhergestellt" if run(["mv", "--", f, t]) else "Fehler"
+        return "übersprungen"
+
+    new = read_any(f)
+    if e["repo"]:
+        src = system / e["repo"]
+        print(unified(src.read_text(errors="replace") if src.exists() else "", new, f"system/{e['repo']}", f) or "  (gleich)")
+        a = choose("Repo-Version bleibt oder Paketversion ins Repo holen?",
+                   {"r": "repo bleibt (.pacnew löschen)", "n": "neue Version ins Repo", "s": "überspringen"})
+        if a == "r":
+            return "Repo bleibt" if run(["rm", "--", f]) else "Fehler"
+        if a == "n":
+            src.write_text(new)
+            if not run(["rm", "--", f]):
+                return "Fehler"
+            return f"ins Repo geholt → git diff system/{e['repo']}, eigene Änderungen wieder einbauen, ./install.sh --system"
+        return "übersprungen"
+
+    print(unified(read_any(t), new, t, f) or "  (gleich)")
+    a = choose("Was tun?", {"ü": "übernehmen (alte Datei bleibt als .vor-pacnew)", "b": "behalten (.pacnew löschen)",
+                            "z": "zusammenführen", "s": "überspringen"})
+    if a == "ü":
+        ok = run(["cp", "-a", "--", t, t + ".vor-pacnew"]) and run(["mv", "--", f, t])
+        return f"übernommen (alt: {t}.vor-pacnew)" if ok else "Fehler"
+    if a == "b":
+        return "behalten" if run(["rm", "--", f]) else "Fehler"
+    if a == "z":
+        # sudoedit öffnet eine Kopie von t; der Editor bekommt die .pacnew links daneben
+        editor = os.environ.get("DIFFPROG", "nvim -d")
+        env = {**os.environ, "SUDO_EDITOR": f"{editor} {f}"}
+        cmd = ["sudoedit", t] if os.geteuid() != 0 else [*editor.split(), f, t]
+        if subprocess.run(cmd, env=env).returncode != 0:
+            return "Fehler"
+        if choose(".pacnew jetzt löschen?", {"j": "ja", "n": "nein"}) == "j":
+            return "zusammengeführt" if run(["rm", "--", f]) else "Fehler"
+        return "zusammengeführt (.pacnew bleibt)"
+    return "übersprungen"
+
+
+def pacnew_main(argv: list[str]) -> int:
+    if any(a not in ("--liste",) for a in argv):
+        print(f"sysupdate pacnew: unbekannte Option: {argv[0]}", file=sys.stderr)
+        return 2
+    manifest = read_manifest(SYSTEM / "MANIFEST")
+    entries = [classify(f, ETC, manifest) for f in config_leftovers(ETC)]
+    if not entries:
+        print("Keine .pacnew/.pacsave-Dateien.")
+        return 0
+    if "--liste" in argv:
+        for e in entries:
+            print(f"{e['file']}" + (f"  (Repo: system/{e['repo']})" if e["repo"] else ""))
+        return 1
+    done = [(e["file"], handle(e, SYSTEM)) for e in entries]
+    print("\n\033[1mZusammenfassung\033[0m")
+    for f, what in done:
+        print(f"  {f}: {what}")
+    return 1 if any(w == "Fehler" for _, w in done) else 0
+
+
 # ── Ausgabe ───────────────────────────────────────────────────────────────────────────────────────────────
 
 def show(title: str, findings: list[Finding]) -> None:
@@ -237,6 +363,8 @@ def update_commands() -> list[list[str]]:
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["pacnew"]:
+        return pacnew_main(argv[1:])
     known = {"--check", "--json", "--ja", "-y", "--gelesen", "--trotzdem", "-h", "--help"}
     bad = [a for a in argv if a not in known]
     if bad:
@@ -292,9 +420,10 @@ def main(argv: list[str]) -> int:
                               "Update durchgelaufen" if ok else f"Update fehlgeschlagen ({results[-1]['cmd']}: Exit {results[-1]['rc']})",
                               "" if ok else "Rückweg: docs/WIEDERHERSTELLUNG.md, Abschnitt 3 (Timeshift)")]
     if new_left:
-        report.append(("warn", f"{len(new_left)} neue .pacnew/.pacsave-Datei(en) – Config abgleichen", "\n".join(new_left)))
+        report.append(("warn", f"{len(new_left)} neue .pacnew/.pacsave-Datei(en) – abgleichen: sysupdate pacnew",
+                       "\n".join(new_left)))
     elif after:
-        report.append(("warn", f"{len(after)} ältere .pacnew/.pacsave-Datei(en) offen", "\n".join(after)))
+        report.append(("warn", f"{len(after)} ältere .pacnew/.pacsave-Datei(en) offen – sysupdate pacnew", "\n".join(after)))
     if pending:
         report.append(("warn", f"Neustart nötig ({pending})", ""))
     if failed:

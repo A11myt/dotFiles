@@ -82,6 +82,7 @@ base64                  coreutils
 basename                coreutils
 cat                     coreutils
 chmod                   coreutils
+cp                      coreutils
 cut                     coreutils
 date                    coreutils
 df                      coreutils
