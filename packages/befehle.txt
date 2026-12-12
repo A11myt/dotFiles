@@ -5,7 +5,7 @@
 # paket muss in pkglist.txt/aur.txt/flatpak.txt stehen, zu „base“ gehören (coreutils, grep, sed, systemd …)
 # oder über ein gelistetes Paket als Abhängigkeit kommen (dritte Spalte, z. B. python über python-dateutil).
 # tests/test_befehle.py prüft das und dass jeder Befehl, den Hyprland-Config, hypridle, Matugen-Hooks, QML und
-# Python-Skripte, Shell-Skripte (bin/, quickshell/scripts …) und systemd-User-Units aufrufen, hier steht (Liste der Fundstellen: python3 tests/befehle.py).
+# Python-Skripte, Shell-Skripte (bin/, quickshell/scripts …), systemd-User-Units und der Abnahme-Katalog (docs/abnahme.toml) aufrufen, hier steht (Liste der Fundstellen: python3 tests/befehle.py).
 # Eigene Werkzeuge aus bin/ stehen nicht hier, die verlinkt stow.
 
 # ── Hyprland und Oberfläche ──
@@ -74,6 +74,9 @@ python3                 python          python-dateutil
 fc-list                 fontconfig      alacritty
 gsettings               glib2           nautilus
 gtk-update-icon-cache   gtk3            blueman
+nft                     nftables
+docker                  docker
+zsh                     zsh
 
 # ── aus base ──
 bash                    bash

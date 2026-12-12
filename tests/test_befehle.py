@@ -53,6 +53,7 @@ class Befehle(unittest.TestCase):
         self.assertIn("cliphist", found)
         self.assertIn("restic", found)     # aus bin/backup (Shell-Skript)
         self.assertNotIn("log_info", found)   # Funktion aus dem eingebundenen log.sh
+        self.assertIn("docs/abnahme.toml:firewall-syntax", found["nft"])   # Abnahme-Katalog
         known = set(befehle.read_list())
         missing = [f"{c} (z. B. {sorted(w)[0]})" for c, w in sorted(found.items()) if c not in known]
         self.assertEqual(missing, [], "in packages/befehle.txt eintragen (befehl paket)")

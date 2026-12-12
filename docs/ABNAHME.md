@@ -70,8 +70,10 @@ Felder stehen oben in `abnahme.toml`. Faustregeln:
 - `dateien` so eng wie möglich, sonst ist nach jedem PR alles wieder offen.
 - Befehle laufen in bash im Repo-Ordner; zsh-Funktionen wie `qs-restart` mit `zsh -ic qs-restart`.
 
-`tests/test_abnahme.py` prüft den Katalog (Pflichtfelder, Typen, Regexe, doppelte ids, ob `dateien` existieren) –
-läuft in `./check.sh`.
+`tests/test_abnahme.py` prüft den Katalog (Pflichtfelder, Typen, Regexe, doppelte ids, ob `dateien` existieren),
+`tests/test_befehle.py` die aufgerufenen Programme: Jedes muss ein eigenes Werkzeug aus `bin/` sein oder in
+`packages/befehle.txt` stehen (Tippfehler und fehlende Pakete fallen so schon vor der Abnahme auf) – beides läuft in
+`./check.sh`.
 
 Stand: `~/.local/state/abnahme/stand.json`. Der Bericht landet bewusst nicht automatisch im Repo (öffentlich;
 `--ausgabe` hängt Befehlsausgaben an – vorher lesen).

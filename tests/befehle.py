@@ -9,6 +9,7 @@ Quellen (statisch, ohne das echte System):
   - Shell-Skripte (bin/, quickshell/scripts, matugen/wallpaper.sh …): ganzer Skripttext, ohne eigene und
     per source eingebundene Funktionen (log_info aus log.sh)
   - systemd-User-Units: Exec*=
+  - Abnahme-Katalog (docs/abnahme.toml): befehl
 Shell-Text wird grob zerlegt (shlex): erstes Wort nach ; && || | ( $( ` if/then/do …, Variablen-
 Zuweisungen und Wrapper (exec, setsid, nohup, env …) übersprungen, `alacritty … -e prog` und
 `bash -c '…'` werden verfolgt. Ergebnis: {befehl: {"quelle:zeile", …}}.
@@ -276,6 +277,14 @@ def from_systemd(out):
                 _add(out, shell_commands(m.group(1).replace("%h", "~")), f"{f.relative_to(ROOT)}:{n}")
 
 
+def from_abnahme(out):
+    """Befehle der Abnahme-Prüfungen (docs/abnahme.toml) – laufen auf dem echten Rechner."""
+    with open(ROOT / "docs/abnahme.toml", "rb") as fh:
+        for p in tomllib.load(fh).get("pruefung", []):
+            if p.get("befehl"):
+                _add(out, shell_commands(p["befehl"]), f"docs/abnahme.toml:{p['id']}")
+
+
 OWN = {p.name for p in (ROOT / "bin/.local/bin").iterdir()}
 
 
@@ -289,6 +298,7 @@ def collect() -> dict:
     from_python(out, python_files())
     from_shell(out, shell_files())
     from_systemd(out)
+    from_abnahme(out)
     return {c: w for c, w in out.items() if c not in OWN}
 
 
