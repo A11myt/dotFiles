@@ -623,7 +623,7 @@ class System(SysFake):
         self.answers["pacnew"] = (0, "/etc/pacman.conf.pacnew")
         self.answers["pacman -Qdtq"] = (0, "libfoo\nlibbar")
         dotdoctor.check_system(updates=False)
-        self.assertEqual(self.find(".pacnew-Dateien prüfen")["detail"], ["/etc/pacman.conf.pacnew"])
+        self.assertEqual(self.find(".pacnew-Dateien abgleichen")["detail"], ["/etc/pacman.conf.pacnew"])
         self.assertEqual(self.find("verwaiste Pakete")["msg"], "verwaiste Pakete: libfoo libbar")
 
     def test_pacman_fehler_sind_keine_waisen(self):
@@ -773,6 +773,53 @@ class Watch(unittest.TestCase):
             self.assertNotIn("keine Firewall", notes)              # systemctl-Attrappe: alles aktiv
             self.run_watch(home)
             self.assertEqual((home / "notify.log").read_text(), notes)
+
+
+class SysupdateFindings(unittest.TestCase):
+    """Abschnitt „Systemupdate“: Alter aus pacman.log, letzter sysupdate-Lauf aus last.json."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.state = Path(d.name)
+
+    def last(self, **kw):
+        (self.state / "last.json").write_text(json.dumps({"time": NOW - 2 * DAY, "duration": 600, **kw}))
+
+    def states(self, upgrade):
+        return [f[0] for f in dotdoctor.sysupdate_findings(self.state, upgrade, NOW)]
+
+    def test_kein_arch(self):
+        self.assertEqual(self.states(None), [])
+
+    def test_alter(self):
+        self.assertEqual(self.states(NOW - 3 * DAY), ["ok"])
+        self.assertEqual(self.states(NOW - 40 * DAY), ["warn"])
+        self.assertEqual(self.states(0), ["warn"])
+
+    def test_fehlgeschlagen_bis_spaeteres_update(self):
+        self.last(ok=False, steps=[{"cmd": "yay -Syu", "rc": 1}])
+        f = dotdoctor.sysupdate_findings(self.state, int(NOW - 2 * DAY), NOW)
+        self.assertEqual([x[0] for x in f], ["ok", "fail"])
+        self.assertIn("yay -Syu: Exit 1", f[1][1])
+        self.assertEqual(self.states(NOW - DAY), ["ok"])           # später lief ein Update durch
+
+    def test_erzwungen(self):
+        self.last(ok=True, forced=True)
+        self.assertEqual(self.states(NOW - 2 * DAY), ["ok", "warn"])
+
+    def test_kaputtes_json(self):
+        (self.state / "last.json").write_text("{")
+        self.assertEqual(self.states(NOW - DAY), ["ok"])
+
+    def test_pacman_log(self):
+        log = self.state / "pacman.log"
+        log.write_text("[2026-12-01T10:00:00+0100] [PACMAN] starting full system upgrade\n"
+                       "[2026-12-03T10:00:00+0100] [PACMAN] Running 'pacman -S foo'\n")
+        with mock.patch.object(dotdoctor, "PACMAN_LOG", log):
+            self.assertEqual(dotdoctor._last_upgrade(), int(dotdoctor.datetime.fromisoformat("2026-12-01T10:00:00+0100").timestamp()))
+        with mock.patch.object(dotdoctor, "PACMAN_LOG", self.state / "fehlt"):
+            self.assertIsNone(dotdoctor._last_upgrade())
 
 
 class Programs(unittest.TestCase):
