@@ -77,9 +77,9 @@ case $rc in
 esac
 
 # ── Quickshell-Prüfstand: shell.qml mit Attrappen starten (PySide6) ─
-out=$(python3 tests/qs_sim.py 2>&1); rc=$?
+out=$(python3 tests/qs_sim.py --zustand belebt --klicken 2>&1); rc=$?
 case $rc in
-    0) ok "QML-Prüfstand: Oberfläche startet ohne Laufzeitfehler" ;;
+    0) ok "QML-Prüfstand: Start, Zustand belebt, alle Panels/IPC-Funktionen ohne Laufzeitfehler" ;;
     2) skip "QML-Prüfstand: ${out##*$'\n'}" ;;
     *) grep '"t": "error"' <<<"$out"; bad "QML-Prüfstand (Details: python3 tests/qs_sim.py)" ;;
 esac

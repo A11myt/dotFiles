@@ -1,0 +1,1 @@
+    Component.onCompleted: QsSim.servers.push(this)

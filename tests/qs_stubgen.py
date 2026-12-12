@@ -91,10 +91,14 @@ BASIC = {
 INTS = {"int", "uint", "qint8", "quint8", "qint16", "quint16", "qint32", "quint32", "qint64", "quint64",
         "qlonglong", "qulonglong", "long", "ulong", "short", "ushort", "uchar", "char", "qsizetype"}
 RESERVED = {"default", "property", "signal", "function", "enum", "readonly", "required", "alias", "var",
-            "objectName", "parent", "data", "children", "resources", "state", "states", "transitions",
+            "objectName", "data",
             "import", "pragma", "on", "as", "in", "if", "else", "for", "while", "do", "return", "new",
             "delete", "typeof", "this", "null", "true", "false", "switch", "case", "break", "continue",
-            "class", "const", "let", "with", "try", "catch", "finally", "throw", "void", "instanceof"}
+            "class", "const", "let", "with", "try", "catch", "finally", "throw", "void", "instanceof",
+            # in QML verbotene (künftig reservierte) JS-Wörter
+            "abstract", "boolean", "byte", "char", "double", "final", "float", "goto", "int", "long", "native",
+            "short", "synchronized", "throws", "transient", "volatile", "export", "extends", "super",
+            "implements", "interface", "package", "private", "protected", "public", "static", "yield", "debugger"}
 ITEM_BASES = {"QQuickItem"}
 
 
@@ -177,7 +181,7 @@ def prop_decl(reg: Registry, p: dict, singleton: bool, item_base: bool, module: 
     if t in BASIC:
         qt, dv = BASIC[t]
         return f"property {qt} {name}: {dv}"
-    if t in INTS or "::" in t or t.endswith("Enum") or t.endswith("Flags"):
+    if t in INTS or (not p.get("isPointer") and t not in reg.by_cpp and ("::" in t or t.endswith(("Enum", "Flags")))):
         return f"property int {name}: 0"
     target = reg.by_cpp.get(t)
     if _is_model(reg, t):
@@ -196,7 +200,7 @@ def prop_decl(reg: Registry, p: dict, singleton: bool, item_base: bool, module: 
     return f"property var {name}: null"
 
 
-ITEM_PROPS = {"x", "y", "z", "width", "height", "visible", "enabled", "opacity", "focus", "clip", "scale",
+ITEM_PROPS = {"parent", "children", "resources", "state", "states", "transitions", "x", "y", "z", "width", "height", "visible", "enabled", "opacity", "focus", "clip", "scale",
               "rotation", "anchors", "implicitWidth", "implicitHeight", "antialiasing", "smooth", "layer",
               "childrenRect", "activeFocus", "baselineOffset", "transform", "transformOrigin", "palette"}
 

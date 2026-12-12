@@ -34,8 +34,8 @@ def available() -> str | None:
 WHY = available()
 
 
-def sim(src: Path | None = None) -> list[dict]:
-    args = [sys.executable, str(SIM), "--ms", "800"] + (["--src", str(src)] if src else [])
+def sim(src: Path | None = None, *extra: str) -> list[dict]:
+    args = [sys.executable, str(SIM), "--ms", "800", *extra] + (["--src", str(src)] if src else [])
     r = subprocess.run(args, capture_output=True, text=True, timeout=180)
     if r.returncode not in (0, 1):
         raise AssertionError(f"qs_sim.py abgebrochen ({r.returncode}): {r.stderr[-2000:]}")
@@ -43,7 +43,30 @@ def sim(src: Path | None = None) -> list[dict]:
 
 
 def fmt(evs: list) -> str:
-    return "\n".join(f"{e['file']}:{e['line']}: {e['msg']}" for e in evs)
+    return "\n".join(f"{e['file']}:{e['line']}: {e['msg']}" + (f"  [Schritt: {e['step']}]" if e.get("step") else "")
+                     for e in evs)
+
+
+class CommandProblemsTest(unittest.TestCase):
+    """Prüfung der gestarteten Befehle – ohne Qt, mit erfundenen Ereignissen."""
+    def test_detects_missing_scripts_and_programs(self):
+        import qs_sim
+        ev = lambda *argv: {"t": "process", "data": list(argv), "step": "x"}  # noqa: E731
+        bad = qs_sim.command_problems([
+            ev("/tmp/a/tree/qs/scripts/gibtsnicht.sh"),
+            ev("python3", "-I", "/tmp/a/tree/qs/scripts/fehlt.py"),
+            ev("/tmp/a/home/.local/bin/wallthemes", "state"),
+            ev("bash", "-c", "unbekanntes-tool --x && hyprctl reload"),
+            ev("hyprctl", "dispatch", "x"),
+            ev(),
+        ])
+        text = "\n".join(bad)
+        self.assertIn("scripts/gibtsnicht.sh fehlt", text)
+        self.assertIn("scripts/fehlt.py fehlt", text)
+        self.assertIn("unbekanntes-tool: nicht in packages/befehle.txt", text)
+        self.assertIn("Process ohne Befehl", text)
+        self.assertNotIn("wallthemes", text)
+        self.assertNotIn("hyprctl: nicht", text)
 
 
 @unittest.skipIf(WHY, WHY or "")
@@ -62,6 +85,17 @@ class QsSimTest(unittest.TestCase):
                                  "\n".join(f.read_text() for f in qs_lint.QS.rglob("*.qml")), re.S))
         got = sorted(e["data"] for e in self.events if e["t"] == "ipc")
         self.assertEqual(got, want)
+
+    def test_click_through_states(self):
+        """Jeder Zustand, danach alle IpcHandler-Funktionen (Panels/Seiten auf und zu): keine Laufzeitfehler,
+        alle gestarteten Befehle bekannt, und die Gegenprobe im Zustand („prüfen“) besteht."""
+        for state in ("leer", "belebt"):
+            with self.subTest(zustand=state):
+                events = sim(None, "--zustand", state, "--klicken")
+                errors = [e for e in events if e["t"] == "error"]
+                self.assertEqual(errors, [], f"Zustand {state}:\n" + fmt(errors))
+                done = [e for e in events if e["t"] == "done"]
+                self.assertTrue(done and done[0]["data"] > 50, "Durchklicken nicht bis zum Ende gelaufen")
 
     def test_detects_runtime_errors(self):
         """Gegenprobe: eingebaute Laufzeitfehler müssen gemeldet werden."""

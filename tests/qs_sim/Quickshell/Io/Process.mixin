@@ -2,7 +2,8 @@ import Quickshell
     property var command: []
     property bool running: false
     // Startet nichts – meldet nur, was gestartet würde
-    onRunningChanged: if (running) QsSim.log("process", command)
+    // wie Quickshell: erst nach dem Aufbau starten (command kann nach running gesetzt werden)
+    onRunningChanged: if (running) Qt.callLater(() => { if (running) QsSim.log("process", command) })
     function exec(cmd) { if (cmd) command = cmd.command ?? cmd; running = true }
     function startDetached() { QsSim.log("process", command) }
     function write(data) { }

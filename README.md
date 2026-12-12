@@ -163,8 +163,14 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   startet nichts und meldet nur den Befehl, `FileView` liest echt, `Variants`/`ScriptModel` erzeugen Delegaten,
   `*.mixin` ergänzt erzeugte Typen). Gemeldet werden Laufzeitfehler beim Start (TypeError, ReferenceError, falsche
   Werte), fehlende Komponenten und eigene Funktionen/Eigenschaften, die ein finales Qt-Mitglied verdecken und deshalb
-  still ignoriert werden. `tests/test_qs_sim.py` prüft zusätzlich, dass alle `IpcHandler` entstanden sind, und
-  macht die Gegenprobe. Von Hand: `python3 tests/qs_sim.py` (eine JSON-Zeile je Meldung/gestartetem Befehl).
+  still ignoriert werden. `--klicken` ruft danach jede `IpcHandler`-Funktion auf wie `qs ipc call` (alle Panels und
+  Seiten auf und zu, Launcher-Suche, Kalender-Monat, Sperre …), `--zustand leer|belebt` setzt vorher einen Zustand
+  (`STATES`: fast leerer Akku, Musik, Bluetooth-Kopfhörer, Lautsprecher/Mikrofon, Fenster/Arbeitsflächen, Apps,
+  Tray, WLAN, eine Benachrichtigung – mit Gegenprobe, ob er ankommt). Jede gestartete `Process`/`execDetached`-Zeile
+  wird geprüft: Repo-Skripte müssen existieren, Programme in `packages/befehle.txt` stehen (auch zur Laufzeit
+  zusammengesetzte Befehle). `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
+  Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 - `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,
