@@ -9,7 +9,7 @@
                        SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
-  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagene Dienste, fehlende Programme,
+  dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
                        Firewall aus, Sicherheitslücken mit Update (arch-audit) und (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
                        Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
@@ -46,6 +46,9 @@ PROC = Path("/proc")
 MODULES = Path("/usr/lib/modules")
 ACPI_IRQS = Path("/sys/firmware/acpi/interrupts")
 POWER_SUPPLY = Path("/sys/class/power_supply")
+PACMAN_LOG = Path("/var/log/pacman.log")
+SYSUPDATE_STATE = HOME / ".local/state/sysupdate"
+UPGRADE_WARN_DAYS = 30
 
 C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m✗\033[0m"}
 failures = 0
@@ -395,7 +398,7 @@ def check_system(updates: bool) -> None:
     check_failed_units()
 
     rc, out = sh("find /etc -name '*.pacnew' 2>/dev/null")
-    report("warn" if out else "ok", "keine .pacnew-Dateien" if not out else ".pacnew-Dateien prüfen", out)
+    report("warn" if out else "ok", "keine .pacnew-Dateien" if not out else ".pacnew-Dateien abgleichen: sysupdate pacnew", out)
 
     rc, out = sh("pacman -Qdtq")
     out = out if rc == 0 else ""      # rc 1 = keine Waisen; sonst wäre die Fehlermeldung die „Paketliste“
@@ -481,6 +484,58 @@ def check_backup() -> None:
     section("Backup")
     for state, msg, detail in backup_findings(
             HOME, time.time(), lambda t: sh(f"systemctl --user is-active --quiet {t}")[0] == 0):
+        report(state, msg, detail)
+
+
+def sysupdate_findings(state: Path, last_upgrade: int | None, now: float) -> list[tuple[str, str, str]]:
+    """Alter des letzten Systemupdates (pacman.log) und Ergebnis des letzten sysupdate-Laufs.
+
+    last_upgrade: Unix-Zeit des letzten `pacman -Syu`, 0 = keins im Log, None = kein pacman.log (kein Arch).
+    """
+    if last_upgrade is None:
+        return []
+    out = []
+    if not last_upgrade:
+        out.append(("warn", "kein Systemupdate in pacman.log gefunden → sysupdate", ""))
+    else:
+        age = now - last_upgrade
+        out.append(("warn" if age >= UPGRADE_WARN_DAYS * 86400 else "ok",
+                    f"letztes Systemupdate vor {_days(age)}" + (" – Arch verträgt lange Pausen schlecht → sysupdate"
+                                                                if age >= UPGRADE_WARN_DAYS * 86400 else ""), ""))
+    try:
+        last = json.loads((state / "last.json").read_text())
+    except (OSError, ValueError):
+        return out
+    if not isinstance(last, dict) or "ok" not in last:
+        return out
+    end = float(last.get("time", 0)) + float(last.get("duration", 0))
+    if not last["ok"] and last_upgrade <= end:            # kein späteres Update hat es repariert
+        step = (last.get("steps") or [{}])[-1]
+        out.append(("fail", f"letzter sysupdate-Lauf vor {_days(now - float(last.get('time', 0)))} fehlgeschlagen"
+                            f" ({step.get('cmd', '?')}: Exit {step.get('rc', '?')})",
+                    "Was lief: sysupdate verlauf · einzelnes Paket zurück: sysupdate zurueck <paket>\n"
+                    "erneut versuchen: sysupdate"))
+    elif last["ok"] and last.get("forced"):
+        out.append(("warn", "letzter sysupdate-Lauf trotz Blocker (--trotzdem) – sysupdate --check zeigt, was offen ist", ""))
+    return out
+
+
+def _last_upgrade() -> int | None:
+    if not PACMAN_LOG.exists():
+        return None
+    for line in reversed(PACMAN_LOG.read_text(errors="replace").splitlines()):
+        if "starting full system upgrade" in line:
+            m = re.match(r"\[([^\]]+)\]", line)
+            try:
+                return int(datetime.fromisoformat(m.group(1)).timestamp()) if m else 0
+            except ValueError:
+                return 0
+    return 0
+
+
+def check_sysupdate() -> None:
+    section("Systemupdate")
+    for state, msg, detail in sysupdate_findings(SYSUPDATE_STATE, _last_upgrade(), time.time()):
         report(state, msg, detail)
 
 
@@ -1102,6 +1157,7 @@ def watch() -> int:
     global JSON
     JSON = True   # report() schreibt nichts aus
     check_backup()
+    check_sysupdate()
     section("Dienste")
     check_failed_units()
     check_programs()
@@ -1196,6 +1252,7 @@ def main() -> int:
     check_toolkits()
     check_dotfiles()
     check_system("--updates" in sys.argv)
+    check_sysupdate()
     check_backup()
     check_security()
     check_drift()

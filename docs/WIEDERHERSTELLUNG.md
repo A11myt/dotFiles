@@ -10,8 +10,12 @@ Drei Fälle, vom harmlosesten zum schlimmsten:
 | Was ist passiert? | Abschnitt |
 |---|---|
 | Login-Bildschirm kommt nicht / Schlüsselbund bleibt gesperrt / Leiste fehlt | [4. Login-Probleme](#4-login-probleme-greetd-schlüsselbund-hyprland) |
-| System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) |
+| System nach einem Update kaputt, `~` aber in Ordnung | [3. Timeshift-Rollback](#3-system-zurückrollen-timeshift) (ein einzelnes Paket: `sysupdate zurueck`) |
 | Platte tot / Laptop neu | [1. Neuinstallation](#1-neuinstallation-von-null) (`bootstrap.sh`, holt auch die Daten zurück) |
+
+**Vorsorge bei jedem Update:** `sysupdate` statt `yay -Syu` (Klick auf die Update-Anzeige der Leiste) – stoppt bei
+Arch-News mit „manual intervention“, Akku unter 30 % ohne Netzteil, vollem `/` oder `/boot` und laufendem pacman,
+und zeigt danach liegen gebliebene `.pacnew` (`sysupdate pacnew`) und einen nötigen Neustart.
 
 **Vorsorge, solange der alte Rechner noch läuft:** `dotdrift` zeigt, was nur auf dem Rechner existiert und nach
 einem Neuaufbau fehlen würde (nachinstallierte Pakete, in `/etc` geänderte Dateien, von Hand aktivierte Timer,
@@ -138,6 +142,14 @@ also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines 
 Timeshift sichert nur das System (rsync-Modus, `~` ist ausgenommen); `timeshift-autosnap` legt vor jedem
 pacman-Update einen Stand an.
 
+- **Nur ein Paket ist schuld** (System startet, Programm X kaputt seit dem Update) – kleiner als ein Rollback:
+  ```bash
+  sysupdate verlauf              # letzte Transaktionen: wann, welcher Befehl, welches Paket von → nach
+  sysupdate zurueck mesa         # Version vor dem letzten Upgrade aus /var/cache/pacman/pkg installieren
+  sysupdate zurueck              # alle Upgrades der letzten Transaktion zurücksetzen (fragt vorher)
+  ```
+  Fehlt die alte Version im Cache, nennt `sysupdate zurueck` die Adresse im Arch Linux Archive. Danach das Paket in
+  `/etc/pacman.conf` unter `IgnorePkg` eintragen, bis der Fehler behoben ist (sonst hebt es das nächste Update wieder).
 - **System startet noch** (Konsole reicht, Strg+Alt+F2):
   ```bash
   sudo timeshift --list
@@ -146,7 +158,7 @@ pacman-Update einen Stand an.
 - **System startet nicht mehr**: Arch-Live-USB booten, Netz verbinden, `pacman -Sy timeshift` (im Live-System, liegt
   im RAM), dann `timeshift --restore` und beim Fragen nach dem Ziel die Root-Partition wählen. Alternativ:
   vom Live-USB `arch-chroot` und das kaputte Paket mit `pacman -U /var/cache/pacman/pkg/<alte-version>` zurücksetzen.
-- Danach: `dotdoctor` (Kernel ≙ installiertes Paket? .pacnew-Dateien?).
+- Danach: `dotdoctor` (Kernel ≙ installiertes Paket? .pacnew-Dateien? → `sysupdate pacnew`).
 
 ## 4. Login-Probleme (greetd, Schlüsselbund, Hyprland)
 
