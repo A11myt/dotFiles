@@ -1,0 +1,10 @@
+[Unit]
+Description=Abnahme: unbedenkliche Prüfungen aus docs/abnahme.toml neu laufen lassen (ohne Frage, sudo, Änderung)
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+# Exit 1 = mindestens eine Prüfung fehlgeschlagen – das meldet die dotdoctor-Wache (nur neue), kein Dienstfehler
+ExecStart=%h/.local/bin/abnahme lauf --ja --alle
+SuccessExitStatus=1
+Nice=19

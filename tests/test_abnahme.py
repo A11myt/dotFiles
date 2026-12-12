@@ -168,6 +168,16 @@ class Lauf(Repo):
         self.assertEqual(zeile()["status"], "ok")
 
 
+class Kurz(unittest.TestCase):
+    def test_kurz(self):
+        z = [{"id": f"v{i}", "status": "veraltet"} for i in range(5)] + [{"id": "f", "status": "fehler"},
+                                                                         {"id": "o", "status": "offen"}]
+        self.assertEqual(ab.kurz(z, True),
+                         "Abnahme: 5 wieder offen (v0, v1, v2, v3, …); 1 fehlgeschlagen (f) → abnahme lauf")
+        self.assertEqual(ab.kurz(z, False), "")
+        self.assertEqual(ab.kurz([{"id": "o", "status": "offen"}], True), "")
+
+
 class Bericht(Repo):
     def test_bericht(self):
         kat = Lauf.KAT

@@ -12,6 +12,7 @@ eine Frage an den Menschen. `abnahme lauf` geht sie der Reihe nach durch und mer
        --alle             auch schon bestandene Prüfungen
        --ja               nicht nachfragen: nur Prüfungen ohne Frage, ohne sudo und ohne Änderung am System
   abnahme zeige <id>      Prüfung mit Befehl, Kriterien und letztem Ergebnis (inkl. Ausgabe)
+  abnahme kurz            eine Zeile, falls Prüfungen fehlgeschlagen oder wieder offen sind (für dotupdate), sonst nichts
   abnahme setze <id> ok|fehler|offen [notiz]   Ergebnis von Hand setzen (z. B. nach einer Prüfung ohne Befehl)
   abnahme bericht [--ausgabe]   Markdown-Bericht zum Einfügen in PR/Dashboard (mit TODO-ERLEDIGT-Zeilen);
                           --ausgabe hängt die letzten Ausgabezeilen fehlgeschlagener Prüfungen an (vorher lesen:
@@ -357,6 +358,18 @@ def bericht(katalog: list[dict], stand: dict, repo: Path, mit_ausgabe: bool = Fa
     return "\n".join(out) + "\n"
 
 
+def kurz(zeilen: list[dict], begonnen: bool) -> str:
+    """Eine Zeile für dotupdate: was ist fehlgeschlagen/durch Änderungen wieder offen? Leer, wenn nichts."""
+    if not begonnen:
+        return ""
+    teile = []
+    for st, wort in (("veraltet", "wieder offen"), ("fehler", "fehlgeschlagen")):
+        ids = [z["id"] for z in zeilen if z["status"] == st]
+        if ids:
+            teile.append(f"{len(ids)} {wort} ({', '.join(ids[:4])}{', …' if len(ids) > 4 else ''})")
+    return ("Abnahme: " + "; ".join(teile) + " → abnahme lauf") if teile else ""
+
+
 def zeige(p: dict, eintrag: dict | None, echo=print) -> None:
     echo(f"{p['name']}  [{p['id']}]  Bereich: {p['bereich']}" + (f"  Todo: {p['todo']}" if p.get("todo") else ""))
     if p.get("hinweis"):
@@ -399,6 +412,11 @@ def main(argv: list[str]) -> int:
         return 1 if any(z["status"] == "fehler" for z in zeilen) else 0
     if cmd == "lauf":
         return lauf(katalog, stand, DOTFILES, args, "--alle" in flags, "--ja" in flags)
+    if cmd == "kurz":
+        zeile = kurz(uebersicht(katalog, stand, DOTFILES), STATE.exists())
+        if zeile:
+            print(zeile)
+        return 0
     if cmd == "bericht":
         sys.stdout.write(bericht(katalog, stand, DOTFILES, "--ausgabe" in flags))
         return 0

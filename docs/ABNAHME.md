@@ -39,6 +39,16 @@ Das Ergebnis wird mit dem Repo-Stand (`git rev-parse HEAD`) gespeichert. `↻ ve
 
 Ein Stand, den git nicht kennt (anderer Klon), gilt nicht als veraltet.
 
+## Automatisch
+
+- `abnahme-auto.timer` (User-Timer, aktiviert `install.sh --system` über `system/UNITS`) lässt einmal pro Woche
+  `abnahme lauf --ja --alle` laufen: alle Prüfungen ohne Frage, sudo und Änderung, auch bestandene – so fällt auf,
+  wenn sich der Rechner seit der Abnahme verändert hat (Paket entfernt, Link kaputt …).
+- `dotdoctor` zeigt im Abschnitt „Abnahme“ Fehlschläge, wieder offene und noch offene Prüfungen (`--abnahme`: nur
+  dieser Abschnitt); die Wache (`dotdoctor --notify`) meldet **neue Fehlschläge** per Benachrichtigung.
+- `dotupdate` sagt nach dem Update in einer Zeile, welche Prüfungen durch die neuen Commits wieder offen sind
+  (`abnahme kurz`).
+
 ## Fehlschlag – und jetzt?
 
 `abnahme zeige <id>` zeigt Befehl, Kriterien, Notiz und die letzten 40 Ausgabezeilen. Zwei Möglichkeiten:
