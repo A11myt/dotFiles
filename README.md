@@ -165,7 +165,10 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   flickt Typdateien, an denen qmllint sonst scheitert. Fehler (Test rot): Syntax, kaputte Importe, unbekannte
   Eigenschaften/Funktionen eigener Singletons und von Quickshell-Typen, unbekannte Namen (ReferenceError), falsche
   Typen. Stil (unqualifizierter Zugriff, ungenutzte Importe …) nur mit `--alle`; bekannte Fehlalarme mit Begründung in
-  `KNOWN_FALSE`. `tests/test_qml_lint.py` prüft per Gegenprobe, dass eingebaute Tippfehler auffallen.
+  `KNOWN_FALSE`. Außerdem Fehler: JavaScript, das Qts Engine nicht kennt (`UNSUPPORTED_JS`: `flatMap`, `flat`, `at`,
+  `replaceAll`, `findLast`, `toSorted`, `Object.fromEntries`, benannte RegExp-Gruppen …) – qmllint schweigt dazu,
+  zur Laufzeit gibt es einen TypeError (Zeile mit `qs-js-ok` ausnehmen). `tests/test_qml_lint.py` prüft per
+  Gegenprobe, dass eingebaute Tippfehler auffallen, und gleicht die Liste mit der Engine von PySide6 ab.
   Braucht `qmllint` (`qt6-declarative`, sonst `pip install PySide6-Essentials`) und `zstd`; fehlt beides, übersprungen.
 - `tests/qs_sim.py` – startet die ganze Oberfläche (`shell.qml`) in einer echten QML-Engine (PySide6, ohne Bildschirm)
   mit **Attrappen aller Quickshell-Typen**: `tests/qs_stubgen.py` erzeugt sie aus denselben Typdateien wie der Lint
@@ -180,7 +183,16 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   wird geprüft: Repo-Skripte müssen existieren, Programme in `packages/befehle.txt` stehen (auch zur Laufzeit
   zusammengesetzte Befehle). Nebenwirkungsfreie Repo-Skripte (`RUN_SCRIPTS`: `keybinds.py`, `sysstat.sh`,
   `slowstat.sh`) laufen wirklich, ihre Ausgabe geht an das QML (Exit ≠ 0 ist ein Fehler); alle anderen Befehle
-  startet die Attrappe nicht. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  startet die Attrappe nicht. Im Zustand „belebt“ bekommen Befehle mit **Beispielausgabe** (`tests/qs_ausgaben.toml`:
+  Wetter, Vorhersage, Updates, Wallpaper, wallhaven, Zwischenablage, Soundkarten, Nachrichten, Termine, Mail, Twitch,
+  Gesundheit, `wallthemes`/`fontgen`/`nightlight state`; der Schritt „Konten“ richtet dafür ein Postfach und
+  Twitch-Kanäle ein) diese als stdout bzw. als Datei (`datei`, z. B. `health.json` – beobachtende FileViews merken es); danach wird geprüft, ob sie im QML angekommen ist
+  (`pruefe`-Ausdruck oder: eine Eigenschaft hat genau den JSON-Wert) – die Auswertungen schlucken Fehler sonst per
+  `try/catch`. `--zustand kaputt --ausgaben leer|unsinn|fehler` lässt dieselben Befehle falsch antworten: keine
+  Laufzeitfehler, und wo das Beispiel `kaputt` angibt, muss das Widget den Fehler zeigen. `tests/test_qs_ausgaben.py`
+  hält die Beispiele ehrlich: `news.py`, `ical_events.py`, `mail.py`, `wallhaven.py` und `wallthemes`/`fontgen`/
+  `nightlight state` laufen ohne Netz (Feeds/Kalender als Dateien, wallhaven-Attrappe), ihre Ausgabe muss dieselben
+  Felder und Typen haben wie das Beispiel. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`

@@ -102,6 +102,23 @@ class QsSimTest(unittest.TestCase):
                                 "keybinds.py ist im Prüfstand nicht gelaufen")
                 done = [e for e in events if e["t"] == "done"]
                 self.assertTrue(done and done[0]["data"] > 50, "Durchklicken nicht bis zum Ende gelaufen")
+                if state == "belebt":
+                    # Beispielausgaben (tests/qs_ausgaben.toml): jede wird abgerufen und kommt im QML an
+                    unused = [e["data"] for e in events if e["t"] == "unused"]
+                    self.assertEqual(unused, [[]], "Beispielausgaben, die kein Befehl abgerufen hat "
+                                                   "(befehl-Regex veraltet?)")
+                    fed = {e["data"] for e in events if e["t"] == "sample"}
+                    self.assertGreaterEqual(len(fed), 15, f"zu wenige Beispielausgaben angekommen: {sorted(fed)}")
+
+    def test_broken_outputs(self):
+        """Zustand „kaputt“: jeder Befehl mit Beispiel antwortet leer, mit Unsinn oder scheitert (Exit 1) –
+        keine Laufzeitfehler, und wo `kaputt` steht, zeigt das Widget den Fehler statt Daten."""
+        for art in ("leer", "unsinn", "fehler"):
+            with self.subTest(ausgaben=art):
+                events = sim(None, "--zustand", "kaputt", "--ausgaben", art, "--klicken")
+                errors = [e for e in events if e["t"] == "error"]
+                self.assertEqual(errors, [], f"Antworten {art}:\n" + fmt(errors))
+                self.assertEqual([e["data"] for e in events if e["t"] == "unused"], [[]])
 
     def test_detects_runtime_errors(self):
         """Gegenprobe: eingebaute Laufzeitfehler müssen gemeldet werden."""
@@ -121,6 +138,22 @@ class QsSimTest(unittest.TestCase):
         self.assertIn("gibtsNicht is not defined", msgs)
         self.assertIn("Cannot read property 'wert' of undefined", msgs)
         self.assertIn("Final member focus", msgs)
+
+    def test_detects_broken_output_handling(self):
+        """Gegenprobe Beispielausgaben: liest das QML ein Feld falsch (Fehler wird per try/catch verschluckt)
+        oder nutzt JS, das Qts Engine nicht kennt (flatMap), muss das im Zustand „belebt“ auffallen."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "qs"
+            shutil.copytree(qs_lint.QS, src, symlinks=True)
+            w = src / "bar/Weather.qml"
+            w.write_text(w.read_text().replace("p.txt = d.text", "p.txt = d.temp"))
+            c = src / "panels/Clipboard.qml"
+            text = c.read_text()
+            self.assertIn("[].concat(...imgs.map(", text)
+            c.write_text(text.replace("[].concat(...imgs.map(i => [i.line, i.image]))", "imgs.flatMap(i => [i.line, i.image])"))
+            msgs = fmt([e for e in sim(src, "--zustand", "belebt", "--klicken") if e["t"] == "error"])
+        self.assertIn("Beispielausgabe [wetter]", msgs)
+        self.assertIn("flatMap", msgs)
 
 
 if __name__ == "__main__":

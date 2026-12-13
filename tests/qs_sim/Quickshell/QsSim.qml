@@ -13,6 +13,9 @@ QtObject {
     // unbekannte Eigenschaften sind ein Fehler (sonst prüft der Zustand nicht, was er vorgibt)
     // (Qt.createQmlObject mit dem Singleton als Eltern stürzt ab – daher createComponent + Liste gegen GC)
     property var made: []
+    // FileViews mit watchChanges: touched(pfad) meldet ihnen fileChanged(), wie Quickshell bei einer Änderung
+    property var watchers: []
+    function touched(path) { for (const fv of watchers) if (fv.watchChanges && fv.path === path) fv.fileChanged() }
     function make(mod, type, props) {
         const c = Qt.createComponent(mod, type)
         if (c.status !== Component.Ready) throw new Error(mod + "/" + type + ": " + c.errorString())

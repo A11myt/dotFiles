@@ -6,7 +6,10 @@ Quickshell-Typen (`Hyprland.refreshToplevelz`), unbekannte Eigenschaften in Komp
 (Paket qt6-declarative bzw. `pip install PySide6-Essentials`) oder die Quickshell-Typen weder
 installiert noch ladbar sind.
 """
+import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +57,52 @@ class ModuleTreeTest(unittest.TestCase):
             self.assertIn("typeinfo _Ipc/ipc.qmltypes", text)
             self.assertNotIn("import Quickshell.Hyprland._Ipc", text)
             self.assertIn("depends Quickshell", text)
+
+
+class UnsupportedJsTest(unittest.TestCase):
+    """JavaScript, das Qts Engine nicht kennt (qs_lint.UNSUPPORTED_JS) – ohne qmllint prüfbar."""
+    def test_repo_qml_is_clean(self):
+        found = qs_lint.js_findings()
+        self.assertEqual(found, [], "JS, das Qts Engine nicht kennt:\n" + fmt(found))
+
+    def test_detects_and_ignores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "A.qml").write_text(
+                "Item {\n"
+                "    property var x: list.flatMap(i => [i, i])\n"
+                "    function f(s) { return s.replaceAll(\"a\", \"b\").at(-1) }\n"
+                "    readonly property var rx: /(?<jahr>\\d{4})/\n"
+                "    // im Kommentar: a.flatMap(x) ist egal\n"
+                "    property var y: list.map(f)   // ohne flat(\n"
+                "    property string sh: \"echo $(x.flat(1))\"   // qs-js-ok: Bash im String\n"
+                "}\n")
+            (src / "b.js").write_text("const o = Object.fromEntries(e)\n")
+            found = qs_lint.js_findings(src)
+        got = sorted((f["file"].split("/")[-1], f["line"], f["msg"].split(" gibt")[0]) for f in found)
+        self.assertEqual(got, [("A.qml", 2, "Array.prototype.flatMap"), ("A.qml", 3, "Array.prototype.at"),
+                               ("A.qml", 3, "String.prototype.replaceAll"), ("A.qml", 4, "benannte RegExp-Gruppen"),
+                               ("b.js", 1, "Object.fromEntries")])
+        self.assertTrue(all(f["error"] for f in found))
+
+    @unittest.skipIf(subprocess.run([sys.executable, "-c", "from PySide6 import QtQml"],
+                                    capture_output=True).returncode, "PySide6 fehlt")
+    def test_list_matches_engine(self):
+        """Die Liste stimmt mit Qts Engine überein: alles darin fehlt wirklich. Kennt eine neuere Qt-Version
+        etwas davon, schlägt der Test fehl – dann den Eintrag streichen (falls auch Quickshell auf dem
+        Rechner damit läuft)."""
+        names = [n for n, _, _ in qs_lint.UNSUPPORTED_JS if n != "benannte RegExp-Gruppen"]
+        code = ("import json, sys\nfrom PySide6.QtCore import QCoreApplication\napp = QCoreApplication([])\n"
+                "from PySide6.QtQml import QJSEngine\ne = QJSEngine()\n"
+                "names = json.loads(sys.argv[1])\n"
+                "print(json.dumps({'version': __import__('PySide6.QtCore').QtCore.qVersion(),"
+                " 'known': [n for n in names if e.evaluate('typeof ' + n).toString() != 'undefined'],"
+                " 'groups': e.evaluate('String(/(?<n>a)/.exec(\"a\").groups)').toString()}))\n")
+        r = subprocess.run([sys.executable, "-c", code, json.dumps(names)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-1000:])
+        res = json.loads(r.stdout)
+        self.assertEqual(res["known"], [], f"Qt {res['version']} kennt inzwischen: {res['known']}")
+        self.assertEqual(res["groups"], "undefined", f"Qt {res['version']} kennt benannte RegExp-Gruppen")
 
 
 @unittest.skipUnless(TYPES, WHY)

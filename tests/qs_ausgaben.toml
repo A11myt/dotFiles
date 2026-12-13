@@ -1,0 +1,146 @@
+# Beispielausgaben für den Quickshell-Prüfstand (tests/qs_sim.py, Zustand „belebt“).
+#
+# Die Process-Attrappe startet keine Programme. Passt ein Befehl auf `befehl` (Regex, gesucht in der mit
+# Leerzeichen zusammengefügten Befehlszeile), bekommt der Process stattdessen `ausgabe` als stdout und
+# `code` als Exit-Code – so läuft auch die Auswertung im QML (JSON.parse, Zeilen zerlegen, Felder lesen).
+#
+# Danach wird geprüft, ob die Ausgabe angekommen ist, am Objekt, in dem der Process steht (`o`):
+#   pruefe = "<JS-Ausdruck mit o>"   muss wahr sein (z. B. o.txt === "…")
+#   ohne pruefe, Ausgabe ist JSON:   eine Eigenschaft von o muss danach genau diesen Wert haben
+#   kaputt = "<JS-Ausdruck mit o>"   gilt nach einer falschen Antwort (Zustand „kaputt“: leer, Unsinn, Exit 1),
+#                                    z. B. Fehleranzeige statt alter Daten; ohne: nur keine Laufzeitfehler
+#   datei = "<pfad>"                 die Ausgabe wird (auch) in diese Datei geschrieben, wie es das Skript tut;
+#                                    FileViews mit watchChanges auf diesen Pfad melden fileChanged()
+# Viele Auswertungen schlucken Fehler per try/catch – ohne diese Prüfung fiele ein kaputtes Format nicht auf.
+#
+# Die Ausgaben sollen dem echten Format der Skripte entsprechen (Quelle steht jeweils dabei). @HOME@ wird zum
+# Wegwerf-$HOME des Prüfstands; dort genannte .jpg/.png legt er als kleine Platzhalterbilder an.
+
+[wetter]
+# scripts/weather.sh → bar/Weather.qml
+befehl = 'scripts/weather\.sh$'
+ausgabe = '{"text":"󰖙  12C","tooltip":"Open-Meteo code 0 day"}'
+pruefe = 'o.txt === "󰖙  12C" && o.tip === "Open-Meteo code 0 day"'
+kaputt = 'o.txt === "?"'
+
+[vorhersage]
+# scripts/forecast.sh (Open-Meteo-Antwort unverändert) → panels/Sidebar.qml (wx)
+befehl = 'scripts/forecast\.sh$'
+ausgabe = '''
+{"latitude":49.66,"longitude":9.0,"timezone":"Europe/Berlin",
+ "current":{"time":"2026-12-13T08:00","temperature_2m":3.4,"apparent_temperature":0.1,"weather_code":61,"is_day":1,
+            "wind_speed_10m":14.2,"relative_humidity_2m":88},
+ "hourly":{"time":["2026-12-13T08:00","2026-12-13T09:00","2026-12-13T10:00"],"temperature_2m":[3.4,3.9,4.6],
+           "weather_code":[61,3,0],"precipitation_probability":[80,40,5],"is_day":[1,1,1]},
+ "daily":{"time":["2026-12-13","2026-12-14"],"weather_code":[61,71],"temperature_2m_max":[5.1,1.2],
+          "temperature_2m_min":[0.4,-3.0],"precipitation_probability_max":[85,60],
+          "sunrise":["2026-12-13T08:08","2026-12-14T08:09"],"sunset":["2026-12-13T16:24","2026-12-14T16:24"]}}
+'''
+
+[updates]
+# bash -c 'checkupdates; yay -Qua; uname/pacman -Q linux; sysupdate --check --json' → bar/Updates.qml
+befehl = 'checkupdates --nocolor'
+ausgabe = '''
+__REPO__
+linux 6.12.1.arch1-1 -> 6.12.2.arch1-1
+firefox 133.0-1 -> 133.0.3-1
+__REPO_EXIT:0
+__AUR__
+spotify 1:1.2.50-1 -> 1:1.2.52-1
+__KERNEL:6.12.1-arch1-1 6.12.2.arch1-1
+__SYSUPDATE__
+{"results":[{"section":"Systemupdate","state":"warn","msg":"Akku unter 30 %"}]}
+'''
+pruefe = '''o.status === "ok" && o.pkgs.length === 3 && o.pkgs[0].name === "linux" && o.pkgs[0].important
+           && o.pkgs.some(p => p.aur) && o.reboot !== "" && o.hints.length === 1 && o.blockers.length === 0'''
+kaputt = 'o.status === "error" && o.pkgs.length === 0'
+
+[wallpaper]
+# scripts/wallpapers.sh (CURRENT-Zeile, dann Bild<TAB>Vorschau) → panels/Launcher.qml
+befehl = 'scripts/wallpapers\.sh$'
+ausgabe = """
+CURRENT\t@HOME@/Bilder/Wallpaper/wald.jpg
+@HOME@/Bilder/Wallpaper/wald.jpg\t@HOME@/.cache/wallpaper-picker/thumbs/wald.png
+@HOME@/Bilder/Wallpaper/meer.png\t@HOME@/.cache/wallpaper-picker/thumbs/meer.png
+"""
+pruefe = 'o.walls.length === 2 && o.walls[1].name === "meer" && o.currentWall.endsWith("wald.jpg")'
+
+[wallhaven]
+# scripts/wallhaven.py search → panels/Launcher.qml (Online-Suche)
+befehl = 'scripts/wallhaven\.py search'
+ausgabe = '''{"items":[{"id":"abc123","thumb":"https://th.wallhaven.cc/small/ab/abc123.jpg","full":"https://w.wallhaven.cc/full/ab/wallhaven-abc123.jpg","res":"2560x1440","size":812345},{"id":"def456","thumb":"https://th.wallhaven.cc/small/de/def456.jpg","full":"https://w.wallhaven.cc/full/de/wallhaven-def456.png","res":"1920x1080","size":402311}],"page":1,"lastPage":4}'''
+pruefe = 'o.online.length === 2 && o.onlineLast === 4 && o.onlineError === ""'
+kaputt = 'o.onlineError !== "" && o.online.length === 0'
+
+[zwischenablage]
+# cliphist list (id<TAB>Text) → panels/Clipboard.qml
+befehl = '^cliphist list$'
+ausgabe = """
+12\tHallo Welt
+11\t[[ binary data 20 KiB png 800x600 ]]
+"""
+pruefe = 'o.items.length === 2 && o.items[0].text === "Hallo Welt" && o.items[1].text === "Bild 800 × 600" && o.items[1].image !== ""'
+
+[soundkarten]
+# pactl -f json list cards → panels/quick/AudioPage.qml (Profile)
+befehl = '^pactl -f json list cards$'
+ausgabe = '''
+[{"name":"alsa_card.pci-0000_00_1f.3","properties":{"device.description":"Eingebautes Audio"},
+  "active_profile":"output:analog-stereo+input:analog-stereo",
+  "profiles":{"off":{"description":"Aus","priority":0,"available":true},
+              "output:analog-stereo+input:analog-stereo":{"description":"Analog Stereo Duplex","priority":6565,"available":true},
+              "output:hdmi-stereo+input:analog-stereo":{"description":"Digital Stereo (HDMI) Ausgabe + Analog Stereo Eingabe","priority":5965,"available":true}}},
+ {"name":"bluez_card.00_11_22_33_44_55","properties":{"device.description":"Kopfhörer"},"active_profile":"a2dp-sink",
+  "profiles":{"off":{"description":"Aus","priority":0,"available":true},
+              "a2dp-sink":{"description":"High Fidelity Playback (A2DP Sink, codec SBC)","priority":40,"available":true},
+              "headset-head-unit":{"description":"Headset Head Unit (HSP/HFP)","priority":30,"available":true}}}]
+'''
+pruefe = '''o.cards.length === 2 && o.cards[0].profiles.map(p => p.label).join() === "Lautsprecher / Klinke,HDMI"
+           && o.cards[1].bt && o.cards[1].profiles[0].label === "Hi-Fi · A2DP Sink, codec SBC"'''
+
+[nachrichten]
+# scripts/news.py → panels/Sidebar.qml (news)
+befehl = 'scripts/news\.py '
+ausgabe = '''[{"title":"Neuer Kernel veröffentlicht","link":"https://www.heise.de/news/1","source":"heise","time":1797120000},{"title":"Feed nicht erreichbar: URLError","link":"","source":"tagesschau","time":0,"error":true}]'''
+
+[termine]
+# scripts/ical_events.py → services/Calendars.qml
+befehl = 'scripts/ical_events\.py '
+ausgabe = '''{"events":[{"title":"Zahnarzt","start":1797152400,"end":1797156000,"allDay":false,"location":"Praxis","cal":"Privat"},{"title":"Urlaub","start":1797289200,"end":1797548400,"allDay":true,"location":"","cal":"Obsidian","path":"@HOME@/Vault/Termine/Urlaub.md","rel":"Termine/Urlaub.md"}],"errors":[{"cal":"Arbeit","error":"URLError"}],"time":1797120000}'''
+pruefe = 'o.events.length === 2 && o.events[1].allDay && o.errors.length === 1'
+
+[farben]
+# ~/.local/bin/wallthemes state → panels/QuickSettings.qml (theme), panels/Settings.qml (wt)
+befehl = 'bin/wallthemes state$'
+ausgabe = '''{"image":"@HOME@/Bilder/Wallpaper/wald.jpg","scheme":"tonal-spot","schemes":["tonal-spot","content","expressive","fidelity","fruit-salad","monochrome","neutral","rainbow"],"mode":"dark","source":"dominant","sources":["dominant","1","2","3"],"contrast":0.0,"auto":true,"sunrise":"08:08","sunset":"16:24","pick":null,"colors":["#4a6b3c","#a3b18a","#344e41"]}'''
+
+[schrift]
+# ~/.local/bin/fontgen state → panels/Settings.qml (fg)
+befehl = 'bin/fontgen state$'
+ausgabe = '''{"profile":"standard","profiles":[{"name":"standard","ui":"Inter","mono":"JetBrainsMono Nerd Font","accent":"Inter","ui_size":10.5,"mono_size":10.5,"installed":true},{"name":"lesbar","ui":"Atkinson Hyperlegible","mono":"Iosevka Nerd Font","accent":"Atkinson Hyperlegible","ui_size":11.5,"mono_size":11,"installed":false}]}'''
+pruefe = 'o.fg.profiles.length === 2 && o.fontProfile !== null && o.fontProfile.name === "standard"'
+
+[nachtlicht]
+# ~/.local/bin/nightlight state → panels/QuickSettings.qml (night), panels/Settings.qml (nl)
+befehl = 'bin/nightlight state$'
+ausgabe = '''{"temp":4000,"active":true,"mode":"auto","enabled":true,"night_temp":4000,"from":"15:54","to":"08:08","installed":true}'''
+
+# ── Konten (Zustand „belebt“, Schritt „Konten“: ein Postfach, zwei Twitch-Kanäle) ──
+
+[mail]
+# scripts/mail.py <mail.json> → services/Accounts.qml (mail), bar/MailPill.qml
+befehl = 'scripts/mail\.py '
+ausgabe = '''{"key":"[]","time":1797120000,"accounts":[{"name":"Privat","user":"nutzer@example.org","web":"https://mail.example.org","unread":2,"mails":[{"from":"Anna","subject":"Grillen am Samstag?","date":1797116400},{"from":"Bahn","subject":"Ihre Fahrkarte","date":1797112800}]},{"name":"Arbeit","user":"n@firma.example","web":"","unread":0,"mails":[],"error":"kein Passwort im Schlüsselbund"}],"unread":2}'''
+
+[twitch]
+# scripts/twitch.py <kanäle> → services/Accounts.qml (twitch, liveCount)
+befehl = 'scripts/twitch\.py '
+ausgabe = '''{"key":"kanal1,kanal2","channels":[{"login":"kanal1","live":true,"title":"Speedrun","game":"Celeste","viewers":1234,"since":"2026-12-13T07:00:00Z"},{"login":"kanal2","live":false,"title":"","game":"","viewers":0,"since":""}],"source":"helix"}'''
+pruefe = 'o.twitch.source === "helix" && o.liveCount === 1'
+
+[gesundheit]
+# scripts/health.py schreibt ~/.cache/quickshell/health.json, panels/Sidebar.qml liest sie per FileView
+befehl = 'scripts/health\.py$'
+datei = '@HOME@/.cache/quickshell/health.json'
+ausgabe = '''{"time":1797120000,"doctor":[{"section":"Backup","state":"ok","msg":"letztes Backup vor 3 h"},{"section":"Sicherheit","state":"warn","msg":"2 Pakete mit bekannten Lücken"},{"section":"Dienste","state":"fail","msg":"backup.service fehlgeschlagen","detail":["restic: Netz nicht erreichbar"]}],"updates":{"time":1797118000,"pkgs":[],"reboot":""},"lastUpgrade":1796900000,"archNews":[]}'''
+pruefe = 'o.healthState === "fail" && o.problems.length === 2'

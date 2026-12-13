@@ -38,7 +38,7 @@ DropPanel {
                 const imgs = root.items.slice(0, 20).filter(i => i.image)
                 if (imgs.length)
                     Quickshell.execDetached(["bash", "-c", `mkdir -p "$1"; shift; while [ $# -gt 0 ]; do [ -s "$2" ] || printf '%s' "$1" | cliphist decode > "$2"; shift 2; done`,
-                                             "_", root.cache, ...imgs.flatMap(i => [i.line, i.image])])
+                                             "_", root.cache, ...[].concat(...imgs.map(i => [i.line, i.image]))])   // kein flatMap: fehlt in Qts JS-Engine
             }
         }
     }
