@@ -1231,18 +1231,68 @@ class Abschnitte(unittest.TestCase):
         dotdoctor.section("Test")
         with mock.patch.object(dotdoctor, "SH_TIMEOUT", 0.3):
             t = time.monotonic()
-            rc, out = dotdoctor.sh("sleep 5")
+            rc, out = dotdoctor.sh("sleep 5 | cat")       # Pipe: auch das Kind von bash muss weg
         self.assertLess(time.monotonic() - t, 3)
         self.assertEqual((rc, out), (dotdoctor.TIMEOUT_RC, ""))
         self.assertEqual(dotdoctor.RESULTS[-1]["state"], "warn")
         self.assertIn("Befehl hängt", dotdoctor.RESULTS[-1]["msg"])
 
+    def langsam(self, dauer: dict[str, float]):
+        """Abschnitte, die unterschiedlich lange brauchen und zwischendurch melden (verschränkt in Threads)."""
+        def make(name, sek):
+            def fn(_opts):
+                dotdoctor.section(name.title())
+                dotdoctor.report("ok", f"{name} vorher")
+                time.sleep(sek)
+                dotdoctor.report("warn" if name == "b" else "ok", f"{name} nachher", "Detail")
+            return fn
+        dotdoctor.ABSCHNITTE = {n: (make(n, s), "fail") for n, s in dauer.items()}
+
+    def test_parallel_schneller_und_in_fester_reihenfolge(self):
+        self.addCleanup(setattr, dotdoctor, "PARALLEL", dotdoctor.PARALLEL)
+        dotdoctor.PARALLEL = True
+        self.langsam({"a": 0.6, "b": 0.1, "c": 0.4, "d": 0.0})      # a wird zuletzt fertig
+        t = time.monotonic()
+        n = dotdoctor.run_all(False)
+        self.assertLess(time.monotonic() - t, 1.0)                    # seriell: 1,1 s
+        self.assertEqual(n, 1)
+        self.assertEqual([(r["section"], r["abschnitt"], r["msg"]) for r in dotdoctor.RESULTS],
+                         [(n.title(), n, f"{n} {w}") for n in "abcd" for w in ("vorher", "nachher")])
+        self.assertEqual([z["id"] for z in dotdoctor.ZEITEN], list("abcd"))
+        self.assertGreaterEqual(dotdoctor.ZEITEN[0]["dauer_ms"], 550)
+        self.assertLess(dotdoctor.DAUER_MS, 1000)
+
+    def test_parallel_und_seriell_gleiche_ausgabe(self):
+        import contextlib
+        import io
+        self.addCleanup(setattr, dotdoctor, "PARALLEL", dotdoctor.PARALLEL)
+        dotdoctor.JSON = False
+        out = {}
+        for parallel in (True, False):
+            dotdoctor.RESULTS.clear(), dotdoctor.ZEITEN.clear()
+            dotdoctor.PARALLEL = parallel
+            self.langsam({"a": 0.2, "b": 0.0, "c": 0.1})
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                dotdoctor.run_all(False)
+            out[parallel] = (buf.getvalue(), list(dotdoctor.RESULTS))
+        self.assertEqual(out[True], out[False])
+        self.assertIn("\033[1mB\033[0m\n  \033[32m✓\033[0m b vorher", out[True][0])
+
+    def test_abschnitt_aendert_globale_listen_erst_beim_zusammenfuehren(self):
+        self.fake(a=([("fail", "kaputt")], "fail"))
+        buf = dotdoctor.run_section("a", {})
+        self.assertEqual((dotdoctor.RESULTS, dotdoctor.failures), ([], 0))
+        self.assertEqual(dotdoctor._merge(buf), 1)
+        self.assertEqual((len(dotdoctor.RESULTS), dotdoctor.failures), (1, 1))
+
     def test_zeiten_text(self):
         text = dotdoctor.zeiten_text([{"id": "a", "dauer_ms": 100, "befunde": 0},
-                                      {"id": "b", "dauer_ms": 2500, "befunde": 1}])
+                                      {"id": "b", "dauer_ms": 2500, "befunde": 1}], 2510)
         zeilen = text.splitlines()
         self.assertIn("b", zeilen[1])                  # langsamster zuerst
-        self.assertIn("2.60 s  gesamt", zeilen[-1])
+        self.assertIn("2.60 s  Summe", zeilen[-2])
+        self.assertIn("2.51 s  gesamt", zeilen[-1])
 
     def test_cli_nur_und_liste(self):
         dd = str(_env.ROOT / "bin/.local/bin/dotdoctor")

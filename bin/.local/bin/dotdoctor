@@ -5,7 +5,8 @@
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe; "abschnitte" = Laufzeit je Abschnitt
   dotdoctor --nur a,b  nur diese Abschnitte (Kurznamen, eindeutiger Anfang reicht: --nur sich,back); --liste zeigt sie
                        samt Exit-Regel. --sicherheit, --hardware, --programme, --abnahme, --neuaufbau = --nur <abschnitt>
-  dotdoctor --zeiten   am Ende die Laufzeit je Abschnitt (langsamste zuerst)
+  dotdoctor --zeiten   am Ende die Laufzeit je Abschnitt (langsamste zuerst), Summe und echte Gesamtzeit
+  dotdoctor --seriell  Abschnitte nacheinander statt parallel (Fehlersuche; Ausgabe ist in beiden Fällen gleich)
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
   dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
@@ -38,11 +39,14 @@ import re
 import shlex
 import socket
 import shutil
+import signal
 import subprocess
 import json
 import sys
 import time
+import threading
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -73,7 +77,9 @@ failures = 0
 JSON = "--json" in sys.argv
 RESULTS: list[dict] = []
 SECTION = ""
-SECTION_ID = ""          # Kurzname des laufenden Abschnitts aus ABSCHNITTE (JSON: "abschnitt")
+# Läuft ein Abschnitt über run_section (auch in einem eigenen Thread), sammeln report()/section() in _CTX.buf statt in
+# die globalen RESULTS/stdout – run_all fügt die Puffer in fester Reihenfolge zusammen (Ausgabe wie seriell).
+_CTX = threading.local()
 
 
 # ── Aktionen: welcher Befehl behebt welchen Befund? ─────────────────────────
@@ -190,25 +196,34 @@ def aktion_fuer(section_name: str, msg: str, detail: str = "") -> str | None:
 
 def report(state: str, msg: str, detail: str = "") -> None:
     global failures
-    failures += state == "fail"
-    r = {"section": SECTION, "state": state, "msg": msg, "detail": detail.strip().splitlines()[:8]}
-    if SECTION_ID:
-        r["abschnitt"] = SECTION_ID
-    aid = aktion_fuer(SECTION, msg, detail) if state != "ok" else None
+    buf = getattr(_CTX, "buf", None)
+    sec, sid = (buf["section"], buf["id"]) if buf is not None else (SECTION, "")
+    r = {"section": sec, "state": state, "msg": msg, "detail": detail.strip().splitlines()[:8]}
+    if sid:
+        r["abschnitt"] = sid
+    aid = aktion_fuer(sec, msg, detail) if state != "ok" else None
     if aid:
         r["aktion"] = {k: v for k, v in aktion(aid).items() if k != "befehl"}
-    RESULTS.append(r)
-    if JSON:
-        return
-    print(f"  {C[state]} {msg}")
-    for line in detail.strip().splitlines()[:8]:
-        print(f"      {line}")
+    lines = [f"  {C[state]} {msg}", *(f"      {line}" for line in r["detail"])]
     if aid:
-        print(f"      \033[2m↳ beheben: dotdoctor --beheben {aid}\033[0m")
+        lines.append(f"      \033[2m↳ beheben: dotdoctor --beheben {aid}\033[0m")
+    if buf is not None:
+        buf["results"].append(r)
+        buf["lines"] += lines
+        return
+    failures += state == "fail"
+    RESULTS.append(r)
+    if not JSON:
+        print("\n".join(lines))
 
 
 def section(name: str) -> None:
     global SECTION
+    buf = getattr(_CTX, "buf", None)
+    if buf is not None:
+        buf["section"] = name
+        buf["lines"].append(f"\n\033[1m{name}\033[0m")
+        return
     SECTION = name
     if not JSON:
         print(f"\n\033[1m{name}\033[0m")
@@ -223,12 +238,20 @@ TIMEOUT_RC = 124         # wie timeout(1)
 def sh(cmd: str) -> tuple[int, str]:
     """Befehl per bash; nach SH_TIMEOUT Sekunden abgebrochen (Exit 124 + ⚠ „Befehl hängt“ im laufenden Abschnitt)."""
     limit = SH_TIMEOUT_NETZ if cmd.startswith(NETZ_BEFEHLE) else SH_TIMEOUT
+    # eigene Prozessgruppe: beim Abbruch auch die Kinder einer Pipe beenden (sonst laufen sie verwaist weiter)
+    p = subprocess.Popen(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
     try:
-        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=limit)
+        out, err = p.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
         report("warn", f"Befehl hängt (nach {limit} s abgebrochen): {cmd}")
         return TIMEOUT_RC, ""
-    return r.returncode, (r.stdout + r.stderr).strip()
+    return p.returncode, (out + err).strip()
 
 
 def expand(p: str) -> Path:
@@ -1701,32 +1724,59 @@ ABSCHNITTE: dict[str, tuple] = {
 # Frühere Einzelflags (--sicherheit …) = --nur <abschnitt>
 EINZELFLAGS = ("neuaufbau", "sicherheit", "abnahme", "hardware", "programme")
 ZEITEN: list[dict] = []        # je gelaufenem Abschnitt {"id", "dauer_ms", "befunde"} (JSON: "abschnitte")
+DAUER_MS = 0                   # Wanduhr des letzten run_all (parallel: ≈ langsamster Abschnitt)
 
 
-def run_section(aid: str, opts: dict) -> int:
-    """Einen Abschnitt laufen lassen und Laufzeit merken. Rückgabe: Zahl der ⚠/✗ dieses Abschnitts.
-    Ein Absturz der Prüffunktion wird zum ✗ im Abschnitt statt dotdoctor abzubrechen."""
-    global SECTION, SECTION_ID
+PARALLEL = "--seriell" not in sys.argv     # --seriell: Abschnitte nacheinander (Fehlersuche, Zeiten ohne Konkurrenz)
+
+
+def run_section(aid: str, opts: dict) -> dict:
+    """Einen Abschnitt in einem eigenen Ergebnis-Puffer laufen lassen (threadsicher, verändert keine globalen Listen).
+    Ein Absturz der Prüffunktion wird zum ✗ im Abschnitt, statt die übrigen zu verhindern."""
     fn, _ = ABSCHNITTE[aid]
-    start, n0 = time.monotonic(), len(RESULTS)
-    SECTION, SECTION_ID = "", aid
+    buf = {"id": aid, "section": "", "results": [], "lines": []}
+    _CTX.buf = buf
+    start = time.monotonic()
     try:
         fn(opts)
     except Exception as e:  # noqa: BLE001 – ein kaputter Check darf die anderen nicht verhindern
-        if not SECTION:
+        if not buf["section"]:
             section(aid)
         report("fail", f"Prüfung „{aid}“ abgestürzt: {type(e).__name__}: {e}")
     finally:
-        SECTION_ID = ""
-    befunde = sum(r["state"] != "ok" for r in RESULTS[n0:])
-    ZEITEN.append({"id": aid, "dauer_ms": round((time.monotonic() - start) * 1000), "befunde": befunde})
+        _CTX.buf = None
+    buf["dauer_ms"] = round((time.monotonic() - start) * 1000)
+    return buf
+
+
+def _merge(buf: dict) -> int:
+    """Puffer eines Abschnitts übernehmen (Ergebnisse, Ausgabe, Laufzeit). Rückgabe: Zahl der ⚠/✗."""
+    global failures, SECTION
+    RESULTS.extend(buf["results"])
+    failures += sum(r["state"] == "fail" for r in buf["results"])
+    SECTION = buf["section"] or SECTION
+    if not JSON and buf["lines"]:
+        print("\n".join(buf["lines"]), flush=True)
+    befunde = sum(r["state"] != "ok" for r in buf["results"])
+    ZEITEN.append({"id": buf["id"], "dauer_ms": buf["dauer_ms"], "befunde": befunde})
     return befunde
 
 
 def run_all(updates: bool, nur: list[str] | None = None) -> int:
-    """Alle (oder die genannten) Abschnitte. Rückgabe: Zahl der ⚠/✗."""
+    """Alle (oder die genannten) Abschnitte – parallel, Ausgabe in der Reihenfolge von ABSCHNITTE, sobald alle
+    vorherigen fertig sind. Rückgabe: Zahl der ⚠/✗."""
+    global DAUER_MS
     opts = {"updates": updates}
-    return sum(run_section(aid, opts) for aid in ABSCHNITTE if nur is None or aid in nur)
+    ids = [aid for aid in ABSCHNITTE if nur is None or aid in nur]
+    start = time.monotonic()
+    if not PARALLEL or len(ids) < 2:
+        n = sum(_merge(run_section(aid, opts)) for aid in ids)
+    else:
+        with ThreadPoolExecutor(max_workers=len(ids), thread_name_prefix="dotdoctor") as ex:
+            futures = [ex.submit(run_section, aid, opts) for aid in ids]
+            n = sum(_merge(f.result()) for f in futures)
+    DAUER_MS = round((time.monotonic() - start) * 1000)
+    return n
 
 
 def parse_nur(arg: str | None) -> list[str]:
@@ -1755,16 +1805,17 @@ def exit_code(nur: list[str] | None) -> int:
     return rc
 
 
-def zeiten_text(zeiten: list[dict]) -> str:
-    """Laufzeiten, langsamste zuerst (--zeiten)."""
+def zeiten_text(zeiten: list[dict], wanduhr_ms: int) -> str:
+    """Laufzeiten, langsamste zuerst (--zeiten); parallel ist die Gesamtzeit kleiner als die Summe."""
     total = sum(z["dauer_ms"] for z in zeiten)
     rows = [f"  {z['dauer_ms'] / 1000:6.2f} s  {z['id']}" for z in sorted(zeiten, key=lambda z: -z["dauer_ms"])]
-    return "\n".join(["\033[1mLaufzeit je Abschnitt\033[0m", *rows, f"  {total / 1000:6.2f} s  gesamt"])
+    return "\n".join(["\033[1mLaufzeit je Abschnitt\033[0m", *rows, f"  {total / 1000:6.2f} s  Summe",
+                      f"  {wanduhr_ms / 1000:6.2f} s  gesamt" + ("" if PARALLEL else " (--seriell)")])
 
 
 def json_out(**extra) -> None:
-    print(json.dumps({"time": int(time.time()), "results": RESULTS, "abschnitte": ZEITEN, **extra},
-                     ensure_ascii=False))
+    print(json.dumps({"time": int(time.time()), "dauer_ms": DAUER_MS, "results": RESULTS, "abschnitte": ZEITEN,
+                      **extra}, ensure_ascii=False))
 
 
 # ── Wochenbericht (--bericht, dotdoctor-bericht.timer) ─────────────────────
@@ -2034,7 +2085,7 @@ def main() -> int:
         if nur == ["neuaufbau"] and not RESULTS:
             print("Kein Neuaufbau offen.")
         if "--zeiten" in sys.argv:
-            print("\n" + zeiten_text(ZEITEN))
+            print("\n" + zeiten_text(ZEITEN, DAUER_MS))
         print()
     return exit_code(nur)
 
