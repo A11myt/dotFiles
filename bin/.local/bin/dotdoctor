@@ -8,9 +8,12 @@
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
                        SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
+  dotdoctor --hardware  nur den Abschnitt Hardware (hwprofil: Treiber/Microcode aus packages/hw/ installiert, Grafik
+                       ohne Treiber, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert)
   dotdoctor --abnahme  nur den Abschnitt Abnahme (Prüfungen aus docs/abnahme.toml: offen, fehlgeschlagen, veraltet)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
+                       Hardware (fehlende Treiber, Umzug auf neue Hardware),
                        Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
                        Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
@@ -1200,6 +1203,91 @@ def check_programs() -> int:
     return sum(f[0] != "ok" for f in found)
 
 
+# ── Hardware (hwprofil, packages/hw/) ──────────────────────────────────────
+HWPROFIL_STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "hwprofil/profil.json"
+VAAPI_DIR = Path("/usr/lib/dri")
+VAAPI = {"intel": "iHD", "amd": "radeonsi", "nvidia": "nvidia"}    # wie hypr/envvars.lua
+
+
+def _hwprofil():
+    """Modul hwprofil (liegt neben dotdoctor) – None, wenn es fehlt."""
+    import importlib.machinery
+    import importlib.util
+    path = Path(__file__).resolve().parent / "hwprofil"
+    if not path.exists():
+        return None
+    loader = importlib.machinery.SourceFileLoader("hwprofil", str(path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("hwprofil", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def hardware_findings(prof: dict, saved: dict | None, installed: set[str] | None, hw_lists: dict[str, list[str]],
+                      vaapi_dir: Path = VAAPI_DIR) -> list[tuple[str, str, str]]:
+    """Befunde zur Hardware. prof: hwprofil.detect(); saved: zuletzt gespeichertes Profil (None = keins);
+    installed: pacman -Qq (None = pacman fehlt); hw_lists: packages/hw/ je Merkmal."""
+    out = [("ok", f"{prof['modell']}: {' '.join(prof['merkmale']) or 'keine Merkmale erkannt'}", "")]
+    bad = prof["von_hand"]["unbekannt"]
+    if bad:
+        out.append(("warn", f"unbekannte Einträge in ~/.config/hwprofil/merkmale: {', '.join(bad)}",
+                    "erlaubt: +merkmal oder -merkmal, siehe hwprofil --help"))
+    if saved is None:
+        out.append(("warn", "kein gespeichertes Hardware-Profil (Hyprland/Quickshell nehmen Standardwerte)",
+                    "hwprofil speichern – läuft sonst beim nächsten Hyprland-Start"))
+    elif saved.get("merkmale") != prof["merkmale"] or saved.get("helligkeit") != prof["helligkeit"] \
+            or saved.get("bildschirm_intern") != prof["bildschirm_intern"]:
+        neu = [m for m in prof["merkmale"] if m not in saved.get("merkmale", [])]
+        weg = [m for m in saved.get("merkmale", []) if m not in prof["merkmale"]]
+        what = ", ".join(x for x in (f"neu: {' '.join(neu)}" if neu else "", f"weg: {' '.join(weg)}" if weg else "")
+                         if x) or "Helligkeitsregler/Bildschirm"
+        out.append(("warn", f"Hardware hat sich seit dem letzten Hyprland-Start geändert ({what})",
+                    "neuer Rechner? ./install.sh --packages --system, dann neu anmelden"))
+    if installed is not None:
+        want = [(m, p) for m in prof["merkmale"] for p in hw_lists.get(m, [])]
+        missing = [(m, p) for m, p in want if p not in installed]
+        if missing:
+            pkgs = sorted({p for _, p in missing})
+            out.append(("warn", f"Pakete für diese Hardware fehlen: {', '.join(pkgs)}",
+                        "sudo pacman -S --needed " + " ".join(pkgs) + "\n"
+                        + "\n".join(f"{p} (packages/hw/{m}.txt)" for m, p in missing)
+                        + ("\nMicrocode: danach sudo grub-mkconfig -o /boot/grub/grub.cfg"
+                           if any(p.endswith("-ucode") for _, p in missing) else "")))
+        elif want:
+            out.append(("ok", f"Treiber/Microcode für diese Hardware installiert ({len(want)} Pakete aus packages/hw/)", ""))
+    for g in prof["gpus"]:
+        if not g["treiber"]:
+            out.append(("warn", f"Grafik {g['hersteller']} ({g['pci']}) ohne Kerneltreiber",
+                        "Treiber aus packages/hw/gpu-*.txt installiert? Neustart nach Kernel-/Treiberupdate?"))
+        elif g["hersteller"] == "nvidia" and g["treiber"] == "nouveau" and "gpu-nvidia" in prof["merkmale"]:
+            out.append(("warn", "NVIDIA läuft mit nouveau statt dem nvidia-Treiber",
+                        "nvidia-open-dkms installiert? Neustart; ältere Karten brauchen einen Legacy-Treiber (AUR)"))
+    main_gpu = prof["gpus"][0]["hersteller"] if prof["gpus"] else ""
+    if main_gpu in VAAPI and vaapi_dir.is_dir():
+        drv = vaapi_dir / f"{VAAPI[main_gpu]}_drv_video.so"
+        if not drv.exists():
+            out.append(("warn", f"VA-API-Treiber {VAAPI[main_gpu]} fehlt (Videos/Aufnahmen ohne Hardware-Beschleunigung)",
+                        f"{drv} nicht gefunden – Pakete aus packages/hw/gpu-{main_gpu}.txt"))
+    return out
+
+
+def check_hardware() -> int:
+    """Abschnitt „Hardware“. Rückgabe: Zahl der Befunde mit ⚠/✗."""
+    hw = _hwprofil()
+    if hw is None:
+        return 0
+    section("Hardware")
+    prof = hw.detect()
+    try:
+        saved = json.loads(HWPROFIL_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = None
+    rc, out = sh("pacman -Qq")
+    found = hardware_findings(prof, saved, set(out.split()) if rc == 0 else None, hw.hw_lists(DOTFILES))
+    for state, msg, detail in found:
+        report(state, msg, detail)
+    return sum(f[0] != "ok" for f in found)
+
+
 # ── Wache (--notify) ───────────────────────────────────────────────────────
 WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
 
@@ -1233,6 +1321,7 @@ def watch() -> int:
     section("Dienste")
     check_failed_units()
     check_programs()
+    check_hardware()
     check_drift(max_age=DRIFT_EVERY)
     section("Sicherheit")           # nur, was sich unbemerkt ändert: Firewall aus, neue Lücken mit Update
     report(*firewall_finding(active_firewalls(lambda u: sh(f"systemctl is-active --quiet {u}")[0] == 0)))
@@ -1321,6 +1410,11 @@ def main() -> int:
         if JSON:
             print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
         return 0
+    if "--hardware" in sys.argv:
+        n = check_hardware()
+        if JSON:
+            print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
+        return 1 if n else 0
     if "--programme" in sys.argv:
         n = check_programs()
         if JSON:
@@ -1337,6 +1431,7 @@ def main() -> int:
     check_security()
     check_drift()
     check_programs()
+    check_hardware()
     check_desktop()
     check_abnahme()
     if JSON:

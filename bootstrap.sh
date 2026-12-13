@@ -20,7 +20,7 @@ usage() {
     cat <<'EOF'
 Aufruf: bootstrap.sh [Optionen] [status|fertig]
   (ohne)          alle offenen Schritte ausführen: pruefen, grundpakete, repo, installieren, daten, abschluss
-  status          erledigte Schritte und offene Handgriffe zeigen (Schlüsselbund, Daten, Konten, Wallpaper, Backup,
+  status          erledigte Schritte und offene Handgriffe zeigen (Hardware/Treiber, Schlüsselbund, Daten, Konten, Wallpaper, Backup,
                   fehlende Programme aus packages/befehle.txt)
   fertig          Neuaufbau als abgeschlossen merken, auch wenn Handgriffe bewusst offen bleiben
   --probe, -n     nichts ändern: zeigen, was passieren würde (inkl. install.sh --dry-run, falls das Repo da ist)
@@ -208,6 +208,7 @@ status() {
     if [[ -x $doc ]]; then
         "$doc" --neuaufbau || true
         "$doc" --programme || true   # fehlt nach dem Neuaufbau ein Programm, das Config/Skripte aufrufen?
+        "$doc" --hardware || true    # Ersatzgerät: Treiber/Microcode aus packages/hw/ da? (hwprofil)
     else
         printf '\n(offene Handgriffe zeigt dotdoctor, sobald das Repo da ist)\n'
     fi

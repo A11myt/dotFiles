@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import _env
+from test_dotdoctor import dotdoctor
 from test_dotdrift import dotdrift, inst, kinds, lists
 from test_install import InstallBase
 from hwfake import FakeSys, amd_laptop, amd_nvidia_desktop, t470
@@ -153,6 +154,68 @@ class DotdriftHw(unittest.TestCase):
         new = dotdrift.updated_lists(lists(["git"]), found)
         self.assertEqual(new["pkglist.txt"], ["git", "neu"])
         self.assertEqual(sorted(new), ["aur.txt", "flatpak.txt", "pkglist.txt"])
+
+
+class DotdoctorHw(unittest.TestCase):
+    HW = {"cpu-intel": ["intel-ucode"], "gpu-intel": ["intel-media-driver", "vulkan-intel"],
+          "gpu-nvidia": ["nvidia-utils"]}
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.base = Path(d.name)
+        self.dri = self.base / "dri"
+        self.dri.mkdir()
+        (self.dri / "iHD_drv_video.so").touch()
+        for k, v in {"ROOT": str(self.base / "sys"), "CONFIG": self.base / "conf"}.items():
+            old = getattr(hwprofil, k)
+            setattr(hwprofil, k, v)
+            self.addCleanup(setattr, hwprofil, k, old)
+
+    def find(self, prof, saved="gleich", installed=("intel-ucode", "intel-media-driver", "vulkan-intel")):
+        saved = prof if saved == "gleich" else saved
+        return dotdoctor.hardware_findings(prof, saved, None if installed is None else set(installed), self.HW,
+                                           self.dri)
+
+    def test_t470_alles_gut(self):
+        t470(FakeSys(self.base / "sys"))
+        found = self.find(hwprofil.detect())
+        self.assertEqual([f[0] for f in found], ["ok", "ok"], found)
+        self.assertIn("LENOVO ThinkPad T470: cpu-intel gpu-intel", found[0][1])
+
+    def test_fehlende_pakete_mit_befehl(self):
+        t470(FakeSys(self.base / "sys"))
+        found = self.find(hwprofil.detect(), installed=("vulkan-intel",))
+        warn = [f for f in found if f[0] == "warn"]
+        self.assertEqual(len(warn), 1)
+        self.assertIn("intel-media-driver, intel-ucode", warn[0][1])
+        self.assertIn("sudo pacman -S --needed intel-media-driver intel-ucode", warn[0][2])
+        self.assertIn("grub-mkconfig", warn[0][2])
+
+    def test_umzug_auf_neue_hardware(self):
+        t470(FakeSys(self.base / "alt"))
+        hwprofil.ROOT = str(self.base / "alt")
+        saved = hwprofil.detect()
+        hwprofil.ROOT = str(self.base / "sys")
+        amd_nvidia_desktop(FakeSys(self.base / "sys"))
+        found = self.find(hwprofil.detect(), saved=saved, installed=None)
+        msgs = [f[1] for f in found if f[0] == "warn"]
+        self.assertTrue(any("Hardware hat sich seit dem letzten Hyprland-Start geändert (neu: cpu-amd gpu-nvidia, weg:"
+                            in m for m in msgs), msgs)
+        self.assertTrue(any("VA-API-Treiber nvidia fehlt" in m for m in msgs), msgs)
+
+    def test_ohne_profil_und_gpu_ohne_treiber(self):
+        FakeSys(self.base / "sys").cpu("AuthenticAMD", "x").pci("0000:01:00.0", "0x030000", "0x10de")
+        found = self.find(hwprofil.detect(), saved=None, installed=())
+        msgs = " | ".join(f[1] for f in found if f[0] == "warn")
+        self.assertIn("kein gespeichertes Hardware-Profil", msgs)
+        self.assertIn("Grafik nvidia (0000:01:00.0) ohne Kerneltreiber", msgs)
+        self.assertIn("Pakete für diese Hardware fehlen: nvidia-utils", msgs)
+
+    def test_nouveau_statt_nvidia(self):
+        FakeSys(self.base / "sys").pci("0000:01:00.0", "0x030000", "0x10de", "nouveau")
+        found = self.find(hwprofil.detect(), installed=None)
+        self.assertIn("NVIDIA läuft mit nouveau", " ".join(f[1] for f in found))
 
 
 class InstallHw(InstallBase):
