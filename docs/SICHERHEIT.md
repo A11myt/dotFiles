@@ -61,7 +61,11 @@ Reihenfolge nach Schaden, den ein Finder anrichten kann:
 4. **Backup-Ziel**: Storage-Box-SSH-Key bzw. B2-Application-Key widerrufen; restic-Passwort ändern
    (`restic key add` + `restic key remove <alter>` vom neuen Rechner aus).
 5. **Twitch-API** (`qs-twitch`): Client-Secret neu erzeugen.
-6. **Neuer Rechner**: [WIEDERHERSTELLUNG.md](WIEDERHERSTELLUNG.md) – dabei neue SSH-Schlüssel erzeugen statt die
+6. **Fernmeldung**: ntfy-Thema/-Token bzw. Gotify-App-Token und den healthchecks-Ping-Key neu erzeugen (stehen im
+   Schlüsselbund, Dienst `fernmeldung`) – sonst kann der Finder Meldungen mitlesen oder falsche Lebenszeichen schicken.
+   Vorher lohnt ein Blick ins healthchecks-Konto: Der letzte Puls von `dotdoctor-watch`/`backup` zeigt, wann der
+   Laptop zuletzt lief (und mit Netz war).
+7. **Neuer Rechner**: [WIEDERHERSTELLUNG.md](WIEDERHERSTELLUNG.md) – dabei neue SSH-Schlüssel erzeugen statt die
    aus dem Backup weiter zu nutzen.
 
 Ist die Platte mit LUKS verschlüsselt und der Laptop war gesperrt oder aus, sind die Daten selbst sicher; die

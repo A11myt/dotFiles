@@ -121,5 +121,6 @@ top                     procps-ng
 ionice                  util-linux
 pacman                  pacman
 systemctl               systemd
+systemd-run             systemd
 loginctl                systemd
 journalctl              systemd

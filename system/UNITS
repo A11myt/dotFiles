@@ -13,3 +13,4 @@ user    backup.timer                       # tägliches Backup (läuft erst, wen
 user    backup-verify.timer                # monatlich: Backup probeweise wiederherstellen (backup verify)
 user    dotdoctor-watch.timer              # neue Probleme (Backup zu alt, Dienste gescheitert) melden
 user    abnahme-auto.timer                 # wöchentlich: unbedenkliche Abnahme-Prüfungen neu (abnahme lauf --ja --alle)
+user    dotdoctor-bericht.timer            # sonntags: Wochenbericht per fernmeldung (still, wenn nicht eingerichtet)

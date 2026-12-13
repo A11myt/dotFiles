@@ -305,6 +305,49 @@ befehl = "backup zurueckholen --probe; cat ~/.config/backup/restore.list"
 frage = "Passen die Ordnernamen in restore.list zu den echten (sonst im Repo anpassen)?"
 dateien = ["backup"]
 
+# ── Fernmeldung (braucht ntfy/Gotify und ggf. healthchecks – Entscheidung von Jason) ──
+
+[[pruefung]]
+id = "fernmeldung-test"
+name = "Testmeldung kommt auf dem Handy an"
+bereich = "Fernmeldung"
+hinweis = "Vorher einmal: fernmeldung einrichten (Adresse, Token, Puls-Adresse in den Schlüsselbund)."
+befehl = "fernmeldung test"
+erwartet = ["✓ Testmeldung gesendet"]
+frage = "Ist die Testmeldung auf dem Handy angekommen (Titel mit Rechnername)?"
+dateien = ["bin/.local/bin/fernmeldung", "fernmeldung"]
+
+[[pruefung]]
+id = "fernmeldung-dienst"
+name = "fehlgeschlagener Dienst landet auf dem Handy"
+bereich = "Fernmeldung"
+hinweis = "Startet einen Wegwerf-Dienst, der mit Exit 1 endet; unit-failed meldet ihn per OnFailure."
+befehl = "systemd-run --user --unit=fernmeldung-probe -p OnFailure=notify-failure@%n.service false; sleep 5; fernmeldung status; systemctl --user reset-failed fernmeldung-probe.service"
+aendert = true
+frage = "Kam „Fehlgeschlagen: …fernmeldung-probe…“ auf dem Handy an (und als Desktop-Benachrichtigung)?"
+dateien = ["bin/.local/bin/unit-failed", "scripts/.config/systemd/user/notify-failure@.service"]
+
+[[pruefung]]
+id = "fernmeldung-puls"
+name = "Totmannschalter: Backup und Wache pulsen"
+bereich = "Fernmeldung"
+hinweis = "Nach dem nächsten backup.timer-/dotdoctor-watch-Lauf; im healthchecks-Konto Periode/Gnadenfrist setzen (README)."
+befehl = "systemctl --user start dotdoctor-watch.service; fernmeldung status"
+erwartet = ["Puls dotdoctor-watch: ok"]
+frage = "Zeigt healthchecks die Checks backup, backup-verify und dotdoctor-watch (grün, mit Start/Ende)?"
+dateien = ["backup/.config/systemd/user", "scripts/.config/systemd/user/dotdoctor-watch.service"]
+
+[[pruefung]]
+id = "fernmeldung-offline"
+name = "offline gepufferte Meldung wird nachgeschickt"
+bereich = "Fernmeldung"
+hinweis = "WLAN aus, dann den Befehl; danach WLAN an und fernmeldung nachsenden."
+befehl = "fernmeldung senden --immer 'Abnahme: offline-Probe' 'aus der Warteschlange'; fernmeldung status"
+exit = 4
+erwartet = ["Warteschlange:\\s+1"]
+frage = "Nach WLAN an + fernmeldung nachsenden: kam „Abnahme: offline-Probe“ an?"
+dateien = ["bin/.local/bin/fernmeldung"]
+
 # ── Neuaufbau (braucht eine VM oder Ersatzhardware) ────────────────
 
 [[pruefung]]

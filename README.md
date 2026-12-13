@@ -18,12 +18,13 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `nvim` | `~/.config/nvim` | AstroNvim v5 |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk` | `~/.config/…` | GTK-3/4-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
-| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer`; `abnahme-auto.timer` – wöchentlich `abnahme lauf --ja --alle` |
+| `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer`; `dotdoctor-bericht.timer` – sonntags Wochenbericht per `fernmeldung`; `abnahme-auto.timer` – wöchentlich `abnahme lauf --ja --alle` |
 | `pacman` | `~/.config/pacman` | `makepkg.conf`: keine `-debug`-Pakete bei AUR-Builds |
 | `zsh`, `git` | `~` | Shell, Git |
 | `bin` | `~/.local/bin` | eigene Werkzeuge, siehe unten |
 | `backup` | `~/.config/backup`, systemd | restic-Backup von `~` (täglich), Prüfung per Stichproben-Wiederherstellung (monatlich) |
 | `session` | `~/.config/session`, systemd | offene Programme merken und nach dem Login wiederherstellen |
+| `fernmeldung` | `~/.config/fernmeldung` | Einstellungen der Fernmeldung (Zieltyp, was gemeldet wird, Sperrfrist) – Adressen/Tokens nur im Schlüsselbund |
 
 Nicht gestowt:
 
@@ -73,13 +74,14 @@ Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.js
 | `wallthemes` | Matugen mit Cache pro Wallpaper; `state`/`set`/`pick`, `auto on\|off` (Hell/Dunkel nach Sonnenstand) |
 | `fontgen` | Schrift-Profile systemweit setzen (`use`, `size`, `state`) |
 | `nightlight` | Blaulichtfilter (hyprsunset) nach Sonnenstand, sanfter Übergang |
-| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`) und fehlende Programme aus `packages/befehle.txt` (mit Installationsbefehl, `--programme`: nur dieser Teil); Abnahme-Stand aus `abnahme` (offen, ✗, ↻ wieder offen; `--abnahme`: nur dieser Teil); Hardware aus `hwprofil` (`--hardware`: Treiber/Microcode aus `packages/hw/` installiert, Grafik ohne Kerneltreiber oder mit nouveau, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert = Umzug auf ein Ersatzgerät; die Wache meldet das); Sicherheit (`--sicherheit`: Firewall, offene Ports, sshd, Plattenverschlüsselung, Rechte von `~/.ssh`/`~/.gnupg`/Kontodateien, SSH-Schlüssel ohne Passphrase, automatische Sperre, bekannte Lücken in installierten Paketen per `arch-audit` – ✗ bei kritisch/hoch mit verfügbarem Update; `--rechte` schließt zu offene Rechte); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme inkl. abgeschalteter Firewall, neuer Sicherheitslücken und fehlgeschlagener Abnahme-Prüfungen, Abweichungen höchstens wöchentlich) |
+| `dotdoctor` | Gesundheits-Check des ganzen Setups inkl. Backup-Alter und -Prüfung und Abweichungen Rechner ↔ Repo (aus `dotdrift`) und fehlende Programme aus `packages/befehle.txt` (mit Installationsbefehl, `--programme`: nur dieser Teil); Abnahme-Stand aus `abnahme` (offen, ✗, ↻ wieder offen; `--abnahme`: nur dieser Teil); Hardware aus `hwprofil` (`--hardware`: Treiber/Microcode aus `packages/hw/` installiert, Grafik ohne Kerneltreiber oder mit nouveau, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert = Umzug auf ein Ersatzgerät; die Wache meldet das); Sicherheit (`--sicherheit`: Firewall, offene Ports, sshd, Plattenverschlüsselung, Rechte von `~/.ssh`/`~/.gnupg`/Kontodateien, SSH-Schlüssel ohne Passphrase, automatische Sperre, bekannte Lücken in installierten Paketen per `arch-audit` – ✗ bei kritisch/hoch mit verfügbarem Update; `--rechte` schließt zu offene Rechte); `--json` fürs Dashboard, `--updates`; `--notify` = Wache (`dotdoctor-watch.timer`, meldet nur neue Probleme inkl. abgeschalteter Firewall, neuer Sicherheitslücken und fehlgeschlagener Abnahme-Prüfungen, Abweichungen höchstens wöchentlich, zusätzlich per `fernmeldung` aufs Handy); Abschnitt „Fernmeldung“ (eingerichtet, Warteschlange hängt, Meldung abgelehnt, Totmannschalter); `--bericht` = Wochenbericht aufs Handy (`dotdoctor-bericht.timer`, sonntags: „alles grün“ oder die offenen Probleme + Backup/Systemupdate) |
 | `dotdrift` | Was weicht zwischen Rechner und Repo ab? `pakete`: installierte Pakete gegen `packages/*.txt` (`packages/ignore.txt` für Rechner-Eigenes); `etc`: `/etc` gegen `system/` mit Diff und `.pacnew`-Hinweis; `dienste`: Timer/Dienste aus `system/UNITS` aktiv?; `home`: nicht committete Dateien in den stow-Paketen, nicht verlinkte Dateien, tote Links; `<bereich> --write` übernimmt den Stand des Rechners ins Repo; `--json` |
 | `dotupdate` | Repo sicher auf den Stand von `origin` bringen: holt, zeigt neue Commits, nur fast-forward (bricht bei lokalen Änderungen oder ungepushten Commits ab), dann `install.sh --dry-run` und nur bei „keine Konflikte“ `install.sh`; `--check` zeigt nur, ob es etwas Neues gibt (Exit 10); geänderte `system/`, `packages/` → Hinweis, `--yes` führt `install.sh --system`/`--packages` gleich mit aus; Hinweise bei geänderter Hyprland-/Quickshell-Config |
 | `sysupdate` | Arch-Systemupdate mit Vorabprüfung: pacman-Sperre, Netzteil/Akku, freier Platz auf `/` und `/boot`, Arch-News seit dem letzten Update (✗ bei „manual intervention“, bis `--gelesen`), Timeshift-Snapshot, offener Neustart; dann `yay -Syu` + `flatpak update`, danach neue `.pacnew`/`.pacsave`, Neustart nötig, fehlgeschlagene Dienste. `--check` (`--json`) prüft nur. `sysupdate pacnew` gleicht `.pacnew`/`.pacsave` einzeln ab (Diff; übernehmen, behalten, mit `nvim -d` zusammenführen); bei Dateien aus `system/MANIFEST` gegen die Repo-Version (Repo bleibt oder Paketversion ins Repo holen). `sysupdate verlauf` zeigt die letzten pacman-Transaktionen (von → nach), `sysupdate zurueck [paket …]` setzt Pakete (ohne Angabe: die ganze letzte Transaktion) aus dem Paket-Cache auf die Version davor zurück. `dotdoctor` zeigt im Abschnitt „Systemupdate“ das Alter des letzten Updates (⚠ ab 30 Tagen) und einen fehlgeschlagenen `sysupdate`-Lauf (✗, bis ein späteres Update durchläuft); die Wache meldet ihn. Klick auf die Update-Anzeige in der Leiste startet es; letzter Lauf in `~/.local/state/sysupdate/last.json` |
 | `qs-check` | Quickshell-QML aus dem Repo prüfen, bevor es live geht: qmllint mit den installierten Quickshell-Typen (+ JS, das Qt nicht kennt) und (mit `pyside6`) der Prüfstand – Start, Zustand „belebt“ mit Beispieldaten und mit falschen Antworten der Skripte, alle Panels/IPC-Funktionen (`tests/qs_lint.py`, `tests/qs_sim.py`); `--schnell` nur Lint. Läuft automatisch in `qs-restart` und in `dotupdate`, wenn sich `quickshell/` geändert hat |
 | `abnahme` | Abnahme auf dem echten Rechner: Prüfungen aus `docs/abnahme.toml` (Befehl + erwartete Ausgabe + ggf. Frage) der Reihe nach durchgehen, Ergebnis mit Repo-Stand merken; ändert ein späterer Commit die geprüften Dateien, ist die Prüfung wieder offen (↻). `lauf [bereich\|id]`, `--ja` nur Unbedenkliches, `zeige`, `setze`, `bericht` (Markdown mit `TODO-ERLEDIGT`), `kurz` (eine Zeile, zeigt `dotupdate` nach dem Update). `abnahme-auto.timer` lässt die unbedenklichen Prüfungen wöchentlich neu laufen, neue Fehlschläge meldet die dotdoctor-Wache. Anleitung: [docs/ABNAHME.md](docs/ABNAHME.md) |
 | `hwprofil` | Auf welcher Hardware laufe ich? Liest nur `/sys`/`/proc`: Prozessor, Grafik (Intel/AMD/NVIDIA), Akkus mit Ladegrenze, eingebauter Bildschirm, Helligkeitsregler, ThinkPad → Merkmale (`hwprofil merkmale`, `hat <merkmal>`, `--json`). `install.sh --packages` installiert dazu `packages/hw/<merkmal>.txt` (Microcode, Grafiktreiber); `hwprofil speichern` (bei jedem Hyprland-Start) legt das Profil nach `~/.local/state/hwprofil/` – daraus nehmen Hyprland (`hw.lua`: VA-API-/NVIDIA-Umgebung, eingebauter Bildschirm, Helligkeitstasten) und Quickshell (`services/Hardware.qml`: Helligkeitsregler, Akku-Namen) ihre Werte; falsch erkannt → `~/.config/hwprofil/merkmale` (`+merkmal`/`-merkmal`) |
+| `fernmeldung` | Ausfälle aufs Handy: `senden` an ntfy, Gotify oder einen Webhook (Adresse/Token im Schlüsselbund, `einrichten`); offline → Warteschlange, die beim nächsten Senden bzw. `nachsenden` nachgeschickt wird; gleiche Meldung höchstens alle 6 h; `details = false` schickt nur Titel. `puls <name> [start\|ok\|fehler\|code]` = Lebenszeichen an einen Totmannschalter (healthchecks.io/selbst gehostet, Slug-Pings): bleibt es aus, meldet sich der Dienst – auch wenn der Laptop weg ist. `test`, `status [--json]` |
 | `session` | offene Programme merken/wiederherstellen |
 | `backup` | restic-Backup von `~`; `backup verify` stellt Stichproben probeweise wieder her (monatlich); neuer Rechner: `backup anbinden` (vorhandenes Backup, Passwort wird geprüft), `backup zurueckholen [--probe]` holt die Pfade aus `~/.config/backup/restore.list` nach `~` (Vorhandenes und Dotfiles-Links bleiben) |
 | `unit-failed` | Benachrichtigung mit Log-Zeilen, wenn ein eigener Dienst scheitert (`OnFailure=notify-failure@%n.service`) |
@@ -143,6 +145,38 @@ sysupdate verlauf                    # was haben die letzten Updates geändert?
 sysupdate zurueck <paket>            # Paket auf die Version vor dem letzten Upgrade (aus dem Paket-Cache)
 abnahme                              # was ist auf diesem Rechner noch nicht abgenommen? abnahme lauf geht es durch
 ```
+
+## Fernmeldung (Ausfälle aufs Handy)
+
+Was die Wache (`dotdoctor --notify`), `unit-failed` (fehlgeschlagene Dienste) und `backup` melden, geht zusätzlich
+zur Desktop-Benachrichtigung per `fernmeldung` aufs Handy – nur, wenn eingerichtet:
+
+```bash
+fernmeldung einrichten     # Adresse (z. B. https://ntfy.example.org/<geheimes-thema>), Token, Puls-Adresse → Schlüsselbund
+fernmeldung test           # kommt es an?
+fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
+```
+
+- **Ziel** (`[ziel] art` in `fernmeldung/.config/fernmeldung/config.toml`): `ntfy` (Thema in der Adresse, optional
+  Token), `gotify` (Server-Adresse + App-Token), `webhook` (POST mit JSON) oder `aus`. Adressen/Tokens stehen nie im
+  Repo. `details = false` schickt nur Titel (für fremde Server).
+- **Was** (`[melden]`): `wache = "fail"` (nur neue ✗, Vorgabe) / `"warn"` / `"aus"`; `dienste = true`;
+  `bericht = true` (sonntags ein Wochenbericht – auch ein Lebenszeichen, wenn alles grün ist). Die Wache schickt eine
+  Sammelmeldung je Lauf, gleiche Meldungen höchstens alle `sperre_stunden`. In der Oberfläche: SUPER+I → Konten →
+  „Fernmeldung“ (Status, Testmeldung, Einrichten).
+- **Offline**: Meldungen landen in `~/.local/state/fernmeldung/warteschlange.json` und gehen beim nächsten
+  Senden/Wachlauf raus (`warteschlange_tage`); hängen sie länger als einen Tag, zeigt das `dotdoctor` (Abschnitt
+  „Fernmeldung“, auch abgelehnte Meldungen = falsches Token).
+- **Totmannschalter**: `backup`, `backup-verify` und `dotdoctor-watch` schicken bei Start und Ende einen Puls
+  (`fernmeldung puls <dienst> start|--systemd`, Log-Zeilen des Laufs bei Fehlschlag) an healthchecks (healthchecks.io
+  oder selbst gehostet). Puls-Adresse = `https://hc-ping.com/<ping-key>`; die Checks legen sich beim ersten Puls selbst
+  an. Danach im healthchecks-Konto einstellen – so meldet healthchecks auch, wenn der Laptop gar nichts mehr sagt:
+
+  | Check | Periode | Gnadenfrist | bedeutet bei Alarm |
+  |---|---|---|---|
+  | `dotdoctor-watch` | 12 Stunden | 3 Tage | Laptop seit Tagen aus/ohne Netz – oder die Wache ist tot |
+  | `backup` | 1 Tag | 3 Tage | kein Backup (auch: lange nur auf Akku, `ConditionACPower`) |
+  | `backup-verify` | 30 Tage | 10 Tage | Backup-Prüfung läuft nicht mehr |
 
 ## Prüfen
 

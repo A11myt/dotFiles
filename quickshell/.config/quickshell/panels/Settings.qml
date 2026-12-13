@@ -44,7 +44,32 @@ PanelWindow {
     property string busy: ""       // Text, solange etwas angewendet wird
     readonly property var fontProfile: (fg.profiles ?? []).find(p => p.name === fg.profile) ?? null
 
-    function reload() { wtState.running = true; fgState.running = true; nlState.running = true }
+    function reload() { wtState.running = true; fgState.running = true; nlState.running = true; fmState.running = true }
+
+    // ── Fernmeldung (bin/fernmeldung): Status, Testmeldung ───────────────────
+    property var fm: ({})          // fernmeldung status --json
+    property string fmMsg: ""      // Ergebnis der letzten Testmeldung
+    readonly property string fernBin: Quickshell.env("HOME") + "/.local/bin/fernmeldung"
+    Process {
+        id: fmState
+        command: [win.fernBin, "status", "--json"]
+        stdout: StdioCollector { onStreamFinished: { try { win.fm = JSON.parse(text) } catch (e) { win.fm = ({}) } } }
+    }
+    Process {
+        id: fmTest
+        command: [win.fernBin, "test"]
+        stdout: StdioCollector { id: fmOut }
+        stderr: StdioCollector { id: fmErr }
+        onExited: code => {
+            win.fmMsg = (code === 0 ? "󰄬 " : "󰀦 ") + ((fmOut.text + fmErr.text).trim().split("\n").pop() || ("Exit " + code))
+            fmState.running = true
+        }
+    }
+    function ago(t) {
+        if (!t) return "nie"
+        const m = Math.max(0, Math.round(Date.now() / 60000 - t / 60))
+        return m < 60 ? "vor " + m + " min" : m < 1440 ? "vor " + Math.round(m / 60) + " h" : "vor " + Math.round(m / 1440) + " Tagen"
+    }
     Process {
         id: nlState
         command: [Quickshell.env("HOME") + "/.local/bin/nightlight", "state"]
@@ -704,6 +729,61 @@ PanelWindow {
                                 }
                             }
                             Chip { text: "󰒓  Offizielle API einrichten"; onClicked: Accounts.setupTwitchApi() }
+                        }
+
+                        Section {
+                            title: "Fernmeldung"
+                            sub: "Ausfälle (Wache, fehlgeschlagene Dienste, Backup) zusätzlich aufs Handy – per ntfy, Gotify oder Webhook. Adresse und Token liegen im Schlüsselbund; was gemeldet wird: ~/.config/fernmeldung/config.toml."
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: fmCol.implicitHeight + 20; radius: 12
+                            color: Theme.surfaceContainerHigh
+                            ColumnLayout {
+                                id: fmCol
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 14; rightMargin: 14 }
+                                spacing: 2
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: win.fm.art === "aus" ? "󰂛  abgeschaltet (art = \"aus\")"
+                                        : win.fm.eingerichtet ? "󰄬  " + win.fm.art + " eingerichtet  ·  zuletzt gesendet " + win.ago(win.fm.letzter_erfolg)
+                                        : "󰀦  nicht eingerichtet – Ausfälle erscheinen nur auf diesem Rechner"
+                                    color: win.fm.eingerichtet || win.fm.art === "aus" ? Theme.fg : Theme.fgMuted
+                                    font.family: Theme.fontUi; font.pixelSize: Theme.fontPx; font.bold: true; elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: win.fm.eingerichtet === true
+                                    text: (win.fm.warteschlange > 0 ? "󰔟 " + win.fm.warteschlange + " warten auf Netz  ·  " : "")
+                                        + (win.fm.puls_eingerichtet ? "Totmannschalter: " + (Object.keys(win.fm.puls ?? {}).join(", ") || "noch kein Puls")
+                                                                   : "kein Totmannschalter")
+                                        + (win.fm.letzter_fehler && win.fm.letzter_fehler.time > (win.fm.letzter_erfolg ?? 0) ? "  ·  󰀦 " + win.fm.letzter_fehler.msg : "")
+                                    color: win.fm.warteschlange > 0 ? Theme.error : Theme.fgMuted
+                                    font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: win.fmMsg !== ""
+                                    text: win.fmMsg
+                                    color: win.fmMsg.startsWith("󰄬") ? Theme.primary : Theme.error
+                                    font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Chip {
+                                text: "󰒓  Einrichten"
+                                onClicked: Quickshell.execDetached(["alacritty", "--class", "floating-term", "-e", "bash", "-c",
+                                    'echo "Fernmeldung einrichten – Anleitung: README, Abschnitt Fernmeldung"; echo; "$HOME/.local/bin/fernmeldung" einrichten; echo; read -rp "Enter zum Schließen"'])
+                            }
+                            Chip {
+                                text: fmTest.running ? "󰔟  Sende …" : "󰏉  Testmeldung"
+                                visible: win.fm.eingerichtet === true
+                                onClicked: if (!fmTest.running) { win.fmMsg = ""; fmTest.running = true }
+                            }
+                            Chip { text: "󰑐"; onClicked: fmState.running = true }
                         }
                     }
 

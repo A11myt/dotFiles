@@ -1,0 +1,11 @@
+[Unit]
+Description=dotdoctor-Wochenbericht sonntags
+
+[Timer]
+OnCalendar=Sun 18:00
+# Laptop war sonntags aus → beim nächsten Start nachholen (nicht direkt beim Login)
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

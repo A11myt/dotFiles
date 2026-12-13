@@ -687,6 +687,114 @@ class NewProblems(unittest.TestCase):
                 self.assertEqual(self.new(result("warn", "x")), ["x"])
 
 
+class RemoteMessage(unittest.TestCase):
+    """Wache → fernmeldung: welche neuen Befunde aufs Handy gehen und wie die Meldung aussieht."""
+
+    def test_stufen(self):
+        neu = [result("warn", "Backup 4 Tage alt", "Backup")]
+        self.assertIsNone(dotdoctor.remote_message(neu, "fail"))
+        args = dotdoctor.remote_message(neu, "warn")
+        self.assertEqual(args[:4], ["--prio", "normal", "--quelle", "dotdoctor"])
+        self.assertEqual(args[-2], "Backup: Backup 4 Tage alt")
+        self.assertIsNone(dotdoctor.remote_message([result("fail", "x")], "aus"))
+        self.assertIsNone(dotdoctor.remote_message([], "warn"))
+
+    def test_einzeln_mit_details(self):
+        args = dotdoctor.remote_message([result("fail", "fehlgeschlagene Dienste", "Dienste", ("backup.service",))],
+                                        "fail")
+        self.assertEqual((args[1], args[-2], args[-1]), ("dringend", "Dienste: fehlgeschlagene Dienste", "backup.service"))
+
+    def test_sammelmeldung_fail_zuerst(self):
+        neu = [result("warn", "w", "Backup"), result("fail", "f", "Sicherheit"), result("fail", "g", "Backup")]
+        args = dotdoctor.remote_message(neu, "warn")
+        self.assertEqual(args[1], "dringend")
+        self.assertEqual(args[-2], "dotdoctor: 3 neue Probleme (Sicherheit, Backup)")
+        self.assertEqual(args[-1].splitlines(), ["✗ Sicherheit: f", "✗ Backup: g", "⚠ Backup: w"])
+        # gleiche Lage → gleicher Schlüssel (Sperrfrist in fernmeldung), Zahlen egal
+        again = dotdoctor.remote_message([result("fail", "g", "Backup"), result("fail", "f", "Sicherheit"),
+                                          result("warn", "w", "Backup")], "warn")
+        self.assertEqual(args[5], again[5])
+
+    def test_stufe_aus_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "c.toml")
+            self.assertEqual(dotdoctor.fern_level(p), "fail")
+            p.write_text('[melden]\nwache = "warn"\n')
+            self.assertEqual(dotdoctor.fern_level(p), "warn")
+            p.write_text('[melden]\nwache = "quatsch"\n')
+            self.assertEqual(dotdoctor.fern_level(p), "fail")
+            self.assertEqual(dotdoctor.fern_level(dotdoctor.DOTFILES / "fernmeldung/.config/fernmeldung/config.toml"),
+                             "fail")
+
+
+class FernFindings(unittest.TestCase):
+    def base(self, **kw) -> dict:
+        return {"art": "ntfy", "eingerichtet": True, "puls_eingerichtet": True, "warteschlange": 0, "aelteste": None,
+                "letzter_erfolg": NOW - 3600, "letzter_fehler": None, "puls": {"backup": {}}, **kw}
+
+    def test_alles_gut(self):
+        f = dotdoctor.fern_findings(self.base(), NOW)
+        self.assertEqual([x[0] for x in f], ["ok", "ok"])
+        self.assertIn("(backup)", f[1][1])
+
+    def test_nicht_eingerichtet_und_aus(self):
+        f = dotdoctor.fern_findings(self.base(eingerichtet=False), NOW)
+        self.assertEqual((f[0][0], len(f)), ("warn", 1))
+        self.assertEqual(dotdoctor.fern_findings(self.base(art="aus"), NOW)[0][0], "ok")
+        self.assertEqual(dotdoctor.fern_findings(None, NOW)[0][0], "warn")
+
+    def test_warteschlange_haengt(self):
+        err = {"time": NOW - 60, "msg": "offline: Connection refused"}
+        f = dotdoctor.fern_findings(self.base(warteschlange=2, aelteste=NOW - 3600, letzter_fehler=err), NOW)
+        self.assertEqual(f[0][0], "ok")                                   # eine Stunde offline ist normal
+        f = dotdoctor.fern_findings(self.base(warteschlange=2, aelteste=NOW - 1.5 * DAY, letzter_fehler=err), NOW)
+        self.assertEqual(f[0][0], "warn")
+        self.assertIn("Connection refused", f[0][2])
+        f = dotdoctor.fern_findings(self.base(warteschlange=2, aelteste=NOW - 3 * DAY, letzter_fehler=err), NOW)
+        self.assertEqual(f[0][0], "fail")
+
+    def test_abgelehnt(self):
+        f = dotdoctor.fern_findings(self.base(letzter_fehler={"time": NOW - 60, "msg": "HTTP 403 Forbidden"}), NOW)
+        self.assertEqual((f[0][0], f[0][1]), ("warn", "letzte Meldung abgelehnt: HTTP 403 Forbidden"))
+        # danach wieder erfolgreich → erledigt
+        f = dotdoctor.fern_findings(self.base(letzter_fehler={"time": NOW - 7200, "msg": "HTTP 403"}), NOW)
+        self.assertEqual(f[0][0], "ok")
+
+    def test_ohne_totmannschalter(self):
+        f = dotdoctor.fern_findings(self.base(puls_eingerichtet=False), NOW)
+        self.assertEqual(f[1][0], "warn")
+
+
+class Wochenbericht(unittest.TestCase):
+    def test_alles_gruen(self):
+        res = [result("ok", "letztes Backup vor 1.0 Tagen", "Backup"), result("ok", "Timer aktiv", "Backup"),
+               result("ok", "letztes Update vor 3 Tagen", "Systemupdate"), result("ok", "x", "Hyprland")]
+        title, text, prio = dotdoctor.report_message(res, "t470")
+        self.assertEqual((title, prio), ("Wochenbericht t470: alles grün", "niedrig"))
+        self.assertEqual(text.splitlines(), ["Backup: letztes Backup vor 1.0 Tagen",
+                                             "Systemupdate: letztes Update vor 3 Tagen", "4 Prüfungen grün"])
+
+    def test_probleme_zuerst(self):
+        res = [result("warn", "Backup 4 Tage alt", "Backup"), result("ok", "y", "Systemupdate"),
+               result("fail", "Firewall aus", "Sicherheit")]
+        title, text, prio = dotdoctor.report_message(res, "pc")
+        self.assertEqual((title, prio), ("Wochenbericht pc: 1 ✗, 1 ⚠", "normal"))
+        self.assertEqual(text.splitlines(), ["✗ Sicherheit: Firewall aus", "⚠ Backup: Backup 4 Tage alt", "",
+                                             "Systemupdate: y", "1 Prüfungen grün"])
+
+    def test_viele_probleme_gekuerzt(self):
+        res = [result("warn", f"p{i}", "X") for i in range(15)]
+        _, text, _ = dotdoctor.report_message(res, "h")
+        self.assertIn("… und 3 weitere (dotdoctor)", text)
+
+    def test_abschaltbar(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "c.toml")
+            self.assertTrue(dotdoctor.report_enabled(p))
+            p.write_text("[melden]\nbericht = false\n")
+            self.assertFalse(dotdoctor.report_enabled(p))
+
+
 class Drift(unittest.TestCase):
     """Abschnitt „Abweichungen“: dotdrift --json → Befunde, und das Merken für die Wache."""
     DATA = {"areas": [
@@ -946,6 +1054,7 @@ class Neuaufbau(unittest.TestCase):
         self.datei(".local/share/quickshell/calendars.json", json.dumps([{"name": "Privat", "url": "x"}]))
         self.datei(".local/share/quickshell/mail.json", json.dumps([{"user": "ich@example.org"}]))
         self.secrets.add("ich@example.org")
+        self.secrets.add("url")                                   # fernmeldung
         self.datei(".cache/wallpaper-picker/current")
         self.datei(".config/backup/config", "RESTIC_REPOSITORY=x\n")
         self.datei(".local/state/backup/last-success", "x\n", mtime=start + 3600)
@@ -957,6 +1066,16 @@ class Neuaufbau(unittest.TestCase):
 
     def offen(self) -> list[str]:
         return [m for s, m, _ in self.findings() if s != "ok"]
+
+    def test_fernmeldung(self):
+        self.alles_erledigt()
+        self.secrets.discard("url")
+        self.assertEqual(self.offen(), [])                         # nie genutzt → Entscheidung, kein offener Punkt
+        self.datei(".local/state/fernmeldung/status.json", "{}")   # aus dem Backup: der alte Rechner hat gemeldet
+        self.assertEqual(len(self.offen()), 1)
+        self.assertIn("fernmeldung einrichten", self.offen()[0])
+        self.datei(".config/fernmeldung/config.toml", '[ziel]\nart = "aus"\n')
+        self.assertEqual(self.offen(), [])
 
     def test_ohne_bootstrap_kein_abschnitt(self):
         self.assertIsNone(self.findings())
@@ -993,7 +1112,7 @@ class Neuaufbau(unittest.TestCase):
 
     def test_postfach_ohne_passwort(self):
         self.alles_erledigt()
-        self.secrets.clear()
+        self.secrets.discard("ich@example.org")
         f = [x for x in self.findings() if x[0] != "ok"]
         self.assertEqual(len(f), 1)
         self.assertIn("Postfächer ohne Passwort", f[0][1])
@@ -1029,6 +1148,7 @@ class Neuaufbau(unittest.TestCase):
         self.alles_erledigt()
         self.secrets.clear()
         (self.home / ".local/share/quickshell/mail.json").write_text("[]")   # echtes secret-tool nicht befragen
+        self.datei(".config/fernmeldung/config.toml", '[ziel]\nart = "aus"\n')
         r = self.run_cli()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Neuaufbau abgeschlossen", r.stdout)
