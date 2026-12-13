@@ -124,6 +124,25 @@ PanelWindow {
     }
     Process { id: healthProc; command: ["python3", "-I", Quickshell.shellDir + "/scripts/health.py"] }
     readonly property var problems: (health.doctor ?? []).filter(r => r.state !== "ok")
+    // Knopf „Beheben“: dotdoctor --beheben <aktion>. Sichere Aktionen laufen hier und prüfen danach neu,
+    // alle anderen öffnet dotdoctor in einem eigenen Terminal (sudo, Rückfragen).
+    property string fixing: ""
+    property var fixResult: ({})          // aktion-id → Exit-Code des letzten Laufs aus dem Dashboard
+    function fix(a) {
+        if (!a || fixProc.running) return
+        fixing = a.id
+        fixProc.command = [Quickshell.env("HOME") + "/.local/bin/dotdoctor", "--beheben", a.id]
+        fixProc.running = true
+    }
+    Process {
+        id: fixProc
+        onExited: (code) => {
+            const r = Object.assign({}, win.fixResult); r[win.fixing] = code; win.fixResult = r
+            const sicher = win.problems.some(p => p.aktion?.id === win.fixing && p.aktion.art === "sicher")
+            win.fixing = ""
+            if (sicher && code === 0) win.checkHealth(true)
+        }
+    }
     readonly property string healthState: problems.some(r => r.state === "fail") ? "fail" : problems.length ? "warn" : "ok"
 
     // ── Nachrichten ──────────────────────────────────────────────────────────
@@ -527,6 +546,34 @@ PanelWindow {
                         Layout.fillWidth: true; spacing: 0
                         Text { Layout.fillWidth: true; text: modelData.msg; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 12; wrapMode: Text.WordWrap }
                         Small { Layout.fillWidth: true; visible: text !== ""; text: (modelData.detail ?? []).slice(0, 2).join(" · "); elide: Text.ElideRight }
+                        Small {
+                            readonly property var rc: modelData.aktion ? win.fixResult[modelData.aktion.id] : undefined
+                            visible: rc !== undefined && rc !== 0
+                            text: "„" + (modelData.aktion?.titel ?? "") + "“ fehlgeschlagen (Exit " + rc + ") – im Terminal: dotdoctor --beheben " + (modelData.aktion?.id ?? "")
+                            color: Theme.error; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        }
+                    }
+                    // Beheben: sichere Aktion direkt (Schraubenschlüssel), sonst im Terminal
+                    Rectangle {
+                        id: fixB
+                        readonly property var a: modelData.aktion ?? null
+                        readonly property bool busy: a !== null && win.fixing === a.id
+                        visible: a !== null
+                        Layout.alignment: Qt.AlignTop
+                        implicitWidth: fixT.implicitWidth + 16; implicitHeight: 24; radius: 8
+                        color: fixM.containsMouse ? Qt.alpha(Theme.primary, 0.25) : Qt.alpha(Theme.primary, 0.12)
+                        opacity: win.fixing !== "" && !busy ? 0.5 : 1
+                        Text {
+                            id: fixT
+                            anchors.centerIn: parent
+                            text: fixB.busy ? "läuft …" : (fixB.a?.art === "sicher" ? "󰖷 " : "󰆍 ") + "Beheben"
+                            color: Theme.primary; font.family: Theme.fontUi; font.pixelSize: 11
+                        }
+                        MouseArea {
+                            id: fixM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: win.fix(fixB.a)
+                        }
+                        Tooltip { target: fixB; show: fixM.containsMouse; text: (fixB.a?.titel ?? "") + ": " + (fixB.a?.text ?? "") + (fixB.a?.art === "sicher" ? "" : " (im Terminal)") }
                     }
                 }
             }

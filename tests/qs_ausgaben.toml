@@ -148,8 +148,8 @@ pruefe = 'o.twitch.source === "helix" && o.liveCount === 1'
 # scripts/health.py schreibt ~/.cache/quickshell/health.json, panels/Sidebar.qml liest sie per FileView
 befehl = 'scripts/health\.py$'
 datei = '@HOME@/.cache/quickshell/health.json'
-ausgabe = '''{"time":1797120000,"doctor":[{"section":"Backup","state":"ok","msg":"letztes Backup vor 3 h"},{"section":"Sicherheit","state":"warn","msg":"2 Pakete mit bekannten Lücken"},{"section":"Dienste","state":"fail","msg":"backup.service fehlgeschlagen","detail":["restic: Netz nicht erreichbar"]}],"updates":{"time":1797118000,"pkgs":[],"reboot":""},"lastUpgrade":1796900000,"archNews":[]}'''
-pruefe = 'o.healthState === "fail" && o.problems.length === 2'
+ausgabe = '''{"time":1797120000,"doctor":[{"section":"Backup","state":"ok","msg":"letztes Backup vor 3 h"},{"section":"Sicherheit","state":"warn","msg":"2 Pakete mit bekannten Lücken"},{"section":"Dienste","state":"fail","msg":"fehlgeschlagene Dienste","detail":["backup.service loaded failed failed Backup (Benutzer)"],"aktion":{"id":"dienst-neustart:backup.service","titel":"Dienst neu starten","art":"sicher","text":"systemctl --user restart backup.service"}},{"section":"Systemupdate","state":"warn","msg":"letztes Systemupdate vor 40 Tagen","detail":[],"aktion":{"id":"sysupdate","titel":"Systemupdate","art":"terminal","text":"sysupdate"}}],"updates":{"time":1797118000,"pkgs":[],"reboot":""},"lastUpgrade":1796900000,"archNews":[]}'''
+pruefe = 'o.healthState === "fail" && o.problems.length === 3 && o.problems.filter(p => p.aktion).length === 2'
 
 [sperre]
 # readlink -e ~/.cache/wallpaper-picker/current → lock/LockContent.qml (Hintergrundbild der Sperre)

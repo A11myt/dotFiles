@@ -875,6 +875,7 @@ class Watch(unittest.TestCase):
             notes = (home / "notify.log").read_text()
             self.assertIn("Backup: Backup eingerichtet, aber noch nie erfolgreich gelaufen", notes)
             self.assertIn("noch nie probeweise wiederhergestellt", notes)
+            self.assertIn("Beheben: backup verify", notes)       # Aktion im Text (Knopf über systemd-run-Attrappe)
             self.assertTrue((home / ".local/state/dotdoctor/watch.json").exists())
             self.assertTrue((home / ".local/state/dotdoctor/drift.json").exists())   # dotdrift lief mit
             self.assertIn("-u critical -a dotdoctor Sicherheit: 1 Paket mit bekannter Sicherheitslücke", notes)
