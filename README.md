@@ -165,7 +165,10 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   flickt Typdateien, an denen qmllint sonst scheitert. Fehler (Test rot): Syntax, kaputte Importe, unbekannte
   Eigenschaften/Funktionen eigener Singletons und von Quickshell-Typen, unbekannte Namen (ReferenceError), falsche
   Typen. Stil (unqualifizierter Zugriff, ungenutzte Importe …) nur mit `--alle`; bekannte Fehlalarme mit Begründung in
-  `KNOWN_FALSE`. `tests/test_qml_lint.py` prüft per Gegenprobe, dass eingebaute Tippfehler auffallen.
+  `KNOWN_FALSE`. Außerdem Fehler: JavaScript, das Qts Engine nicht kennt (`UNSUPPORTED_JS`: `flatMap`, `flat`, `at`,
+  `replaceAll`, `findLast`, `toSorted`, `Object.fromEntries`, benannte RegExp-Gruppen …) – qmllint schweigt dazu,
+  zur Laufzeit gibt es einen TypeError (Zeile mit `qs-js-ok` ausnehmen). `tests/test_qml_lint.py` prüft per
+  Gegenprobe, dass eingebaute Tippfehler auffallen, und gleicht die Liste mit der Engine von PySide6 ab.
   Braucht `qmllint` (`qt6-declarative`, sonst `pip install PySide6-Essentials`) und `zstd`; fehlt beides, übersprungen.
 - `tests/qs_sim.py` – startet die ganze Oberfläche (`shell.qml`) in einer echten QML-Engine (PySide6, ohne Bildschirm)
   mit **Attrappen aller Quickshell-Typen**: `tests/qs_stubgen.py` erzeugt sie aus denselben Typdateien wie der Lint

@@ -9,7 +9,8 @@ Ohne Quickshell-Typen meldet qmllint nur „Failed to import Quickshell“. Dies
   3. baut die `qs.*`-Module nach, die Quickshell zur Laufzeit selbst erzeugt (je Ordner ein Modul,
      `pragma Singleton` → Singleton),
   4. lässt qmllint über alle QML-Dateien laufen und teilt die Funde in „Fehler“ (Test schlägt fehl)
-     und „Hinweise“ (nur mit --alle sichtbar).
+     und „Hinweise“ (nur mit --alle sichtbar),
+  5. sucht JavaScript, das Qts Engine nicht kennt (UNSUPPORTED_JS, z. B. flatMap, replaceAll, at).
 
 Aufruf:  python3 tests/qs_lint.py [--alle] [--json]      Exit 1 bei Fehlern, 2 wenn qmllint/Typen fehlen
 qmllint: QMLLINT=…, sonst /usr/lib/qt6/bin/qmllint (qt6-declarative), qmllint6, qmllint, pyside6-qmllint.
@@ -238,6 +239,63 @@ def known_false(wid: str, msg: str) -> str | None:
     return None
 
 
+# JavaScript, das Qts Engine (V4) nicht kennt – qmllint meldet es nicht, zur Laufzeit gibt es einen TypeError
+# („… is not a function“), oft in einem try/catch verschluckt. Ermittelt mit der echten Engine (Qt 6.12);
+# tests/test_qml_lint.py prüft die Liste gegen die Engine von PySide6. (Name, Regex, Ersatz)
+UNSUPPORTED_JS = [
+    ("Array.prototype.flatMap", r"\.flatMap\(", "[].concat(...a.map(f))"),
+    ("Array.prototype.flat", r"\.flat\(", "[].concat(...a)"),
+    ("Array.prototype.at", r"\.at\(", "a[a.length - 1] bzw. a[i]"),
+    ("Array.prototype.findLast", r"\.findLast\(", "a.slice().reverse().find(f)"),
+    ("Array.prototype.findLastIndex", r"\.findLastIndex\(", "Schleife von hinten"),
+    ("Array.prototype.toSorted", r"\.toSorted\(", "a.slice().sort(f)"),
+    ("Array.prototype.toReversed", r"\.toReversed\(", "a.slice().reverse()"),
+    ("Array.prototype.toSpliced", r"\.toSpliced\(", "a.slice() + splice"),
+    ("Array.prototype.with", r"\.with\(", "a.slice(), dann b[i] = x"),
+    ("String.prototype.replaceAll", r"\.replaceAll\(", "s.replace(/…/g, x) oder s.split(a).join(b)"),
+    ("String.prototype.matchAll", r"\.matchAll\(", "Schleife mit RegExp.exec und /g"),
+    ("String.prototype.trimStart", r"\.trimStart\(", "s.replace(/^\\s+/, \"\")"),
+    ("String.prototype.trimEnd", r"\.trimEnd\(", "s.replace(/\\s+$/, \"\")"),
+    ("String.prototype.isWellFormed", r"\.isWellFormed\(", "–"),
+    ("String.prototype.toWellFormed", r"\.toWellFormed\(", "–"),
+    ("Object.fromEntries", r"\bObject\.fromEntries\(", "entries.reduce((o, [k, v]) => (o[k] = v, o), {})"),
+    ("Object.hasOwn", r"\bObject\.hasOwn\(", "Object.prototype.hasOwnProperty.call(o, k)"),
+    ("Object.groupBy", r"\bObject\.groupBy\(", "reduce"),
+    ("Map.groupBy", r"\bMap\.groupBy\(", "reduce"),
+    ("Array.fromAsync", r"\bArray\.fromAsync\(", "–"),
+    ("structuredClone", r"\bstructuredClone\(", "JSON.parse(JSON.stringify(x))"),
+    ("Promise.allSettled", r"\bPromise\.allSettled\(", "–"),
+    ("Promise.any", r"\bPromise\.any\(", "–"),
+    ("Promise.withResolvers", r"\bPromise\.withResolvers\(", "–"),
+    ("globalThis", r"\bglobalThis\b", "–"),
+    ("WeakRef", r"\bWeakRef\b", "–"),
+    ("BigInt", r"\bBigInt\(|\b\d+n\b", "Number"),
+    ("Set.prototype.union", r"\.union\(", "new Set([...a, ...b])"),
+    ("Set.prototype.intersection", r"\.intersection\(", "[...a].filter(x => b.has(x))"),
+    ("benannte RegExp-Gruppen", r"\(\?<[A-Za-z_]", "nummerierte Gruppen (m[1]); .groups ist undefined"),
+]
+JS_OK = "qs-js-ok"   # Zeile bewusst ausnehmen (z. B. Bash-Code in einem String): Kommentar mit qs-js-ok
+
+
+def js_findings(src: Path = QS) -> list[dict]:
+    """UNSUPPORTED_JS in allen QML-/JS-Dateien (Kommentare ausgenommen) – Funde im Format von lint()."""
+    rxs = [(name, re.compile(rx), fix) for name, rx, fix in UNSUPPORTED_JS]
+    found = []
+    for f in sorted([*src.rglob("*.qml"), *src.rglob("*.js")]):
+        rel = str(f.relative_to(ROOT)) if f.is_relative_to(ROOT) else str(f)
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if JS_OK in line or line.lstrip().startswith(("//", "*", "/*")):
+                continue
+            code = re.sub(r"\s//\s.*$", "", line)
+            for name, rx, fix in rxs:
+                m = rx.search(code)
+                if m:
+                    found.append({"file": rel, "line": n, "col": m.start() + 1, "id": "unsupported-js",
+                                  "type": "error", "error": True, "why": None,
+                                  "msg": f"{name} gibt es in Qts JS-Engine nicht (TypeError zur Laufzeit) – stattdessen: {fix}"})
+    return found
+
+
 def lint(src: Path = QS, qmllint: str | None = None, types: Path | None = None) -> list[dict]:
     """Alle Funde: {file (relativ zum Repo), line, col, id, type, msg, error (bool), why (Fehlalarm)}."""
     qmllint = qmllint or find_qmllint()
@@ -276,6 +334,7 @@ def lint(src: Path = QS, qmllint: str | None = None, types: Path | None = None) 
             why = known_false(wid, msg)
             found.append({"file": rel, "line": w.get("line") or 0, "col": w.get("column") or 0, "id": wid,
                           "type": w.get("type", ""), "msg": msg, "why": why, "error": why is None and is_error})
+    found += js_findings(src)
     found.sort(key=lambda x: (not x["error"], x["file"], x["line"], x["col"]))
     return found
 
