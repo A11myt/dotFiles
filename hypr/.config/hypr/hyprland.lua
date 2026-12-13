@@ -8,7 +8,12 @@ require("keybinds")
 require("rules")
 
 -- monitors
-hl.monitor({ output = "eDP-1",    mode = "1920x1080@60", position = "0x0",    scale = 1 })
+local hw = require("hw")   -- Hardware aus hwprofil (eingebauter Bildschirm, GPU)
+if hw.has("thinkpad") then  -- T470: Panel und Dock-Anschlüsse fest
+    hl.monitor({ output = hw.bildschirm_intern, mode = "1920x1080@60", position = "0x0", scale = 1 })
+elseif hw.bildschirm_intern ~= "" then   -- anderer Laptop: eigenes Panel links, beste Auflösung
+    hl.monitor({ output = hw.bildschirm_intern, mode = "preferred", position = "0x0", scale = 1 })
+end
 hl.monitor({ output = "DP-3",     mode = "1920x1080@60", position = "1920x0", scale = 1 })
 hl.monitor({ output = "HDMI-A-2", mode = "1920x1080@60", position = "3840x0", scale = 1 })
 -- alle anderen (Port-Namen wechseln je nach Dock: DP-4, DP-5 …): beste Auflösung, rechts anfügen.

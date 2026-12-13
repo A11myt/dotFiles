@@ -10,7 +10,8 @@ hwprofil liest dafür nur /sys und /proc (keine Root-Rechte, keine Zusatzprogram
   hwprofil merkmale        nur die Merkmale, eins pro Zeile (für install.sh)
   hwprofil hat <merkmal>   Exit 0, wenn das Merkmal zutrifft, sonst 1
   hwprofil pakete          Pakete aus packages/hw/<merkmal>.txt für die zutreffenden Merkmale
-  hwprofil speichern       Profil nach ~/.local/state/hwprofil/profil.json schreiben (liest die Oberfläche)
+  hwprofil speichern       Profil nach ~/.local/state/hwprofil/ schreiben: profil.json (Quickshell, dotdoctor),
+                           profil.lua (Hyprland, hypr/hw.lua). Läuft bei jedem Hyprland-Start
 
 Merkmale:
   cpu-intel, cpu-amd                 Prozessor (→ Microcode)
@@ -217,12 +218,38 @@ def show(prof: dict) -> None:
         print(f"  ⚠ unbekannt in {CONFIG}: {', '.join(hand['unbekannt'])} (bekannt: {', '.join(MERKMALE)})")
 
 
+def lua_str(s: str) -> str:
+    """Lua-Zeichenkette; alles außer harmlosen ASCII-Zeichen als \\ddd (Bytes, auch UTF-8)."""
+    safe = set(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_.:/()")
+    return '"' + "".join(chr(b) if b in safe else f"\\{b:03d}" for b in s.encode()) + '"'
+
+
+def to_lua(prof: dict) -> str:
+    """Das Nötigste für die Hyprland-Config als Lua-Tabelle (Lua kann kein JSON)."""
+    gpu = prof["gpus"][0]["hersteller"] if prof["gpus"] else ""
+    lines = ["-- von hwprofil speichern erzeugt – nicht bearbeiten (Korrekturen: ~/.config/hwprofil/merkmale)",
+             "return {",
+             "    merkmale = { " + "".join(f"[{lua_str(m)}] = true, " for m in prof["merkmale"]) + "},",
+             f"    gpu = {lua_str(gpu)},                -- Haupt-GPU: intel, amd, nvidia oder leer",
+             "    gpus = { " + "".join(f"{lua_str(g['hersteller'])}, " for g in prof["gpus"]) + "},",
+             f"    bildschirm_intern = {lua_str(prof['bildschirm_intern'])},",
+             f"    helligkeit = {lua_str(prof['helligkeit'])},",
+             "}"]
+    return "\n".join(lines) + "\n"
+
+
+def _write(path: Path, text: str) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
 def save(prof: dict, path: Path = None) -> Path:
+    """profil.json und daneben profil.lua schreiben; gibt den Pfad der JSON-Datei zurück."""
     path = path or STATE
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(prof, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _write(path, json.dumps(prof, ensure_ascii=False, indent=1) + "\n")
+    _write(path.with_suffix(".lua"), to_lua(prof))
     return path
 
 

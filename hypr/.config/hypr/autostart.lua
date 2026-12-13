@@ -1,5 +1,7 @@
 -- Dauerprozesse über logrun: Ausgabe nach ~/.logs/<name>.log, über 1 MB → <name>.log.1 (wächst nicht unbegrenzt)
 hl.on("hyprland.start", function()
+    -- Hardware-Profil auffrischen (hw.lua, Quickshell, dotdoctor) – nach einem Umzug auf neue Hardware
+    hl.exec_cmd("~/.local/bin/hwprofil speichern")
     hl.exec_cmd("/usr/bin/gnome-keyring-daemon --start --components=secrets,pkcs11")
     -- SSH-Key sofort laden: Passphrase aus dem Keyring (PAM-entsperrt), Fallback Zenity
     hl.exec_cmd("SSH_ASKPASS_REQUIRE=force SSH_ASKPASS=$HOME/.local/bin/ssh-askpass-keyring.sh setsid ssh-add $HOME/.ssh/id_ed25519 < /dev/null > /dev/null 2>&1")
