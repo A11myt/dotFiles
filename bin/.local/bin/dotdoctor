@@ -1709,10 +1709,10 @@ def _log_aktion(aid: str, rc: int | None, how: str) -> None:
 
 def terminal_cmd(a: dict) -> list[str]:
     """Befehl in einem neuen Terminal, das nach dem Ende offen bleibt (Ergebnis lesen, sudo-Passwort eingeben)."""
-    term = os.environ.get("TERMINAL") or "alacritty"
+    term = [os.environ["TERMINAL"]] if os.environ.get("TERMINAL") else ["alacritty", "--class", "floating-term"]
     script = (f"printf '\\033[1m%s\\033[0m\\n\\n' {shlex.quote(a['titel'] + ': ' + a['text'])}; "
               f"{shlex.join(a['befehl'])}; rc=$?; echo; read -rp \"Fertig (Exit $rc) – Enter schließt \" _")
-    return [term, "-e", "bash", "-c", script]
+    return [*term, "-e", "bash", "-c", script]
 
 
 def run_aktion(aid: str, popen=subprocess.Popen, run=subprocess.run, tty: bool | None = None) -> int:
