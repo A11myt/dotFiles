@@ -117,8 +117,27 @@ render() {
     printf '%s' "$s"
 }
 
+# Kopiert nur, was sich unterscheidet; die vorige Fassung bleibt als <datei>.vor-install liegen.
+put() {
+    local src=$1 dst=$SYSROOT$2
+    if [[ -f $dst ]] && cmp -s "$src" "$dst"; then note "unverändert: $2"; return; fi
+    [[ -e $dst ]] && note "aktualisiert: $2 (alte Fassung: $2.vor-install)" || note "neu: $2"
+    run sudo install -Dm644 -b -S .vor-install "$src" "$dst"
+}
+
+# Aktive Repos einer pacman.conf ([options] zählt nicht)
+repos() { [[ -f $1 ]] && sed -n 's/^\[\([^]]*\)\][[:space:]]*$/\1/p' "$1" | grep -vx options; }
+
 # ── Pakete ────────────────────────────────────────────────────────
 if (( PACKAGES )); then
+    # pkglist.txt braucht die Repos aus system/pacman/pacman.conf (multilib für steam/lib32-*). Ein frisches
+    # archinstall hat multilib oft aus – dann bräche pacman ab, bevor --system die pacman.conf kopiert.
+    mapfile -t missing < <(comm -23 <(repos system/pacman/pacman.conf | sort) <(repos "$SYSROOT/etc/pacman.conf" | sort))
+    if (( ${#missing[@]} )); then
+        log "pacman.conf aus dem Repo zuerst (fehlende Repos: ${missing[*]})"
+        put system/pacman/pacman.conf /etc/pacman.conf
+        run sudo pacman -Sy
+    fi
     log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
     run sudo pacman -S --needed --noconfirm - < packages/pkglist.txt
     if ! command -v yay >/dev/null; then
@@ -220,14 +239,6 @@ if [[ $(git -C "$REPO" config --get core.hooksPath || true) == hooks ]]; then no
 else run git -C "$REPO" config core.hooksPath hooks; fi
 
 # ── Systemdateien ─────────────────────────────────────────────────
-# Kopiert nur, was sich unterscheidet; die vorige Fassung bleibt als <datei>.vor-install liegen.
-put() {
-    local src=$1 dst=$SYSROOT$2
-    if [[ -f $dst ]] && cmp -s "$src" "$dst"; then note "unverändert: $2"; return; fi
-    [[ -e $dst ]] && note "aktualisiert: $2 (alte Fassung: $2.vor-install)" || note "neu: $2"
-    run sudo install -Dm644 -b -S .vor-install "$src" "$dst"
-}
-
 if (( SYSTEM )); then
     log "Systemdateien nach /etc (system/MANIFEST: greetd/ReGreet, PAM, pacman, Timeshift, Firewall, Härtung …)"
     # Quelle Ziel Optionen [Hinweis] – Optionen: einmal (Ziel gehört danach dem Rechner), vorlage (@HOME@ ersetzen)

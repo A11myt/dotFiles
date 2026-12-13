@@ -151,6 +151,18 @@ abnahme                              # was ist auf diesem Rechner noch nicht abg
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
 
+**Arch-Probe** (`./check.sh --arch`, braucht Netz): `tests/archprobe.py` holt das offizielle Arch-Bootstrap-Archiv
+(sha256 gegen die Prüfsummen des Spiegels) nach `~/.cache/dotfiles-archprobe` und betritt es per `unshare` – ohne
+root, VM oder Docker, also auch auf der claude-box oder einem anderen Linux. Dort läuft echtes pacman mit Arch-Schlüsselbund und
+der `pacman.conf` aus `system/`:
+
+- `archprobe.py pakete` löst `packages/pkglist.txt` vollständig auf (fehlende/umbenannte Namen, Konflikte zwischen
+  den Paketen samt Abhängigkeiten, auch über `provides` und mit Versionsgrenzen) und prüft `packages/aur.txt` gegen das
+  AUR (fehlt, inzwischen in den offiziellen Repos, verwaist, als veraltet markiert). So fiel auf, dass `steam` und
+  `lib32-*` multilib brauchen, das ein frisches archinstall oft aus hat – `install.sh --packages` kopiert deshalb die
+  `pacman.conf` aus dem Repo zuerst, wenn ihr Repos fehlen.
+- `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
+
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):
 
 - `tests/hl_sim.lua` – Attrappe der Hyprland-`hl`-API. `tests/test_hypr_config.py` lädt damit `hyprland.lua` und die
