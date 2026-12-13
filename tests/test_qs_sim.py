@@ -108,7 +108,7 @@ class QsSimTest(unittest.TestCase):
                     self.assertEqual(unused, [[]], "Beispielausgaben, die kein Befehl abgerufen hat "
                                                    "(befehl-Regex veraltet?)")
                     fed = {e["data"] for e in events if e["t"] == "sample"}
-                    self.assertGreaterEqual(len(fed), 10, f"zu wenige Beispielausgaben angekommen: {sorted(fed)}")
+                    self.assertGreaterEqual(len(fed), 15, f"zu wenige Beispielausgaben angekommen: {sorted(fed)}")
 
     def test_detects_runtime_errors(self):
         """Gegenprobe: eingebaute Laufzeitfehler müssen gemeldet werden."""

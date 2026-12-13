@@ -40,6 +40,7 @@ QtObject {
     onAdapterChanged: if (adapter) adapter.qsSimFile = fv
     Component.onCompleted: {
         for (const c of qsSimChildren) if (c && c.qsSimType === "JsonAdapter") adapter = c
+        QsSim.watchers.push(fv)
     }
     function text() { if (!qsSimDone) qsSimRead(); return qsSimText }
     function data() { return text() }

@@ -7,6 +7,8 @@
 # Danach wird geprüft, ob die Ausgabe angekommen ist, am Objekt, in dem der Process steht (`o`):
 #   pruefe = "<JS-Ausdruck mit o>"   muss wahr sein (z. B. o.txt === "…")
 #   ohne pruefe, Ausgabe ist JSON:   eine Eigenschaft von o muss danach genau diesen Wert haben
+#   datei = "<pfad>"                 die Ausgabe wird (auch) in diese Datei geschrieben, wie es das Skript tut;
+#                                    FileViews mit watchChanges auf diesen Pfad melden fileChanged()
 # Viele Auswertungen schlucken Fehler per try/catch – ohne diese Prüfung fiele ein kaputtes Format nicht auf.
 #
 # Die Ausgaben sollen dem echten Format der Skripte entsprechen (Quelle steht jeweils dabei). @HOME@ wird zum
@@ -117,3 +119,23 @@ pruefe = 'o.fg.profiles.length === 2 && o.fontProfile !== null && o.fontProfile.
 # ~/.local/bin/nightlight state → panels/QuickSettings.qml (night), panels/Settings.qml (nl)
 befehl = 'bin/nightlight state$'
 ausgabe = '''{"temp":4000,"active":true,"mode":"auto","enabled":true,"night_temp":4000,"from":"15:54","to":"08:08","installed":true}'''
+
+# ── Konten (Zustand „belebt“, Schritt „Konten“: ein Postfach, zwei Twitch-Kanäle) ──
+
+[mail]
+# scripts/mail.py <mail.json> → services/Accounts.qml (mail), bar/MailPill.qml
+befehl = 'scripts/mail\.py '
+ausgabe = '''{"key":"[]","time":1797120000,"accounts":[{"name":"Privat","user":"nutzer@example.org","web":"https://mail.example.org","unread":2,"mails":[{"from":"Anna","subject":"Grillen am Samstag?","date":1797116400},{"from":"Bahn","subject":"Ihre Fahrkarte","date":1797112800}]},{"name":"Arbeit","user":"n@firma.example","web":"","unread":0,"mails":[],"error":"kein Passwort im Schlüsselbund"}],"unread":2}'''
+
+[twitch]
+# scripts/twitch.py <kanäle> → services/Accounts.qml (twitch, liveCount)
+befehl = 'scripts/twitch\.py '
+ausgabe = '''{"key":"kanal1,kanal2","channels":[{"login":"kanal1","live":true,"title":"Speedrun","game":"Celeste","viewers":1234,"since":"2026-12-13T07:00:00Z"},{"login":"kanal2","live":false,"title":"","game":"","viewers":0,"since":""}],"source":"helix"}'''
+pruefe = 'o.twitch.source === "helix" && o.liveCount === 1'
+
+[gesundheit]
+# scripts/health.py schreibt ~/.cache/quickshell/health.json, panels/Sidebar.qml liest sie per FileView
+befehl = 'scripts/health\.py$'
+datei = '@HOME@/.cache/quickshell/health.json'
+ausgabe = '''{"time":1797120000,"doctor":[{"section":"Backup","state":"ok","msg":"letztes Backup vor 3 h"},{"section":"Sicherheit","state":"warn","msg":"2 Pakete mit bekannten Lücken"},{"section":"Dienste","state":"fail","msg":"backup.service fehlgeschlagen","detail":["restic: Netz nicht erreichbar"]}],"updates":{"time":1797118000,"pkgs":[],"reboot":""},"lastUpgrade":1796900000,"archNews":[]}'''
+pruefe = 'o.healthState === "fail" && o.problems.length === 2'

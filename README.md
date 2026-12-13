@@ -184,8 +184,9 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   zusammengesetzte Befehle). Nebenwirkungsfreie Repo-Skripte (`RUN_SCRIPTS`: `keybinds.py`, `sysstat.sh`,
   `slowstat.sh`) laufen wirklich, ihre Ausgabe geht an das QML (Exit ≠ 0 ist ein Fehler); alle anderen Befehle
   startet die Attrappe nicht. Im Zustand „belebt“ bekommen Befehle mit **Beispielausgabe** (`tests/qs_ausgaben.toml`:
-  Wetter, Vorhersage, Updates, Wallpaper, wallhaven, Zwischenablage, Soundkarten, Nachrichten, Termine,
-  `wallthemes`/`fontgen`/`nightlight state`) diese als stdout; danach wird geprüft, ob sie im QML angekommen ist
+  Wetter, Vorhersage, Updates, Wallpaper, wallhaven, Zwischenablage, Soundkarten, Nachrichten, Termine, Mail, Twitch,
+  Gesundheit, `wallthemes`/`fontgen`/`nightlight state`; der Schritt „Konten“ richtet dafür ein Postfach und
+  Twitch-Kanäle ein) diese als stdout bzw. als Datei (`datei`, z. B. `health.json` – beobachtende FileViews merken es); danach wird geprüft, ob sie im QML angekommen ist
   (`pruefe`-Ausdruck oder: eine Eigenschaft hat genau den JSON-Wert) – die Auswertungen schlucken Fehler sonst per
   `try/catch`. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.

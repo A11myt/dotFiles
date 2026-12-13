@@ -60,11 +60,11 @@ def load_samples(path: Path = SAMPLES_FILE) -> dict[str, dict]:
     import tomllib
     out = {}
     for name, s in tomllib.loads(path.read_text(encoding="utf-8")).items():
-        unknown = set(s) - {"befehl", "ausgabe", "code", "pruefe"}
+        unknown = set(s) - {"befehl", "ausgabe", "code", "pruefe", "datei"}
         if unknown or "befehl" not in s or "ausgabe" not in s:
             raise ValueError(f"{path.name} [{name}]: braucht befehl und ausgabe, unbekannt: {sorted(unknown)}")
         out[name] = {"rx": re.compile(s["befehl"]), "out": s["ausgabe"], "code": int(s.get("code", 0)),
-                     "pruefe": s.get("pruefe", "").strip()}
+                     "pruefe": s.get("pruefe", "").strip(), "datei": s.get("datei", "")}
     return out
 
 
@@ -94,8 +94,11 @@ def make_runner(tmp: Path, samples: dict | None = None):
                 for name, smp in (samples or {}).items():
                     if smp["rx"].search(line):
                         self.used.add(name)
+                        if smp["datei"]:   # Skript schreibt sein Ergebnis (auch) in eine Datei
+                            Path(smp["datei"]).parent.mkdir(parents=True, exist_ok=True)
+                            Path(smp["datei"]).write_text(smp["out"], encoding="utf-8")
                         return json.dumps({"ran": True, "code": smp["code"], "out": smp["out"], "err": "",
-                                           "sample": name})
+                                           "sample": name, "file": smp["datei"]})
                 return json.dumps({"ran": False})
             env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
             try:
@@ -138,7 +141,8 @@ def make_runner(tmp: Path, samples: dict | None = None):
 
     # @HOME@ in Beispielausgaben → Wegwerf-$HOME; dort genannte Bilder als kleine Platzhalter anlegen
     from PySide6.QtGui import QColor, QImage
-    samples = {n: {**smp, "out": smp["out"].replace("@HOME@", str(home))} for n, smp in (samples or {}).items()}
+    samples = {n: {**smp, "out": smp["out"].replace("@HOME@", str(home)), "datei": smp["datei"].replace("@HOME@", str(home))}
+               for n, smp in (samples or {}).items()}
     for smp in samples.values():
         for m in re.finditer(r"(%s/[^\s\"]+\.(?:jpe?g|png))" % re.escape(str(home)), smp["out"]):
             img = Path(m.group(1))
@@ -414,12 +418,18 @@ STATES = {
             s.notification(n)
             if (n.tracked) s.trackedNotifications.values = [...s.trackedNotifications.values, n]
         }"""),
+        # Mail/Twitch-Abruf auslösen (Antworten: tests/qs_ausgaben.toml [mail], [twitch])
+        ("Konten", """
+        Accounts.mailAccounts = [{ name: "Privat", user: "nutzer@example.org", host: "imap.example.org", web: "https://mail.example.org" }]
+        Accounts.refreshMail(true)
+        Config.set("twitch", ["kanal1", "kanal2"])"""),
         # Gegenprobe: kommt der Zustand in der Oberfläche an?
         ("prüfen", """
         const fail = []
         if (Notifs.all.length !== 1 || Notifs.popups.length !== 1) fail.push("Benachrichtigung nicht angekommen")
         if (!Cava.playing) fail.push("Musik nicht erkannt (Cava.playing)")
         if (!Theme.c || Object.keys(Theme.c).length < 10) fail.push("colors.json nicht geladen")
+        if (Accounts.mail.unread !== 2) fail.push("Mail-Beispiel nicht angekommen (Accounts.mail.unread)")
         if (fail.length) throw new Error("Zustand belebt: " + fail.join(", "))"""),
     ],
 }

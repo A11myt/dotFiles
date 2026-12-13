@@ -15,6 +15,7 @@ import Quickshell
         qsSimFeed(stdout, r.out)
         running = false
         exited(r.code, 0)
+        if (r.file) QsSim.touched(r.file)
         // Beispielausgabe (tests/qs_ausgaben.toml): ist sie im QML angekommen?
         if (r.sample) QsSim.log("sample", { name: r.sample, fail: QsSimRunner.check(self, r.sample) })
     }
