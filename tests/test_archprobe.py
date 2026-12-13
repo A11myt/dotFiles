@@ -104,6 +104,12 @@ class ArchprobeAuswertung(unittest.TestCase):
         self.assertIn(("system", "greetd.service"), ap.units())
         self.assertTrue(all(dst.startswith("/etc/") for _, dst, _ in ap.manifest()))
 
+    def test_absturz_erkennen(self):
+        out = ("  ✓ Links öffnen mit bash: line 1: xdg-mime: command not found\n  ⚠ 45 Programme fehlen\n"
+               "Traceback (most recent call last):\n/x/y: line 3: z: unbound variable\n")
+        self.assertEqual(len(ap.crash_lines(out)), 3)
+        self.assertEqual(ap.crash_lines("  ⚠ kein Backup von ~ eingerichtet\n"), [])
+
     def test_pacman_conf_fuer_container(self):
         conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
         out = ap.pacman_conf_for_probe(conf)
@@ -133,6 +139,9 @@ class ArchprobeEcht(unittest.TestCase):
 
     def test_system(self):
         self.assertEqual(ap.main(["system"]), 0)
+
+    def test_home(self):
+        self.assertEqual(ap.main(["home"]), 0)
 
 
 if __name__ == "__main__":

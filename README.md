@@ -172,6 +172,15 @@ der `pacman.conf` aus `system/`:
   PAM-Module und eingebundene Dateien von `/etc/pam.d/greetd`, sysctl-Schlüssel, Dienste aus `system/UNITS`
   aktiviert, `systemd-analyze verify`. `sudo` ist dort eine Attrappe (man ist schon root); Besitzer (`install -o/-g`)
   lassen sich im User-Namespace nicht setzen und werden nur gemeldet.
+- `archprobe.py home` lässt `install.sh` als Benutzer in einem leeren `$HOME` laufen (echtes stow von Arch; der
+  zweite Lauf darf nichts ändern), prüft, dass `~/.config`, `~/.local`, `~/.local/share` und `~/.local/state` echte
+  Ordner bleiben, die eigenen User-Units mit `systemd-analyze verify` und dass `dotdoctor` (auch `--json`), `dotdrift
+  --json`, `abnahme kurz`, `wallthemes`/`fontgen`/`nightlight state` und `sysupdate --check --json` auf dem frischen
+  System nicht abstürzen (Befunde sind dort normal). So fiel auf, dass stow in einem frischen `$HOME` `~/.local` als
+  Ganzes ins Repo verlinkt hätte (Kalender-Adressen, Schlüsselbund und Backup-Stand wären im Arbeitsbaum gelandet) –
+  `install.sh` legt diese Ordner jetzt vorher an und warnt bei einem gefalteten Link. Außerdem zeigte `dotdoctor` ohne
+  `xdg-utils` „✓ Links öffnen mit … command not found“ und ohne erreichbares systemd dessen Fehlermeldungen als
+  „fehlgeschlagene Dienste“.
 - `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):

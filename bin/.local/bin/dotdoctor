@@ -541,8 +541,26 @@ def check_sysupdate() -> None:
 
 
 def check_failed_units() -> None:
-    rc, out = sh("systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain")
-    report("warn" if out else "ok", "keine fehlgeschlagenen Dienste" if not out else "fehlgeschlagene Dienste", out)
+    # stdout und Fehler getrennt: Ist systemd nicht erreichbar (kein Bus, Container), sind die Fehlermeldungen
+    # keine „fehlgeschlagenen Dienste“ (gefunden mit tests/archprobe.py home)
+    failed, unreachable = [], []
+    for scope in ([], ["--user"]):
+        try:
+            r = subprocess.run(["systemctl", *scope, "--failed", "--no-legend", "--plain"],
+                               capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            unreachable.append("user" if scope else "system")
+            continue
+        if r.returncode:
+            unreachable.append("user" if scope else "system")
+        else:
+            failed += [l for l in r.stdout.splitlines() if l.strip()]
+    if failed:
+        report("warn", "fehlgeschlagene Dienste", "\n".join(failed))
+    elif not unreachable:
+        report("ok", "keine fehlgeschlagenen Dienste")
+    if unreachable:
+        report("warn", f"systemd ({', '.join(unreachable)}) nicht erreichbar – fehlgeschlagene Dienste nicht geprüft")
 
 
 # ── Sicherheit ─────────────────────────────────────────────────────────────
@@ -1274,6 +1292,8 @@ def check_desktop() -> None:
     rc, out = sh("fc-list : family | grep -i 'emoji'")
     report("ok" if out else "warn", "Emoji-Schrift installiert" if out else "keine Emoji-Schrift → noto-fonts-emoji installieren")
     rc, out = sh("xdg-mime query default x-scheme-handler/https")
+    if rc:
+        out = ""   # xdg-mime fehlt (xdg-utils) oder scheitert: Fehlertext ist kein Browser
     report("ok" if out else "warn", f"Links öffnen mit {out}" if out else "kein Standard-Browser für Links (xdg-settings set default-web-browser …)")
 
 

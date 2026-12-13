@@ -9,6 +9,9 @@ Dort laufen echtes pacman mit dem Schlüsselbund von Arch und der pacman.conf au
   archprobe.py system             install.sh --system in einer Wegwerf-Kopie (zweimal: ändert der zweite Lauf
                                   nichts?), danach /etc mit den echten Programmen: nft -c, sshd -t, PAM-Module,
                                   sysctl-Schlüssel, Dienste aus system/UNITS aktiviert, systemd-analyze verify
+  archprobe.py home               install.sh als Benutzer in leerem $HOME (zweimal: ändert nichts?), Sammelordner
+                                  (~/.local …) bleiben echte Ordner, systemd-analyze verify der User-Units,
+                                  dotdoctor/dotdrift/abnahme/… auf dem frischen System ohne Absturz
   archprobe.py shell [befehl …]   im Container eine Shell bzw. einen Befehl starten
   archprobe.py pakete [--json]    packages/pkglist.txt mit echtem pacman auflösen (fehlende Namen, Konflikte),
                                   packages/aur.txt gegen das AUR (fehlt, verwaist, inzwischen in den Repos),
@@ -533,6 +536,7 @@ def fresh_work() -> Path:
 
 def wenter(cmd: str, **kw) -> subprocess.CompletedProcess:
     kw.setdefault("capture", True)
+    cmd = "mkdir -p /tmp/xdg-jason; " + cmd   # /tmp ist je Aufruf ein frisches tmpfs
     return enter(cmd, root=WORK, binds={str(PKG_CACHE): "/var/cache/pacman/pkg"}, **kw)
 
 
@@ -647,7 +651,86 @@ def cmd_system() -> int:
     if owners_set:
         add("warn", "Besitzer nicht gesetzt (geht im Namespace nicht, nur protokolliert): " + "; ".join(owners_set))
     _rm_tree(WORK)
+    return print_befunde(befunde)
 
+
+# ── install.sh als Benutzer + eigene Werkzeuge auf dem frischen System ──
+# Nur lesende Aufrufe: dürfen auf einem frischen System Befunde melden (Exit 1), aber nicht abstürzen
+FRESH_CMDS = ["dotdoctor", "dotdoctor --json", "dotdrift --json", "abnahme kurz", "wallthemes state", "fontgen state",
+              "nightlight state", "sysupdate --check --json"]
+CRASH = re.compile(r"Traceback \(most recent call last\)|command not found|unbound variable|syntax error|"
+                   r"No such file or directory|: line \d+: ")
+XDG_DIRS = [".config", ".local", ".local/share", ".local/state"]
+ENV_J = "HOME=/home/jason USER=jason LANG=C.UTF-8 XDG_RUNTIME_DIR=/tmp/xdg-jason"
+
+
+def crash_lines(out: str) -> list[str]:
+    return [l.strip() for l in out.splitlines() if CRASH.search(l)]
+
+
+def snapshot_cmd() -> str:
+    """Alle Einträge unter ~ außer dem Repo selbst, mit Linkziel und Inhaltsprüfsumme."""
+    return ("cd /home/jason && find . -path ./Workspace -prune -o -print0 | sort -z | "
+            "xargs -0 -I{} sh -c 'if [ -L \"{}\" ]; then echo \"{} -> $(readlink \"{}\")\"; "
+            "elif [ -f \"{}\" ]; then echo \"{} $(md5sum < \"{}\")\"; else echo \"{} /\"; fi'")
+
+
+def cmd_home() -> int:
+    build_rootfs()
+    log("Wegwerf-Kopie des Rootfs mit dem Arbeitsstand des Repos")
+    fresh_work()
+    r = wenter(f"pacman -S --needed --noconfirm {' '.join(SYSTEM_TOOLS)} && useradd -U jason")
+    if r.returncode:
+        print(r.stdout[-2000:])
+        raise ProbeUnmoeglich("Pakete/Benutzer für die Home-Probe ließen sich nicht einrichten")
+    befunde: list[tuple[str, str]] = []
+    add = lambda kind, text: befunde.append((kind, text))  # noqa: E731
+
+    log("install.sh als Benutzer in leerem $HOME (zweimal)")
+    r1 = wenter(f"cd {REPO_IN} && {ENV_J} ./install.sh 2>&1")
+    if r1.returncode:
+        add("bad", f"install.sh bricht ab (Exit {r1.returncode}):\n" + r1.stdout[-1500:])
+    else:
+        add("ok", "install.sh verlinkt in leeres $HOME (echtes stow von Arch)")
+        before = wenter(snapshot_cmd()).stdout
+        r2 = wenter(f"cd {REPO_IN} && {ENV_J} ./install.sh 2>&1")
+        after = wenter(snapshot_cmd()).stdout
+        if r2.returncode or before != after:
+            diff = sorted(set(before.splitlines()) ^ set(after.splitlines()))
+            add("bad", "zweiter Lauf von install.sh ändert ~: " + "; ".join(diff[:10] or [r2.stdout[-400:]]))
+        else:
+            add("ok", f"zweiter Lauf ändert nichts in ~ ({len(after.splitlines())} Einträge)")
+    links = [d for d in XDG_DIRS if wenter(f"test -L /home/jason/{d}").returncode == 0]
+    if links:
+        add("bad", f"Sammelordner sind Links ins Repo (Programme schrieben ins Repo): {links}")
+    else:
+        add("ok", f"Sammelordner bleiben echte Ordner ({', '.join('~/' + d for d in XDG_DIRS)})")
+
+    log("User-Units: systemd-analyze verify")
+    r = wenter(f"cd /home/jason/.config/systemd/user && {ENV_J} systemd-analyze verify --man=no --user "
+               "$(ls *.service *.timer *.socket 2>/dev/null | grep -v '@') 2>&1")
+    noise = ("Failed to connect", "not booted", "/run/systemd", "Read-only file system")
+    lines = [l for l in r.stdout.splitlines() if l.strip() and not any(n in l for n in noise)]
+    add("bad" if lines else "ok", "systemd-analyze verify (eigene User-Units)" + (":\n" + "\n".join(lines) if lines else ""))
+
+    log("Eigene Werkzeuge auf dem frischen System")
+    for c in FRESH_CMDS:
+        r = wenter(f"cd /home/jason && {ENV_J} PATH=/home/jason/.local/bin:/usr/local/bin:/usr/bin timeout 120 {c} 2>&1")
+        problems = crash_lines(r.stdout)
+        if r.returncode not in (0, 1, 10):
+            problems.append(f"Exit {r.returncode}")
+        if "--json" in c and not problems:
+            try:
+                json.loads(r.stdout[r.stdout.index("{"):] if "{" in r.stdout else r.stdout)
+            except ValueError:
+                problems.append("keine gültige JSON-Ausgabe")
+        add("bad" if problems else "ok", f"{c}: " + ("; ".join(dict.fromkeys(problems))[:600] if problems
+                                                    else f"läuft (Exit {r.returncode})"))
+    _rm_tree(WORK)
+    return print_befunde(befunde)
+
+
+def print_befunde(befunde: list[tuple[str, str]]) -> int:
     fail = 0
     for kind, text in befunde:
         sym = {"ok": "\033[32m✓\033[0m", "bad": "\033[31m✗\033[0m", "warn": "\033[33m⚠\033[0m"}[kind]
@@ -664,6 +747,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pakete"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("befehle"); p.add_argument("--json", action="store_true")
     sub.add_parser("system")
+    sub.add_parser("home")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "rootfs":
@@ -678,6 +762,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_befehle(a.json)
         if a.cmd == "system":
             return cmd_system()
+        if a.cmd == "home":
+            return cmd_home()
     except ProbeUnmoeglich as e:
         print(f"archprobe: Probe nicht möglich: {e}", file=sys.stderr)
         return 2
