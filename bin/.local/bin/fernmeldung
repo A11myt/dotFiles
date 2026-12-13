@@ -18,6 +18,8 @@ Zustand:                          ~/.local/state/fernmeldung/ (status.json, wart
 Exit-Codes: 0 gesendet/unterdrückt/ok, 1 Fehler, 2 Aufruffehler, 3 nicht eingerichtet, 4 offline (in der Warteschlange)
 """
 import argparse
+import contextlib
+import fcntl
 import getpass
 import json
 import os
@@ -225,6 +227,15 @@ def _open(req: urllib.request.Request, timeout: float) -> None:
         raise Offline(str(getattr(e, "reason", e))) from None
 
 
+@contextlib.contextmanager
+def _locked():
+    """Wache, unit-failed und backup können gleichzeitig senden: Zustandsdateien nur nacheinander anfassen."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 class Sender:
     def __init__(self, cfg: dict | None = None, url: str | None = None, token: str | None = None, opener=_open):
         self.cfg = cfg if cfg is not None else load_config()
@@ -270,6 +281,12 @@ class Sender:
 
     def send(self, msg: dict, now: float | None = None, dedup: bool = True) -> str:
         """→ "gesendet" | "unterdrückt" | "aus" | "warteschlange" | "nicht eingerichtet"; Fehler → Exception Fehler."""
+        if not self.configured:
+            return "nicht eingerichtet"
+        with _locked():
+            return self._send(msg, now, dedup)
+
+    def _send(self, msg: dict, now: float | None, dedup: bool) -> str:
         now = time.time() if now is None else now
         msg = {"prio": "normal", "quelle": "", "host": socket.gethostname(), "time": now, **msg}
         if not self.configured:
@@ -441,7 +458,8 @@ def main(argv: list[str]) -> int:
         sender = Sender()
         if not sender.configured:
             return EXIT_NICHT_EINGERICHTET
-        n, left = sender.flush()
+        with _locked():
+            n, left = sender.flush()
         print(f"{n} nachgesendet, {left} warten noch")
         return EXIT_OFFLINE if left else EXIT_OK
     if a.cmd == "puls":
