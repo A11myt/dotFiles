@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# systemd-run-Attrappe: Optionen bis „--“ überspringen, den Befehl direkt ausführen (kein echter Transient-Dienst).
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+shift
+exec "$@"

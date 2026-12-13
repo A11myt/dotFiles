@@ -174,5 +174,35 @@ class Ausfuehren(unittest.TestCase):
         self.assertEqual([x["aktion"]["id"] for x in dd.offene_aktionen(res)], ["b", "a"])
 
 
+class Wache(unittest.TestCase):
+    R = {"section": "Backup", "state": "fail", "msg": "letztes Backup vor 15 Tagen", "detail": ["Log: ~/.logs/backup/"],
+         "aktion": {"id": "backup-run", "titel": "Jetzt sichern", "art": "sicher", "text": "backup run"}}
+
+    def test_benachrichtigung_mit_knopf_ausserhalb_des_dienstes(self):
+        argv = dd.notify_cmd(self.R, systemd_run=True)
+        self.assertEqual(argv[:5], ["systemd-run", "--user", "--quiet", "--collect", "--"])
+        i = argv.index("dotdoctor-aktion")
+        self.assertTrue(argv[i + 1].endswith("/.local/bin/dotdoctor"))
+        self.assertEqual(argv[i + 2], "backup-run")
+        self.assertIn("-u", argv[i + 3:])
+        self.assertIn("Beheben: backup run", argv[-1])
+        self.assertIn('--action=beheben=Beheben', argv[argv.index("-c") + 1])
+
+    def test_ohne_aktion_oder_systemd_run_schlicht(self):
+        plain = {k: v for k, v in self.R.items() if k != "aktion"}
+        self.assertEqual(dd.notify_cmd(plain, True)[0], "notify-send")
+        argv = dd.notify_cmd(self.R, systemd_run=False)
+        self.assertEqual(argv[0], "notify-send")
+        self.assertIn("Beheben: backup run", argv[-1])
+
+    def test_fernmeldung_nennt_befehl(self):
+        args = dd.remote_message([self.R], "fail")
+        self.assertIn("Beheben: dotdoctor --beheben backup-run (backup run)", args[-1])
+        two = dict(self.R, section="Dienste", aktion=None)
+        args = dd.remote_message([self.R, two], "fail")
+        self.assertIn("✗ Backup: letztes Backup vor 15 Tagen → backup-run", args[-1])
+        self.assertIn("✗ Dienste: letztes Backup vor 15 Tagen\n", args[-1] + "\n")
+
+
 if __name__ == "__main__":
     unittest.main()

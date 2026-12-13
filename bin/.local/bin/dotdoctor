@@ -1447,6 +1447,22 @@ def new_problems(results: list[dict], state_file: Path) -> list[dict]:
     return [r for k, r in current.items() if k not in seen]
 
 
+def notify_cmd(r: dict, systemd_run: bool) -> list[str]:
+    """Benachrichtigung der Wache. Mit Aktion: Knopf „Beheben“ – notify-send wartet auf den Klick, deshalb läuft es
+    per systemd-run außerhalb des Wach-Dienstes (der ist oneshot und nähme wartende Kindprozesse mit)."""
+    a = r.get("aktion")
+    body = "\n".join(r["detail"]) or "Details: dotdoctor"
+    if a:
+        body += f"\nBeheben: {a['text']}" + ("" if a["art"] == "sicher" else " (im Terminal)")
+    note = ["-u", "critical" if r["state"] == "fail" else "normal", "-a", "dotdoctor", f"{r['section']}: {r['msg']}", body]
+    if not a or not systemd_run:
+        return ["notify-send", *note]
+    script = 'dd=$1 aid=$2; shift 2; [ "$(notify-send --wait --action=beheben=Beheben "$@")" = beheben ] ' \
+             '&& exec "$dd" --beheben "$aid"'
+    return ["systemd-run", "--user", "--quiet", "--collect", "--", "bash", "-c", script, "dotdoctor-aktion",
+            str(HOME / ".local/bin/dotdoctor"), a["id"], *note]
+
+
 def watch() -> int:
     global JSON
     JSON = True   # report() schreibt nichts aus
@@ -1464,10 +1480,8 @@ def watch() -> int:
     check_fernmeldung(nur_stoerungen=True)   # kaputte Fernmeldung (Token, Server weg) wenigstens hier melden
     neu = new_problems(RESULTS, WATCH_STATE)
     for r in neu:
-        body = "\n".join(r["detail"]) or "Details: dotdoctor"
         try:
-            subprocess.run(["notify-send", "-u", "critical" if r["state"] == "fail" else "normal",
-                            "-a", "dotdoctor", f"{r['section']}: {r['msg']}", body], check=False, timeout=10)
+            subprocess.run(notify_cmd(r, shutil.which("systemd-run") is not None), check=False, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             pass
     fern_args = remote_message(neu, fern_level())
@@ -1509,9 +1523,14 @@ def remote_message(neu: list[dict], level: str) -> list[str] | None:
         r = picked[0]
         title = f"{r['section']}: {r['msg']}"
         text = "\n".join(r.get("detail", [])[:6])
+        if r.get("aktion"):            # am Handy sehen, was am Rechner zu tun ist
+            text += ("\n" if text else "") + f"Beheben: dotdoctor --beheben {r['aktion']['id']} ({r['aktion']['text']})"
     else:
         title = f"dotdoctor: {len(picked)} neue Probleme (" + ", ".join(dict.fromkeys(r["section"] for r in picked)) + ")"
-        text = "\n".join(f"{'✗' if r['state'] == 'fail' else '⚠'} {r['section']}: {r['msg']}" for r in picked[:10])
+        text = "\n".join(f"{'✗' if r['state'] == 'fail' else '⚠'} {r['section']}: {r['msg']}"
+                         + (f" → {r['aktion']['id']}" if r.get("aktion") else "") for r in picked[:10])
+        if any(r.get("aktion") for r in picked[:10]):
+            text += "\nBeheben: dotdoctor --beheben <aktion>"
     # Schlüssel = die Befunde selbst: dieselbe Lage nicht doppelt, eine neue sofort (die Wache meldet ohnehin nur Neues)
     key = "dotdoctor|" + "|".join(sorted(_problem_key(r) for r in picked))
     return ["--prio", prio, "--quelle", "dotdoctor", "--schluessel", key, title, text or "Details: dotdoctor"]
