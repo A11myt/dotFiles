@@ -204,5 +204,41 @@ class Wache(unittest.TestCase):
         self.assertIn("✗ Dienste: letztes Backup vor 15 Tagen\n", args[-1] + "\n")
 
 
+class Heilen(unittest.TestCase):
+    def befund(self, aid, art="sicher", state="warn"):
+        return {"section": "X", "state": state, "msg": aid, "aktion": {"id": aid, "titel": aid, "art": art, "text": aid}}
+
+    def run_heilen(self, results, erlaubt, verlauf=(), now=NOW):
+        calls = []
+        done = dd.heilen(results, set(erlaubt), now, list(verlauf), lambda aid: calls.append(aid) or 0)
+        return calls, done
+
+    def test_nur_freigegebene_und_sichere(self):
+        res = [self.befund("hwprofil"), self.befund("backup-run"), self.befund("sysupdate", "terminal"),
+               self.befund("dienst-neustart:a.service")]
+        calls, _ = self.run_heilen(res, {"hwprofil", "sysupdate", "dienst-neustart"})
+        self.assertEqual(calls, ["hwprofil", "dienst-neustart:a.service"])
+
+    def test_sperre_nach_lauf_und_nach_fehler(self):
+        res = [self.befund("hwprofil")]
+        ok = [{"id": "hwprofil", "wie": "heilen", "rc": 0, "time": NOW - 3600}]
+        self.assertEqual(self.run_heilen(res, {"hwprofil"}, ok)[0], [])
+        self.assertEqual(self.run_heilen(res, {"hwprofil"}, ok, NOW + DAY)[0], ["hwprofil"])
+        bad = [{"id": "hwprofil", "wie": "heilen", "rc": 1, "time": NOW - 2 * DAY}]
+        self.assertEqual(self.run_heilen(res, {"hwprofil"}, bad)[0], [])
+        self.assertEqual(self.run_heilen(res, {"hwprofil"}, bad, NOW + 2 * DAY)[0], ["hwprofil"])
+        hand = [{"id": "hwprofil", "wie": "direkt", "rc": 1, "time": NOW}]          # Handläufe sperren nicht
+        self.assertEqual(self.run_heilen(res, {"hwprofil"}, hand)[0], ["hwprofil"])
+
+    def test_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "heilen.toml"
+            self.assertEqual(dd.heilen_erlaubt(p), set())
+            p.write_text('[heilen]\naktionen = ["fern-nachsenden", "sysupdate", "gibtsnicht", 3, "dienst-neustart:x.service"]\n')
+            self.assertEqual(dd.heilen_erlaubt(p), {"fern-nachsenden", "dienst-neustart:x.service"})
+            p.write_text("kaputt [")
+            self.assertEqual(dd.heilen_erlaubt(p), set())
+
+
 if __name__ == "__main__":
     unittest.main()

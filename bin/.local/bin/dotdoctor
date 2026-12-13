@@ -10,6 +10,8 @@
   dotdoctor --aktionen  offene Befunde mit hinterlegter Aktion (Befehl, der sie behebt); --json fürs Dashboard
   dotdoctor --beheben <aktion>  Aktion ausführen (z. B. backup-run, dotdrift:pakete); Aktionen mit Rückfrage/sudo
                        öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander
+  dotdoctor --heilen   freigegebene sichere Aktionen ([heilen] aktionen in ~/.config/dotdoctor/heilen.toml) für offene
+                       Befunde selbst ausführen – macht auch die Wache; je Aktion höchstens 1×/Tag, nach Fehlschlag 3 Tage Pause
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --hardware  nur den Abschnitt Hardware (hwprofil: Treiber/Microcode aus packages/hw/ installiert, Grafik
                        ohne Treiber, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert)
@@ -1478,7 +1480,15 @@ def watch() -> int:
     check_audit()
     check_abnahme(nur_fehler=True)
     check_fernmeldung(nur_stoerungen=True)   # kaputte Fernmeldung (Token, Server weg) wenigstens hier melden
-    neu = new_problems(RESULTS, WATCH_STATE)
+    geheilt = heilen(RESULTS, heilen_erlaubt(), time.time(), aktionen_verlauf(), _heil_runner)
+    behoben = [r for r, rc in geheilt if rc == 0]
+    if behoben:         # erst beim nächsten Lauf geprüft: bleibt es, meldet die Wache es dann als neu
+        try:
+            subprocess.run(["notify-send", "-u", "low", "-a", "dotdoctor", "dotdoctor hat selbst behoben",
+                            "\n".join(f"{r['section']}: {r['aktion']['titel']}" for r in behoben)], check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    neu = new_problems([r for r in RESULTS if not any(r is b for b in behoben)], WATCH_STATE)
     for r in neu:
         try:
             subprocess.run(notify_cmd(r, shutil.which("systemd-run") is not None), check=False, timeout=10)
@@ -1762,6 +1772,62 @@ def run_aktion(aid: str, popen=subprocess.Popen, run=subprocess.run, tty: bool |
     return rc
 
 
+HEILEN_CONFIG = HOME / ".config/dotdoctor/heilen.toml"
+HEILEN_PAUSE = 86400              # gleiche Aktion höchstens einmal am Tag selbst ausführen …
+HEILEN_PAUSE_FEHLER = 3 * 86400   # … und nach einem Fehlschlag drei Tage nicht (dann meldet die Wache das Problem)
+
+
+def heilen_erlaubt(path: Path = HEILEN_CONFIG) -> set[str]:
+    """[heilen] aktionen = ["fern-nachsenden", "dienst-neustart", …] – Vorgabe: nichts (Selbstheilung aus).
+    Nur Aktionen der Art „sicher“ zählen; "dienst-neustart" erlaubt alle Dienste, "dienst-neustart:x.service" nur den."""
+    try:
+        want = tomllib.loads(path.read_text()).get("heilen", {}).get("aktionen", [])
+    except (OSError, ValueError):
+        return set()
+    return {a for a in want if isinstance(a, str) and AKTIONEN.get(a.partition(":")[0], {}).get("art") == "sicher"}
+
+
+def aktionen_verlauf(path: Path | None = None) -> list[dict]:
+    try:
+        lines = (path or AKTIONEN_LOG).read_text().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines[-500:]:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def heilen(results: list[dict], erlaubt: set[str], now: float, verlauf: list[dict], runner) -> list[tuple[dict, int]]:
+    """Freigegebene sichere Aktionen offener Befunde selbst ausführen. runner(aid) -> Exit-Code.
+    Rückgabe: (Befund, Exit-Code) je ausgeführter Aktion. Sperre: siehe HEILEN_PAUSE/HEILEN_PAUSE_FEHLER."""
+    done = []
+    for r in offene_aktionen(results):
+        a = r["aktion"]
+        if a["art"] != "sicher" or not (a["id"] in erlaubt or a["id"].partition(":")[0] in erlaubt):
+            continue
+        last = [v for v in verlauf if v.get("id") == a["id"] and v.get("wie") == "heilen"]
+        if last:
+            pause = HEILEN_PAUSE if last[-1].get("rc") == 0 else HEILEN_PAUSE_FEHLER
+            if now - last[-1].get("time", 0) < pause:
+                continue
+        done.append((r, runner(a["id"])))
+    return done
+
+
+def _heil_runner(aid: str) -> int:
+    a = aktion(aid)
+    try:
+        rc = subprocess.run(a["befehl"], capture_output=True, timeout=1800, stdin=subprocess.DEVNULL).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        rc = 124
+    _log_aktion(aid, rc, "heilen")
+    return rc
+
+
 def offene_aktionen(results: list[dict]) -> list[dict]:
     """Befunde mit Aktion, jede Aktion nur einmal (erster Befund gewinnt), ✗ vor ⚠."""
     seen, out = set(), []
@@ -1817,7 +1883,24 @@ def cmd_beheben(arg: str | None) -> int:
     return 1 if bad else 0
 
 
+def cmd_heilen() -> int:
+    erlaubt = heilen_erlaubt()
+    if not erlaubt:
+        print(f"Selbstheilung aus – freigeben in {HEILEN_CONFIG}:\n  [heilen]\n  aktionen = [\"fern-nachsenden\", "
+              "\"hwprofil\"]\nMöglich: " + ", ".join(k for k, a in AKTIONEN.items() if a["art"] == "sicher"))
+        return 0
+    done = heilen(_quiet_run_all(), erlaubt, time.time(), aktionen_verlauf(), _heil_runner)
+    for r, rc in done:
+        print(f"{C['ok'] if rc == 0 else C['fail']} {r['section']}: {r['aktion']['titel']} ({r['aktion']['text']})"
+              + ("" if rc == 0 else f" – Exit {rc}"))
+    if not done:
+        print("Nichts selbst zu beheben (freigegeben: " + ", ".join(sorted(erlaubt)) + ").")
+    return 1 if any(rc for _, rc in done) else 0
+
+
 def main() -> int:
+    if "--heilen" in sys.argv:
+        return cmd_heilen()
     if "--beheben" in sys.argv:
         i = sys.argv.index("--beheben")
         return cmd_beheben(sys.argv[i + 1] if i + 1 < len(sys.argv) else None)
