@@ -1,0 +1,21 @@
+# Fernmeldung: Ausfälle aufs Handy (bin/fernmeldung). Hier stehen nur Einstellungen –
+# Adressen und Tokens liegen im Schlüsselbund (`fernmeldung einrichten`), weil das Repo öffentlich ist
+# (ein ntfy-Thema ist so geheim wie ein Passwort: wer es kennt, liest mit).
+
+[ziel]
+art = "ntfy"            # ntfy | gotify | webhook (POST mit JSON title/text/prio/quelle/host/time) | aus
+details = true          # Details/Log-Zeilen mitsenden; false = nur der Titel (wenn der Server nicht der eigene ist)
+timeout = 10            # Sekunden je Versuch
+
+[melden]
+wache = "fail"          # dotdoctor-Wache: "fail" = nur neue ✗, "warn" = auch neue ⚠, "aus"
+dienste = true          # fehlgeschlagene eigene Dienste (unit-failed)
+bericht = true          # Wochenbericht sonntags (dotdoctor --bericht): „alles grün“ oder offene Probleme
+sperre_stunden = 6      # gleiche Meldung frühestens nach … Stunden erneut
+warteschlange_tage = 3  # offline gebliebene Meldungen so lange nachsenden, danach verwerfen
+warteschlange_max = 50
+
+[puls]
+# Totmannschalter: healthchecks.io oder selbst gehostetes healthchecks. Puls-Adresse im Schlüsselbund =
+# https://hc-ping.com/<ping-key> (Slug-Pings); der Name des Dienstes wird angehängt.
+puls_anlegen = true     # unbekannte Checks beim ersten Puls automatisch anlegen (?create=1)

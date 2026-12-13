@@ -4,5 +4,8 @@ OnFailure=notify-failure@%n.service
 
 [Service]
 Type=oneshot
+# Totmannschalter (fernmeldung puls): Start/Ende an healthchecks – bleibt der Puls aus, meldet sich der Dienst
+ExecStartPre=-%h/.local/bin/fernmeldung puls dotdoctor-watch start
 ExecStart=%h/.local/bin/dotdoctor --notify
+ExecStopPost=-%h/.local/bin/fernmeldung puls dotdoctor-watch --systemd
 Nice=19

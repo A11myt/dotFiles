@@ -8,7 +8,7 @@ Typen (Zahl, Text, Wahrheitswert, Liste, Objekt; null passt zu allem). Felder, d
 liefert und die hier nicht entstehen, stehen in OPTIONAL.
 
 Ohne Vertrag (Netz/Schlüsselbund nötig): weather.sh, forecast.sh (Open-Meteo), twitch.py, health.py
-(dotdoctor + Arch-News), checkupdates, cliphist, pactl – deren Beispiele folgen den Quellen im Kommentar.
+(dotdoctor + Arch-News), fernmeldung test (Netz), checkupdates, cliphist, pactl – deren Beispiele folgen den Quellen im Kommentar.
 """
 import io
 import json
@@ -145,6 +145,15 @@ class ContractTest(unittest.TestCase):
         for name, tool in (("farben", "wallthemes"), ("schrift", "fontgen"), ("nachtlicht", "nightlight")):
             with self.subTest(tool=tool):
                 self.check(name, self.run_script(self.home / ".local/bin" / tool, "state"))
+
+    def test_fernmeldung_status(self):
+        st = self.home / ".local/state/fernmeldung"
+        st.mkdir(parents=True)
+        (st / "status.json").write_text(json.dumps({"letzter_erfolg": 1797112800.5, "puls": {"backup": {
+            "time": 1797112800.5, "art": "ok"}}, "letzter_fehler": {"time": 1797116400.0, "msg": "offline: x"}}))
+        (st / "warteschlange.json").write_text(json.dumps([{"title": "a", "time": 1797116400.0}]))
+        self.env["FAKE_SECRET"] = "https://ntfy.example.org/thema"
+        self.check("fernmeldung", self.run_script(self.home / ".local/bin/fernmeldung", "status", "--json"))
 
     def test_news(self):
         rss = self.tmp / "feed.xml"

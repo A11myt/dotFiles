@@ -125,6 +125,12 @@ pruefe = 'o.fg.profiles.length === 2 && o.fontProfile !== null && o.fontProfile.
 befehl = 'bin/nightlight state$'
 ausgabe = '''{"temp":4000,"active":true,"mode":"auto","enabled":true,"night_temp":4000,"from":"15:54","to":"08:08","installed":true}'''
 
+[fernmeldung]
+# ~/.local/bin/fernmeldung status --json → panels/Settings.qml (fm)
+befehl = 'bin/fernmeldung status --json$'
+ausgabe = '''{"art":"ntfy","eingerichtet":true,"puls_eingerichtet":true,"warteschlange":1,"aelteste":1797116400,"letzter_erfolg":1797112800,"letzter_fehler":{"time":1797116400,"msg":"offline: Connection refused"},"puls":{"backup":{"time":1797112800,"art":"ok"}},"wache":"fail","details":true}'''
+kaputt = 'o.fm.eingerichtet === undefined'
+
 # ── Konten (Zustand „belebt“, Schritt „Konten“: ein Postfach, zwei Twitch-Kanäle) ──
 
 [mail]

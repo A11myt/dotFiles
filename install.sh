@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 REPO="$PWD"
 
-STOW_PKGS=(hypr quickshell alacritty nvim tmux matugen scripts pacman zsh git bin gtk fontgen backup session)
+STOW_PKGS=(hypr quickshell alacritty nvim tmux matugen scripts pacman zsh git bin gtk fontgen backup session fernmeldung)
 
 # Dateien, die einen absoluten Home-Pfad brauchen (Format ohne ~-Auflösung): liegen als Vorlage mit @HOME@ im Repo
 TEMPLATES=home-templates

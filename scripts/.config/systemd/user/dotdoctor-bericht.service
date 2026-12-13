@@ -1,0 +1,8 @@
+[Unit]
+Description=dotdoctor-Wochenbericht per fernmeldung aufs Handy
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dotdoctor --bericht
+Nice=19

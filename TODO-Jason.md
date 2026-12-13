@@ -1,5 +1,16 @@
 # TODO für Jason
 
+## Fernmeldung: Ziel wählen und einrichten (PR „Fernmeldung“)
+
+Kein Konto wurde angelegt. Entscheiden und einmal auf dem ThinkPad `fernmeldung einrichten`:
+
+- **Meldungen:** ntfy (selbst gehostet im Homelab oder ntfy.sh mit langem, zufälligem Thema – wer das Thema kennt,
+  liest mit), alternativ Gotify oder ein eigener Webhook. App aufs Handy, Thema abonnieren.
+- **Totmannschalter (optional):** Konto bei healthchecks.io (kostenloser Plan reicht für 3 Checks) oder selbst
+  gehostetes healthchecks; „Ping key“ in den Projekteinstellungen erzeugen → Puls-Adresse `https://hc-ping.com/<ping-key>`.
+  Periode/Gnadenfrist je Check: README, Abschnitt „Fernmeldung“.
+- Danach `abnahme lauf Fernmeldung`.
+
 ## CI für `./check.sh` aktivieren (optional)
 
 Der claude-box-Token darf keine GitHub-Actions-Workflows pushen (fehlender `workflow`-Scope).

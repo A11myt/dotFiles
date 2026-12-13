@@ -6,7 +6,10 @@ ConditionACPower=true
 
 [Service]
 Type=oneshot
+# Totmannschalter (fernmeldung puls): Start/Ende an healthchecks – bleibt der Puls aus, meldet sich der Dienst
+ExecStartPre=-%h/.local/bin/fernmeldung puls backup start
 ExecStart=%h/.local/bin/backup run
+ExecStopPost=-%h/.local/bin/fernmeldung puls backup --systemd
 # so wenig Einfluss auf die Arbeit wie möglich
 Nice=19
 IOSchedulingClass=idle

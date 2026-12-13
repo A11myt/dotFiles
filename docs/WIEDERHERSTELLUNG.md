@@ -167,7 +167,8 @@ also ohne Handarbeit. Kommt `~/.config/qt5ct/qt5ct.conf` aus einem Backup eines 
      `backup zurueckholen`: das braucht den laufenden Schlüsselbund, der dabei ersetzt würde.) Er entsperrt sich nur
      automatisch, wenn das Login-Passwort dasselbe ist wie früher – sonst siehe Abschnitt 4. Das restic-Passwort aus
      Schritt 2 ist dann doppelt drin, das stört nicht.
-   - oder neu eintragen: SUPER+I → Konten (Dienste `qs-mail`, `qs-twitch`).
+   - oder neu eintragen: SUPER+I → Konten (Dienste `qs-mail`, `qs-twitch`; Fernmeldung: `fernmeldung einrichten`,
+     Adresse/Token stehen auch im ntfy-/Gotify-/healthchecks-Konto).
 6. **Prüfen**: `backup run` (erster Stand vom neuen Rechner), dann `backup verify` und `dotdoctor` – in den
    Abschnitten „Backup“ und „Neuaufbau“ sollte alles grün sein.
 
@@ -232,5 +233,9 @@ das echte restic-Backup.
 ```bash
 dotdoctor            # alles grün? (auch: fehlen Programme?)
 dotdrift             # Rechner wie im Repo? (Pakete, /etc, Timer aus system/UNITS, Links)
-systemctl --user list-timers   # backup, backup-verify, dotdoctor-watch, session-save, wallthemes-auto, nightlight
+systemctl --user list-timers   # backup, backup-verify, dotdoctor-watch, dotdoctor-bericht, session-save, wallthemes-auto, nightlight
+fernmeldung test     # kommt die Meldung auf dem Handy an? (wenn eingerichtet)
 ```
+
+Mit Totmannschalter (healthchecks) meldet der neue Rechner sich unter denselben Check-Namen; der alte Laptop fällt
+dort als „down“ auf, sobald er nicht mehr pulst – nach einem Umzug also einmal im healthchecks-Konto bestätigen.
