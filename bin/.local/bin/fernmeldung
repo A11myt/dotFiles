@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""fernmeldung – Ausfälle aufs Handy melden (ntfy, Gotify oder Webhook) und Lebenszeichen für einen Totmannschalter.
+
+  fernmeldung senden [--prio dringend|normal|niedrig] [--quelle NAME] [--schluessel K] TITEL [TEXT]
+                              Meldung schicken; offline → Warteschlange, gleiche Meldung innerhalb der Sperrfrist → still
+  fernmeldung test            Testmeldung schicken (Fehler werden angezeigt, nichts landet in der Warteschlange)
+  fernmeldung nachsenden      offline gebliebene Meldungen nachschicken (passiert auch bei jedem senden)
+  fernmeldung puls NAME [start|ok|fehler|EXITCODE] [--systemd] [--log TEXT]
+                              Lebenszeichen an einen Totmannschalter (healthchecks.io oder selbst gehostet):
+                              bleibt es aus, meldet der Dienst sich selbst – auch wenn der Rechner weg ist
+  fernmeldung status [--json] eingerichtet? Warteschlange, letzter Erfolg/Fehler
+  fernmeldung einrichten      Ziel-Adresse, Token und Puls-Adresse im Schlüsselbund ablegen, dann Testmeldung
+
+Einstellungen (ohne Geheimnisse): ~/.config/fernmeldung/config.toml
+Geheimnisse im Schlüsselbund:     secret-tool lookup service fernmeldung key url|token|puls-url
+Zustand:                          ~/.local/state/fernmeldung/ (status.json, warteschlange.json, gesendet.json)
+
+Exit-Codes: 0 gesendet/unterdrückt/ok, 1 Fehler, 2 Aufruffehler, 3 nicht eingerichtet, 4 offline (in der Warteschlange)
+"""
+import argparse
+import getpass
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+CONFIG = HOME / ".config/fernmeldung/config.toml"
+STATE = HOME / ".local/state/fernmeldung"
+LOGDIR = HOME / ".logs/fernmeldung"
+
+PRIOS = ("dringend", "normal", "niedrig")
+NTFY_PRIO = {"dringend": 4, "normal": 3, "niedrig": 2}
+GOTIFY_PRIO = {"dringend": 8, "normal": 5, "niedrig": 2}
+NTFY_TAGS = {"dringend": ["rotating_light"], "normal": ["warning"], "niedrig": ["information_source"]}
+
+DEFAULTS = {
+    "art": "ntfy",              # ntfy | gotify | webhook | aus
+    "details": True,            # Details/Log-Zeilen mitsenden (False: nur Titel, falls der Server nicht der eigene ist)
+    "sperre_stunden": 6,        # gleiche Meldung frühestens nach … Stunden erneut
+    "warteschlange_tage": 3,    # ältere, nie gesendete Meldungen verwerfen
+    "warteschlange_max": 50,
+    "timeout": 10,
+    "wache": "fail",            # dotdoctor-Wache: "fail" (nur ✗), "warn" (auch ⚠), "aus"
+    "dienste": True,            # fehlgeschlagene eigene Dienste (unit-failed)
+    "bericht": True,            # Wochenbericht (dotdoctor --bericht)
+    "puls_anlegen": True,       # healthchecks: unbekannte Checks beim ersten Puls anlegen (?create=1)
+}
+
+EXIT_OK, EXIT_FEHLER, EXIT_AUFRUF, EXIT_NICHT_EINGERICHTET, EXIT_OFFLINE = 0, 1, 2, 3, 4
+
+
+# ── Einstellungen und Geheimnisse ──────────────────────────────────────────
+def load_config(path: Path = CONFIG) -> dict:
+    """config.toml lesen; Abschnitte werden flach zusammengeführt, fehlende Werte kommen aus DEFAULTS."""
+    cfg = dict(DEFAULTS)
+    try:
+        data = tomllib.loads(path.read_text())
+    except (OSError, ValueError):
+        return cfg
+    for k, v in data.items():
+        if isinstance(v, dict):
+            cfg.update({kk: vv for kk, vv in v.items() if kk in DEFAULTS})
+        elif k in DEFAULTS:
+            cfg[k] = v
+    return cfg
+
+
+def secret(key: str) -> str:
+    try:
+        r = subprocess.run(["secret-tool", "lookup", "service", "fernmeldung", "key", key],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def store_secret(key: str, value: str) -> bool:
+    try:
+        r = subprocess.run(["secret-tool", "store", f"--label=fernmeldung {key}", "service", "fernmeldung", "key", key],
+                           input=value, text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def log(level: str, msg: str) -> None:
+    try:
+        LOGDIR.mkdir(parents=True, exist_ok=True)
+        with open(LOGDIR / time.strftime("%Y-%m-%d.log"), "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{level:<5}] {msg}\n")
+    except OSError:
+        pass
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    os.chmod(tmp, 0o600)   # Meldungstexte können Pfade/Hostnamen enthalten
+    tmp.replace(path)
+
+
+# ── Anfragen bauen (reine Funktionen, getestet) ────────────────────────────
+class Fehler(Exception):
+    """Ziel hat die Meldung abgelehnt (4xx, falsche Adresse): nachsenden hilft nicht."""
+
+
+class Offline(Exception):
+    """Ziel nicht erreichbar (Netz, Zeitüberschreitung, 5xx): später nachsenden."""
+
+
+def build_request(art: str, url: str, token: str, msg: dict) -> urllib.request.Request:
+    """HTTP-Anfrage je Zieltyp. msg: title, text, prio, quelle, host, time."""
+    if not url.startswith(("https://", "http://")):
+        raise Fehler("Adresse muss mit https:// beginnen (fernmeldung einrichten)")
+    prio = msg.get("prio", "normal")
+    headers = {"Content-Type": "application/json", "User-Agent": "fernmeldung"}
+    if art == "ntfy":
+        # JSON-Veröffentlichung: POST an die Server-Wurzel, Thema im Körper (Titel mit Umlauten ohne Header-Kodierung)
+        p = urllib.parse.urlsplit(url)
+        path, _, topic = p.path.rstrip("/").rpartition("/")
+        if not topic:
+            raise Fehler("ntfy-Adresse braucht ein Thema: https://server/<thema>")
+        server = urllib.parse.urlunsplit((p.scheme, p.netloc, path + "/", "", ""))
+        body = {"topic": topic, "title": msg["title"], "message": msg.get("text") or msg["title"],
+                "priority": NTFY_PRIO.get(prio, 3), "tags": NTFY_TAGS.get(prio, []) + [msg.get("quelle") or "dotfiles"]}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return urllib.request.Request(server, data=json.dumps(body).encode(), headers=headers, method="POST")
+    if art == "gotify":
+        if not token:
+            raise Fehler("Gotify braucht ein App-Token (fernmeldung einrichten)")
+        headers["X-Gotify-Key"] = token
+        body = {"title": msg["title"], "message": msg.get("text") or msg["title"], "priority": GOTIFY_PRIO.get(prio, 5)}
+        return urllib.request.Request(url.rstrip("/") + "/message", data=json.dumps(body).encode(),
+                                      headers=headers, method="POST")
+    if art == "webhook":
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        body = {k: msg.get(k) for k in ("title", "text", "prio", "quelle", "host", "time")}
+        return urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers,
+                                      method="POST")
+    raise Fehler(f"unbekannte art {art!r} (ntfy, gotify, webhook)")
+
+
+def puls_url(base: str, name: str, art: str, anlegen: bool = True) -> str:
+    """healthchecks-Ping-Adresse: <base>/<name>[/start|/fail|/<code>]; {name} in base wird ersetzt statt angehängt."""
+    suffix = {"ok": "", "start": "/start", "fehler": "/fail"}.get(art, f"/{art}")
+    if "{name}" in base:
+        u = base.replace("{name}", urllib.parse.quote(name, safe="")) + suffix
+    else:
+        u = f"{base.rstrip('/')}/{urllib.parse.quote(name, safe='')}{suffix}"
+    if anlegen and "{name}" not in base:
+        u += ("&" if "?" in u else "?") + "create=1"
+    return u
+
+
+def systemd_result(env: dict) -> str:
+    """Aus ExecStopPost=-Umgebung (SERVICE_RESULT, EXIT_STATUS) die Puls-Art: ok | fehler | <exitcode>."""
+    if env.get("SERVICE_RESULT", "success") == "success":
+        return "ok"
+    status = env.get("EXIT_STATUS", "")
+    return status if status.isdigit() and status != "0" else "fehler"
+
+
+def journal_tail(invocation: str, lines: int = 20) -> str:
+    """Letzte Log-Zeilen genau dieses Laufs (ExecStopPost kennt INVOCATION_ID) – landen im healthchecks-Ereignis."""
+    if not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        return ""
+    try:
+        r = subprocess.run(["journalctl", "--user", f"_SYSTEMD_INVOCATION_ID={invocation}", "-n", str(lines),
+                            "-o", "cat", "--no-pager"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def dedup_key(msg: dict) -> str:
+    """Gleiche Meldung = gleiche Quelle + Titel; Zahlen (Alter, Anzahl) zählen nicht."""
+    if msg.get("schluessel"):
+        return msg["schluessel"]
+    return f"{msg.get('quelle') or ''}|" + re.sub(r"\d+(?:[.,]\d+)?", "#", msg["title"])
+
+
+def suppressed(msg: dict, sent: dict, now: float, hours: float) -> bool:
+    t = sent.get(dedup_key(msg))
+    return t is not None and now - t < hours * 3600
+
+
+def prune_queue(queue: list[dict], now: float, days: float, maximum: int) -> list[dict]:
+    """Zu alte Meldungen verwerfen, bei Überlänge die ältesten (dringende bleiben bevorzugt)."""
+    q = [m for m in queue if now - m.get("time", now) < days * 86400]
+    if len(q) > maximum:
+        keep = sorted(q, key=lambda m: (m.get("prio") != "dringend", -m.get("time", 0)))[:maximum]
+        q = sorted(keep, key=lambda m: m.get("time", 0))
+    return q
+
+
+# ── Senden ─────────────────────────────────────────────────────────────────
+def _open(req: urllib.request.Request, timeout: float) -> None:
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        if e.code >= 500 or e.code == 429:
+            raise Offline(f"HTTP {e.code}") from None
+        raise Fehler(f"HTTP {e.code} {e.reason}") from None
+    except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as e:
+        raise Offline(str(getattr(e, "reason", e))) from None
+
+
+class Sender:
+    def __init__(self, cfg: dict | None = None, url: str | None = None, token: str | None = None, opener=_open):
+        self.cfg = cfg if cfg is not None else load_config()
+        self.url = secret("url") if url is None else url
+        self.token = secret("token") if token is None else token
+        self.opener = opener
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url) and self.cfg["art"] != "aus"
+
+    def deliver(self, msg: dict) -> None:
+        out = dict(msg)
+        if not self.cfg["details"]:
+            out["text"] = f"Details auf {msg.get('host') or 'dem Rechner'}: dotdoctor / journalctl --user"
+        self.opener(build_request(self.cfg["art"], self.url, self.token, out), self.cfg["timeout"])
+
+    def _status(self, **kw) -> None:
+        st = _read_json(STATE / "status.json", {})
+        st.update(kw)
+        _write_json(STATE / "status.json", st)
+
+    def flush(self, now: float | None = None) -> tuple[int, int]:
+        """Warteschlange nachsenden → (gesendet, übrig). Bricht beim ersten Fehlschlag ab, Reihenfolge bleibt."""
+        now = time.time() if now is None else now
+        queue = prune_queue(_read_json(STATE / "warteschlange.json", []), now,
+                            self.cfg["warteschlange_tage"], self.cfg["warteschlange_max"])
+        sent = 0
+        while queue:
+            try:
+                self.deliver(queue[0])
+            except Offline:
+                break
+            except Fehler as e:
+                # meist falsches Token/Adresse: behalten, bis es repariert ist (verfällt nach warteschlange_tage)
+                log("ERROR", f"nachsenden abgelehnt ({e}): {queue[0]['title']}")
+                break
+            sent += 1
+            self._status(letzter_erfolg=now)
+            queue.pop(0)
+        _write_json(STATE / "warteschlange.json", queue)
+        return sent, len(queue)
+
+    def send(self, msg: dict, now: float | None = None, dedup: bool = True) -> str:
+        """→ "gesendet" | "unterdrückt" | "aus" | "warteschlange" | "nicht eingerichtet"; Fehler → Exception Fehler."""
+        now = time.time() if now is None else now
+        msg = {"prio": "normal", "quelle": "", "host": socket.gethostname(), "time": now, **msg}
+        if not self.configured:
+            return "nicht eingerichtet"
+        if msg["quelle"] == "dienst" and not self.cfg["dienste"]:
+            return "aus"
+        sent = _read_json(STATE / "gesendet.json", {})
+        if dedup and suppressed(msg, sent, now, self.cfg["sperre_stunden"]):
+            return "unterdrückt"
+        self.flush(now)
+        sent[dedup_key(msg)] = now
+        sent = {k: t for k, t in sent.items() if now - t < max(self.cfg["sperre_stunden"], 1) * 3600}
+        try:
+            self.deliver(msg)
+        except Offline as e:
+            queue = _read_json(STATE / "warteschlange.json", [])
+            queue.append(msg)
+            _write_json(STATE / "warteschlange.json", prune_queue(queue, now, self.cfg["warteschlange_tage"],
+                                                                  self.cfg["warteschlange_max"]))
+            _write_json(STATE / "gesendet.json", sent)
+            self._status(letzter_fehler={"time": now, "msg": f"offline: {e}"})
+            log("WARN", f"offline ({e}), in der Warteschlange: {msg['title']}")
+            return "warteschlange"
+        except Fehler as e:
+            self._status(letzter_fehler={"time": now, "msg": str(e)})
+            log("ERROR", f"abgelehnt ({e}): {msg['title']}")
+            raise
+        _write_json(STATE / "gesendet.json", sent)
+        self._status(letzter_erfolg=now)
+        log("INFO", f"gesendet [{msg['prio']}] {msg['title']}")
+        return "gesendet"
+
+
+def puls(name: str, art: str, logtext: str = "", cfg: dict | None = None, base: str | None = None,
+         opener=_open) -> str:
+    """Lebenszeichen schicken → "ok" | "nicht eingerichtet" | "offline: …" | "fehler: …" (nie Exception)."""
+    cfg = cfg if cfg is not None else load_config()
+    base = secret("puls-url") if base is None else base
+    if not base:
+        return "nicht eingerichtet"
+    if not base.startswith(("https://", "http://")):
+        return "fehler: Puls-Adresse muss mit https:// beginnen"
+    url = puls_url(base, name, art, cfg["puls_anlegen"])
+    req = urllib.request.Request(url, data=logtext.encode()[-10000:], method="POST",
+                                 headers={"User-Agent": "fernmeldung"})
+    try:
+        opener(req, cfg["timeout"])
+    except Offline as e:
+        log("WARN", f"puls {name} {art}: offline ({e})")
+        return f"offline: {e}"
+    except Fehler as e:
+        log("ERROR", f"puls {name} {art}: {e}")
+        return f"fehler: {e}"
+    st = _read_json(STATE / "status.json", {})
+    st.setdefault("puls", {})[name] = {"time": time.time(), "art": art}
+    _write_json(STATE / "status.json", st)
+    return "ok"
+
+
+def status_data(cfg: dict | None = None, has=None) -> dict:
+    cfg = cfg if cfg is not None else load_config()
+    has = has or (lambda k: bool(secret(k)))
+    st = _read_json(STATE / "status.json", {})
+    queue = _read_json(STATE / "warteschlange.json", [])
+    return {"art": cfg["art"], "eingerichtet": cfg["art"] != "aus" and has("url"), "puls_eingerichtet": has("puls-url"),
+            "warteschlange": len(queue), "aelteste": min((m.get("time", 0) for m in queue), default=None),
+            "letzter_erfolg": st.get("letzter_erfolg"), "letzter_fehler": st.get("letzter_fehler"),
+            "puls": st.get("puls", {}), "wache": cfg["wache"], "details": cfg["details"]}
+
+
+# ── Befehle ────────────────────────────────────────────────────────────────
+def _ago(t: float | None) -> str:
+    if not t:
+        return "nie"
+    s = time.time() - t
+    return f"vor {int(s // 60)} min" if s < 3600 else f"vor {s / 3600:.1f} h" if s < 86400 else f"vor {s / 86400:.0f} Tagen"
+
+
+def cmd_status(as_json: bool) -> int:
+    d = status_data()
+    if as_json:
+        print(json.dumps(d, ensure_ascii=False))
+        return 0
+    print(f"Ziel:           {d['art']} – " + ("eingerichtet" if d["eingerichtet"] else "nicht eingerichtet (fernmeldung einrichten)"))
+    print("Totmannschalter: " + ("eingerichtet" if d["puls_eingerichtet"] else "nicht eingerichtet"))
+    print(f"Letzter Erfolg: {_ago(d['letzter_erfolg'])}")
+    if d["letzter_fehler"]:
+        print(f"Letzter Fehler: {_ago(d['letzter_fehler'].get('time'))}: {d['letzter_fehler'].get('msg')}")
+    print(f"Warteschlange:  {d['warteschlange']}" + (f" (älteste {_ago(d['aelteste'])})" if d["warteschlange"] else ""))
+    for name, p in sorted(d["puls"].items()):
+        print(f"Puls {name}: {p.get('art')} {_ago(p.get('time'))}")
+    return 0
+
+
+def cmd_einrichten() -> int:
+    cfg = load_config()
+    if not sys.stdin.isatty():
+        print("fernmeldung einrichten: nur im Terminal", file=sys.stderr)
+        return EXIT_AUFRUF
+    print(f"Zieltyp laut {CONFIG}: {cfg['art']} (ändern: art = \"ntfy\" | \"gotify\" | \"webhook\")")
+    beispiel = {"ntfy": "https://ntfy.example.org/<geheimes-thema>", "gotify": "https://gotify.example.org",
+                "webhook": "https://…"}[cfg["art"]] if cfg["art"] in ("ntfy", "gotify", "webhook") else "https://…"
+    for key, frage, geheim in (("url", f"Adresse ({beispiel}, leer = behalten)", False),
+                               ("token", "Token (leer = keins/behalten)", True),
+                               ("puls-url", "Puls-Adresse für den Totmannschalter, z. B. "
+                                            "https://hc-ping.com/<ping-key> (leer = behalten/keiner)", False)):
+        val = (getpass.getpass if geheim else input)(f"{frage}: ").strip()
+        if val:
+            if key != "token" and not val.startswith(("https://", "http://")):
+                print(f"  {key}: keine http(s)-Adresse – übersprungen")
+                continue
+            print(f"  {key}: " + ("im Schlüsselbund gespeichert" if store_secret(key, val) else "Speichern fehlgeschlagen"))
+    return cmd_test()
+
+
+def cmd_test() -> int:
+    s = Sender()
+    if not s.configured:
+        print("Nicht eingerichtet: fernmeldung einrichten", file=sys.stderr)
+        return EXIT_NICHT_EINGERICHTET
+    try:
+        s.deliver({"title": f"{socket.gethostname()}: Testmeldung", "prio": "normal", "quelle": "fernmeldung",
+                   "text": "Wenn das auf dem Handy ankommt, klappt die Fernmeldung.", "host": socket.gethostname(),
+                   "time": time.time()})
+    except (Offline, Fehler) as e:
+        print(f"✗ nicht angekommen: {e}", file=sys.stderr)
+        return EXIT_FEHLER
+    s._status(letzter_erfolg=time.time())
+    print("✓ Testmeldung gesendet")
+    if secret("puls-url"):
+        r = puls("fernmeldung-test", "ok")
+        print(("✓" if r == "ok" else "✗") + f" Puls: {r}")
+        return EXIT_OK if r == "ok" else EXIT_FEHLER
+    return EXIT_OK
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="fernmeldung", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("senden")
+    s.add_argument("--prio", choices=PRIOS, default="normal")
+    s.add_argument("--quelle", default="")
+    s.add_argument("--schluessel", default="")
+    s.add_argument("--immer", action="store_true", help="Sperrfrist für gleiche Meldungen ignorieren")
+    s.add_argument("titel")
+    s.add_argument("text", nargs="?", default="")
+    p = sub.add_parser("puls")
+    p.add_argument("name")
+    p.add_argument("art", nargs="?", default="ok")
+    p.add_argument("--systemd", action="store_true", help="Ergebnis aus SERVICE_RESULT/EXIT_STATUS (ExecStopPost=)")
+    p.add_argument("--log", default="")
+    st = sub.add_parser("status")
+    st.add_argument("--json", action="store_true")
+    sub.add_parser("test")
+    sub.add_parser("nachsenden")
+    sub.add_parser("einrichten")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "senden":
+        sender = Sender()
+        try:
+            r = sender.send({"title": a.titel, "text": a.text, "prio": a.prio, "quelle": a.quelle,
+                             "schluessel": a.schluessel}, dedup=not a.immer)
+        except Fehler as e:
+            print(f"fernmeldung: abgelehnt: {e}", file=sys.stderr)
+            return EXIT_FEHLER
+        return {"gesendet": EXIT_OK, "unterdrückt": EXIT_OK, "aus": EXIT_OK, "warteschlange": EXIT_OFFLINE}.get(r, EXIT_NICHT_EINGERICHTET)
+    if a.cmd == "nachsenden":
+        sender = Sender()
+        if not sender.configured:
+            return EXIT_NICHT_EINGERICHTET
+        n, left = sender.flush()
+        print(f"{n} nachgesendet, {left} warten noch")
+        return EXIT_OFFLINE if left else EXIT_OK
+    if a.cmd == "puls":
+        art = systemd_result(dict(os.environ)) if a.systemd else a.art
+        logtext = a.log
+        if a.systemd and art != "ok" and not logtext and load_config()["details"]:
+            logtext = journal_tail(os.environ.get("INVOCATION_ID", ""))
+        if art not in ("ok", "start", "fehler") and not art.isdigit():
+            print("fernmeldung puls: art ist ok, start, fehler oder ein Exit-Code", file=sys.stderr)
+            return EXIT_AUFRUF
+        r = puls(a.name, art, logtext)
+        # ein ausgefallener Puls darf den Dienst nie scheitern lassen – der Totmannschalter merkt das Fehlen selbst
+        return EXIT_NICHT_EINGERICHTET if r == "nicht eingerichtet" else EXIT_OK
+    if a.cmd == "status":
+        return cmd_status(a.json)
+    if a.cmd == "test":
+        return cmd_test()
+    return cmd_einrichten()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
