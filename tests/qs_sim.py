@@ -10,7 +10,10 @@ Eigenschaften umgeschrieben (der Ausdruck wird trotzdem ausgewertet).
 Aufruf:  python3 tests/qs_sim.py [--klicken] [--ms 1500] [--src <quickshell-ordner>]
          [--zustand leer|belebt]
          --klicken: danach jede IpcHandler-Funktion aufrufen (alle Panels/Seiten auf und zu)
-         --zustand: vorher Akku/Medien/Bluetooth/Audio/Fenster/Netz/Benachrichtigung setzen (STATES)     eine JSON-Zeile je Meldung, Exit 1 bei Fehlern,
+         --zustand: vorher Akku/Medien/Bluetooth/Audio/Fenster/Netz/Benachrichtigung setzen (STATES);
+                    „belebt“ liefert außerdem Befehlen die Beispielausgaben aus tests/qs_ausgaben.toml
+                    und prüft, dass sie im QML ankommen
+Ergebnis: eine JSON-Zeile je Meldung, Exit 1 bei Fehlern,
          2 wenn PySide6 oder die Quickshell-Typen fehlen.
 Ausgabe: {"t": "error"|"warning"|"info", "file": "quickshell/…", "line": n, "msg": "…"}
 """
@@ -49,8 +52,32 @@ IGNORE = [
 RUN_SCRIPTS = {"keybinds.py", "sysstat.sh", "slowstat.sh"}
 
 
-def make_runner(tmp: Path):
-    """QObject für QML (QsSimRunner.run(argv) → JSON {ran, code, out}): führt nur RUN_SCRIPTS aus."""
+SAMPLES_FILE = HERE / "qs_ausgaben.toml"
+
+
+def load_samples(path: Path = SAMPLES_FILE) -> dict[str, dict]:
+    """Beispielausgaben (tests/qs_ausgaben.toml): Name → {befehl (Regex), ausgabe, code, pruefe}."""
+    import tomllib
+    out = {}
+    for name, s in tomllib.loads(path.read_text(encoding="utf-8")).items():
+        unknown = set(s) - {"befehl", "ausgabe", "code", "pruefe"}
+        if unknown or "befehl" not in s or "ausgabe" not in s:
+            raise ValueError(f"{path.name} [{name}]: braucht befehl und ausgabe, unbekannt: {sorted(unknown)}")
+        out[name] = {"rx": re.compile(s["befehl"]), "out": s["ausgabe"], "code": int(s.get("code", 0)),
+                     "pruefe": s.get("pruefe", "").strip()}
+    return out
+
+
+# Prüfung ohne `pruefe`: irgendeine Eigenschaft des Objekts hat danach genau den Wert der JSON-Ausgabe
+SAME_JS = """(function(o, want) {
+    const w = JSON.stringify(want)
+    for (const k in o) { try { if (JSON.stringify(o[k]) === w) return true } catch (e) {} }
+    return false })"""
+
+
+def make_runner(tmp: Path, samples: dict | None = None):
+    """QObject für QML (QsSimRunner.run(argv) → JSON {ran, code, out}): führt nur RUN_SCRIPTS aus und
+    liefert für Befehle mit Beispielausgabe (samples) diese; check() prüft danach, ob sie angekommen ist."""
     import subprocess
     from PySide6.QtCore import QObject, Slot
 
@@ -63,6 +90,12 @@ def make_runner(tmp: Path):
             argv = [str(a) for a in argv]
             script = next((Path(a) for a in argv[:2] if Path(a).parent == scripts), None)
             if not script or script.name not in RUN_SCRIPTS:
+                line = " ".join(argv)
+                for name, smp in (samples or {}).items():
+                    if smp["rx"].search(line):
+                        self.used.add(name)
+                        return json.dumps({"ran": True, "code": smp["code"], "out": smp["out"], "err": "",
+                                           "sample": name})
                 return json.dumps({"ran": False})
             env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
             try:
@@ -71,7 +104,52 @@ def make_runner(tmp: Path):
                 return json.dumps({"ran": True, "code": 127, "out": "", "err": str(e)})
             return json.dumps({"ran": True, "code": r.returncode, "out": r.stdout, "err": r.stderr[-500:]})
 
-    return Runner()
+        @Slot(QObject, str, result=str)
+        def check(self, proc, name):
+            """Leer = Beispielausgabe ist angekommen; sonst der Grund. Geprüft wird das Objekt, in dem der
+            Process steht, und dessen Eltern (Komponenten wie DropPanel/Pill hängen ihren Inhalt an ein
+            inneres Item) – das erste, für das die Prüfung gilt, reicht."""
+            smp = samples[name]
+            eng = self.engine
+            chain, o = [], proc.parent() if proc is not None else None
+            while o is not None and len(chain) < 12:
+                chain.append(eng.newQObject(o))
+                o = o.parent()
+            if not chain:
+                return "Process ohne Elternobjekt – Prüfung nicht möglich"
+            if smp["pruefe"]:
+                fn = eng.evaluate("(function(o) { return (" + smp["pruefe"] + ") })")
+                first_err = ""
+                for jo in chain:
+                    r = fn.call([jo])
+                    if r.isError():
+                        first_err = first_err or r.toString()
+                    elif r.toBool():
+                        return ""
+                return "pruefe ist falsch: " + " ".join(smp["pruefe"].split()) + (
+                    f" (wirft {first_err})" if first_err else "")
+            want = eng.evaluate("(" + smp["out"] + ")")
+            if want.isError():
+                return "Ausgabe ist kein JSON – dann braucht der Eintrag pruefe"
+            fn = eng.evaluate(SAME_JS)
+            if any(fn.call([jo, want]).toBool() for jo in chain):
+                return ""
+            return "keine Eigenschaft hat danach den Wert der Ausgabe (Auswertung gescheitert?)"
+
+    # @HOME@ in Beispielausgaben → Wegwerf-$HOME; dort genannte Bilder als kleine Platzhalter anlegen
+    from PySide6.QtGui import QColor, QImage
+    samples = {n: {**smp, "out": smp["out"].replace("@HOME@", str(home))} for n, smp in (samples or {}).items()}
+    for smp in samples.values():
+        for m in re.finditer(r"(%s/[^\s\"]+\.(?:jpe?g|png))" % re.escape(str(home)), smp["out"]):
+            img = Path(m.group(1))
+            img.parent.mkdir(parents=True, exist_ok=True)
+            if not img.exists():
+                q = QImage(16, 9, QImage.Format.Format_RGB32)
+                q.fill(QColor("#4a6b3c"))
+                q.save(str(img))
+    runner = Runner()
+    runner.used = set()
+    return runner
 
 
 def write_theme(dst: Path) -> None:
@@ -146,9 +224,12 @@ QtObject {
 """
 
 
-def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = None, step_ms: int = 60) -> list[dict]:
+def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = None, step_ms: int = 60,
+        samples: dict | None = None) -> list[dict]:
     """steps: [(Name, JS-Anweisungen)] – laufen nach dem Start nacheinander (QsSim.handlers[ziel].fn(…),
-    Singletons aus Quickshell/qs.services sind importiert). Jede Meldung bekommt den laufenden Schritt."""
+    Singletons aus Quickshell/qs.services sind importiert). Jede Meldung bekommt den laufenden Schritt.
+    samples (load_samples()): Befehle bekommen diese Beispielausgaben; Meldung „sample“ je Einspeisung
+    (Fehler, wenn sie nicht ankommt), am Ende „unused“ mit den Beispielen, die kein Befehl abgerufen hat."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ["QML_XHR_ALLOW_FILE_READ"] = "1"
     from PySide6.QtCore import QTimer, QUrl, qInstallMessageHandler, QtMsgType
@@ -194,6 +275,12 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
                     QTimer.singleShot(300, app.quit)
                 elif ev["kind"] == "throw":
                     out.append({"t": "error", "file": "", "line": 0, "msg": ev["data"], "step": state["step"]})
+                elif ev["kind"] == "sample":
+                    d = ev["data"]
+                    out.append({"t": "error" if d["fail"] else "sample", "data": d["name"], "file": where(ctx.file or ""),
+                                "line": ctx.line or 0, "step": state["step"],
+                                **({"msg": f"Beispielausgabe [{d['name']}] (tests/qs_ausgaben.toml): {d['fail']}"}
+                                   if d["fail"] else {})})
                 else:
                     out.append({"t": ev["kind"], "data": ev["data"], "file": where(ctx.file or ""),
                                 "line": ctx.line or 0, "step": state["step"]})
@@ -212,7 +299,8 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
         app = QGuiApplication.instance() or QGuiApplication(["qs_sim"])
         qInstallMessageHandler(handler)
         engine = QQmlEngine()
-        runner = make_runner(tmp)
+        runner = make_runner(tmp, samples)
+        runner.engine = engine
         engine.rootContext().setContextProperty("QsSimRunner", runner)
         # Quickshell liefert Symbole über image://icon/… – hier ein leeres Bild
         from PySide6.QtGui import QColor, QPixmap
@@ -256,6 +344,8 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
             add("error", "", 0, "Prüfstand: Schritte nicht fertig geworden (Zeitlimit)")
         # Kein Abbau der Objekte: beim Zerstören werten Bindungen mit halb abgebauten Singletons aus
         # (Scheinfehler, gelegentlich Absturz). main() beendet den Prozess hart mit os._exit.
+        if samples is not None:
+            out.append({"t": "unused", "data": sorted(set(samples) - runner.used), "file": "", "line": 0, "step": None})
         state["closing"] = True
         run.keep = (app, engine, comp, root, driver)
     return out
@@ -430,7 +520,8 @@ def main(argv: list[str]) -> int:
         if state or "--klicken" in argv:
             steps = [(f"{state}: {n}", js) for n, js in STATES[state]] if state else []
             steps += click_steps(src) if "--klicken" in argv else []
-        found = run(ms, src, steps)
+        samples = load_samples() if state == "belebt" else None
+        found = run(ms, src, steps, samples=samples)
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return 2

@@ -180,7 +180,11 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   wird geprüft: Repo-Skripte müssen existieren, Programme in `packages/befehle.txt` stehen (auch zur Laufzeit
   zusammengesetzte Befehle). Nebenwirkungsfreie Repo-Skripte (`RUN_SCRIPTS`: `keybinds.py`, `sysstat.sh`,
   `slowstat.sh`) laufen wirklich, ihre Ausgabe geht an das QML (Exit ≠ 0 ist ein Fehler); alle anderen Befehle
-  startet die Attrappe nicht. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  startet die Attrappe nicht. Im Zustand „belebt“ bekommen Befehle mit **Beispielausgabe** (`tests/qs_ausgaben.toml`:
+  Wetter, Vorhersage, Updates, Wallpaper, wallhaven, Zwischenablage, Soundkarten, Nachrichten, Termine,
+  `wallthemes`/`fontgen`/`nightlight state`) diese als stdout; danach wird geprüft, ob sie im QML angekommen ist
+  (`pruefe`-Ausdruck oder: eine Eigenschaft hat genau den JSON-Wert) – die Auswertungen schlucken Fehler sonst per
+  `try/catch`. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
