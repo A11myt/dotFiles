@@ -21,7 +21,8 @@ Item {
         id: wallProc
         command: ["readlink", "-e", Quickshell.env("HOME") + "/.cache/wallpaper-picker/current"]
         running: true
-        stdout: StdioCollector { onStreamFinished: bg.source = text.trim() ? "file://" + text.trim() : "" }
+        // nur ein absoluter Pfad ist ein Bild (sonst bliebe ein kaputtes Bild statt der Farbe dahinter)
+        stdout: StdioCollector { onStreamFinished: bg.source = text.trim().startsWith("/") && !text.trim().includes("\n") ? "file://" + text.trim() : "" }
     }
     Image {
         id: bg

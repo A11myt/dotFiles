@@ -537,6 +537,22 @@ def command_problems(events: list[dict]) -> list[str]:
     return sorted(bad)
 
 
+# Befehle, deren Ausgabe das QML auswertet, die aber bewusst kein Beispiel haben: (Regex, Grund)
+UNFED_OK: list[tuple[str, str]] = []
+
+
+def uncovered(events: list[dict]) -> list[str]:
+    """Gestartete Befehle mit stdout-Auswertung ohne Beispielausgabe und ohne Ausnahme (Zustand „belebt“)."""
+    out = set()
+    for e in events:
+        if e["t"] != "unfed":
+            continue
+        line = re.sub(r"\S*/qssim-[^/\s]+/(?:home|tree/qs)", "…", " ".join(map(str, e["data"])))
+        if not any(re.search(rx, line) for rx, _ in UNFED_OK):
+            out.add(" ".join(line.split())[:120])
+    return sorted(out)
+
+
 def main(argv: list[str]) -> int:
     ms = int(argv[argv.index("--ms") + 1]) if "--ms" in argv else 1500
     src = Path(argv[argv.index("--src") + 1]) if "--src" in argv else QS
@@ -558,6 +574,11 @@ def main(argv: list[str]) -> int:
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return 2
+    if samples is not None:
+        for c in uncovered(found):
+            found.append({"t": "error", "file": "", "line": 0, "step": None,
+                          "msg": f"Abdeckung: „{c}“ wertet seine Ausgabe aus, hat aber kein Beispiel in tests/qs_ausgaben.toml "
+                                 "(oder eine begründete Ausnahme in qs_sim.UNFED_OK)"})
     for p in command_problems(found):
         found.append({"t": "error", "file": "", "line": 0, "msg": "Befehl: " + p, "step": None})
     for f in found:
