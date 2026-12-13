@@ -7,8 +7,9 @@ dieselbe Struktur haben wie das Beispiel: gleiche Felder (in Listen: Vereinigung
 Typen (Zahl, Text, Wahrheitswert, Liste, Objekt; null passt zu allem). Felder, die das Skript nur manchmal
 liefert und die hier nicht entstehen, stehen in OPTIONAL.
 
-Ohne Vertrag (Netz/Schlüsselbund nötig): weather.sh, forecast.sh (Open-Meteo), twitch.py, health.py
-(dotdoctor + Arch-News), fernmeldung test (Netz), checkupdates, cliphist, pactl – deren Beispiele folgen den Quellen im Kommentar.
+Ohne Vertrag (Netz/Schlüsselbund nötig): weather.sh, forecast.sh (Open-Meteo), twitch.py, fernmeldung test (Netz),
+checkupdates, cliphist, pactl – deren Beispiele folgen den Quellen im Kommentar. health.py läuft mit dem echten
+dotdoctor im Wegwerf-$HOME und dem Arch-Feed als Datei.
 """
 import io
 import json
@@ -187,6 +188,42 @@ class ContractTest(unittest.TestCase):
         real = self.run_script(SCRIPTS / "mail.py", accounts, "--refresh")
         self.assertIn("error", real["accounts"][0])
         self.check("mail", real)
+
+    def test_health(self):
+        """health.py mit echtem dotdoctor (Wegwerf-$HOME → Befunde aus allen Abschnitten), Updates aus dem Cache der
+        Leiste und Arch-News als Datei-Feed; Ergebnis landet auch in ~/.cache/quickshell/health.json."""
+        rss = self.tmp / "arch.xml"
+        rss.write_text('<?xml version="1.0"?><rss version="2.0"><channel><title>Arch</title><item><title>Eingriff nötig'
+                       '</title><link>https://archlinux.org/news/x/</link><pubDate>Sun, 13 Dec 2026 08:00:00 +0100'
+                       '</pubDate></item></channel></rss>')
+        self.env["QS_ARCH_FEED"] = json.dumps([{"name": "Arch Linux", "url": rss.as_uri()}])
+        cache = self.home / ".cache/quickshell"
+        cache.mkdir(parents=True)
+        (cache / "updates.json").write_text(json.dumps({"time": 1797118000, "reboot": "", "pkgs": [
+            {"name": "linux", "from": "6.12.1.arch1-1", "to": "6.12.2.arch1-1", "aur": False, "important": True}]}))
+        real = self.run_script(SCRIPTS / "health.py")
+        self.assertEqual(json.loads((cache / "health.json").read_text()), real)
+        self.assertGreater(len(real["doctor"]), 5, real["doctor"])
+        self.assertTrue(all(r.get("abschnitt") for r in real["doctor"]), real["doctor"])
+        self.assertTrue(any(r.get("aktion") for r in real["doctor"]), "kein Befund mit Aktion im Wegwerf-$HOME")
+        self.assertEqual([n["title"] for n in real["archNews"]], ["Eingriff nötig"])
+        self.check("gesundheit", real)
+
+    def test_health_dotdoctor_haengt(self):
+        import health
+        fake = self.tmp / "dotdoctor"
+        fake.write_text("#!/bin/sh\nsleep 30\n")
+        fake.chmod(0o755)
+        t = datetime.now()
+        doctor, ms = health.doctor_results([str(fake), "--json"], 0.5)
+        self.assertLess((datetime.now() - t).total_seconds(), 5)
+        self.assertEqual((len(doctor), doctor[0]["state"], ms), (1, "fail", 500))
+        self.assertIn("hängt", doctor[0]["msg"])
+        fake.write_text("#!/bin/sh\necho kaputt; exit 1\n")
+        doctor, _ = health.doctor_results([str(fake), "--json"], 5)
+        self.assertEqual(doctor[0]["msg"], "dotdoctor lieferte kein Ergebnis")
+        doctor, _ = health.doctor_results([str(self.tmp / "fehlt")], 5)
+        self.assertEqual(doctor[0]["msg"], "dotdoctor nicht gefunden")
 
     def test_wallhaven_search(self):
         hit = {"id": "abc123", "thumbs": {"small": "https://th.wallhaven.cc/small/ab/abc123.jpg"},

@@ -525,7 +525,8 @@ PanelWindow {
                             : win.problems.length + (win.problems.length === 1 ? " Hinweis" : " Hinweise")
                         color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 14; font.bold: true
                     }
-                    Small { text: win.healthRunning ? "prüfe …" : win.health.time ? "geprüft " + win.ago(win.health.time) + " · " + (win.health.doctor?.length ?? 0) + " Prüfungen" : "" }
+                    Small { text: win.healthRunning ? "prüfe …" : win.health.time ? "geprüft " + win.ago(win.health.time) + " · " + (win.health.doctor?.length ?? 0) + " Prüfungen"
+                            + (win.health.doctorMs ? " · " + (win.health.doctorMs / 1000).toFixed(1).replace(".", ",") + " s" : "") : "" }
                 }
                 Text {
                     text: "󰑓"; color: hRef.containsMouse ? Theme.primary : Theme.fgMuted
