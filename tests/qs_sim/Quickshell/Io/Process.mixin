@@ -11,7 +11,7 @@ import Quickshell
         if (typeof QsSimRunner === "undefined") return
         const r = JSON.parse(QsSimRunner.run(command))
         if (!r.ran) return
-        QsSim.log("ran", { command: command, code: r.code, err: r.err })
+        QsSim.log("ran", { command: command, code: r.code, err: r.err, sample: r.sample ?? "" })
         qsSimFeed(stdout, r.out)
         running = false
         exited(r.code, 0)

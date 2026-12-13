@@ -188,7 +188,8 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   Gesundheit, `wallthemes`/`fontgen`/`nightlight state`; der Schritt „Konten“ richtet dafür ein Postfach und
   Twitch-Kanäle ein) diese als stdout bzw. als Datei (`datei`, z. B. `health.json` – beobachtende FileViews merken es); danach wird geprüft, ob sie im QML angekommen ist
   (`pruefe`-Ausdruck oder: eine Eigenschaft hat genau den JSON-Wert) – die Auswertungen schlucken Fehler sonst per
-  `try/catch`. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  `try/catch`. `--zustand kaputt --ausgaben leer|unsinn|fehler` lässt dieselben Befehle falsch antworten: keine
+  Laufzeitfehler, und wo das Beispiel `kaputt` angibt, muss das Widget den Fehler zeigen. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`

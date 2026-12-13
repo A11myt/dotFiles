@@ -7,6 +7,8 @@
 # Danach wird geprüft, ob die Ausgabe angekommen ist, am Objekt, in dem der Process steht (`o`):
 #   pruefe = "<JS-Ausdruck mit o>"   muss wahr sein (z. B. o.txt === "…")
 #   ohne pruefe, Ausgabe ist JSON:   eine Eigenschaft von o muss danach genau diesen Wert haben
+#   kaputt = "<JS-Ausdruck mit o>"   gilt nach einer falschen Antwort (Zustand „kaputt“: leer, Unsinn, Exit 1),
+#                                    z. B. Fehleranzeige statt alter Daten; ohne: nur keine Laufzeitfehler
 #   datei = "<pfad>"                 die Ausgabe wird (auch) in diese Datei geschrieben, wie es das Skript tut;
 #                                    FileViews mit watchChanges auf diesen Pfad melden fileChanged()
 # Viele Auswertungen schlucken Fehler per try/catch – ohne diese Prüfung fiele ein kaputtes Format nicht auf.
@@ -19,6 +21,7 @@
 befehl = 'scripts/weather\.sh$'
 ausgabe = '{"text":"󰖙  12C","tooltip":"Open-Meteo code 0 day"}'
 pruefe = 'o.txt === "󰖙  12C" && o.tip === "Open-Meteo code 0 day"'
+kaputt = 'o.txt === "?"'
 
 [vorhersage]
 # scripts/forecast.sh (Open-Meteo-Antwort unverändert) → panels/Sidebar.qml (wx)
@@ -50,6 +53,7 @@ __SYSUPDATE__
 '''
 pruefe = '''o.status === "ok" && o.pkgs.length === 3 && o.pkgs[0].name === "linux" && o.pkgs[0].important
            && o.pkgs.some(p => p.aur) && o.reboot !== "" && o.hints.length === 1 && o.blockers.length === 0'''
+kaputt = 'o.status === "error" && o.pkgs.length === 0'
 
 [wallpaper]
 # scripts/wallpapers.sh (CURRENT-Zeile, dann Bild<TAB>Vorschau) → panels/Launcher.qml
@@ -66,6 +70,7 @@ pruefe = 'o.walls.length === 2 && o.walls[1].name === "meer" && o.currentWall.en
 befehl = 'scripts/wallhaven\.py search'
 ausgabe = '''{"items":[{"id":"abc123","thumb":"https://th.wallhaven.cc/small/ab/abc123.jpg","full":"https://w.wallhaven.cc/full/ab/wallhaven-abc123.jpg","res":"2560x1440","size":812345},{"id":"def456","thumb":"https://th.wallhaven.cc/small/de/def456.jpg","full":"https://w.wallhaven.cc/full/de/wallhaven-def456.png","res":"1920x1080","size":402311}],"page":1,"lastPage":4}'''
 pruefe = 'o.online.length === 2 && o.onlineLast === 4 && o.onlineError === ""'
+kaputt = 'o.onlineError !== "" && o.online.length === 0'
 
 [zwischenablage]
 # cliphist list (id<TAB>Text) → panels/Clipboard.qml

@@ -110,6 +110,16 @@ class QsSimTest(unittest.TestCase):
                     fed = {e["data"] for e in events if e["t"] == "sample"}
                     self.assertGreaterEqual(len(fed), 15, f"zu wenige Beispielausgaben angekommen: {sorted(fed)}")
 
+    def test_broken_outputs(self):
+        """Zustand „kaputt“: jeder Befehl mit Beispiel antwortet leer, mit Unsinn oder scheitert (Exit 1) –
+        keine Laufzeitfehler, und wo `kaputt` steht, zeigt das Widget den Fehler statt Daten."""
+        for art in ("leer", "unsinn", "fehler"):
+            with self.subTest(ausgaben=art):
+                events = sim(None, "--zustand", "kaputt", "--ausgaben", art, "--klicken")
+                errors = [e for e in events if e["t"] == "error"]
+                self.assertEqual(errors, [], f"Antworten {art}:\n" + fmt(errors))
+                self.assertEqual([e["data"] for e in events if e["t"] == "unused"], [[]])
+
     def test_detects_runtime_errors(self):
         """Gegenprobe: eingebaute Laufzeitfehler müssen gemeldet werden."""
         with tempfile.TemporaryDirectory() as tmp:
