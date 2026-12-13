@@ -14,3 +14,10 @@ tail=$(journalctl --user -u "$unit" -n 4 -o cat --no-pager 2>/dev/null | cut -c1
 log_error "$unit fehlgeschlagen: ${tail//$'\n'/ | }"
 notify-send -u critical -a systemd -i dialog-error "Fehlgeschlagen: $desc" \
     "${tail:-keine Log-Zeilen}"$'\n'"journalctl --user -u $unit" 2>/dev/null || true
+
+# Fernmeldung aufs Handy (still, wenn nicht eingerichtet oder `dienste = false`); offline → Warteschlange
+fern="${FERNMELDUNG:-$(dirname "$(realpath "$0")")/fernmeldung}"
+if [[ -x $fern ]]; then
+    "$fern" senden --prio dringend --quelle dienst --schluessel "dienst|$unit" \
+        "Fehlgeschlagen: $desc" "${tail:-keine Log-Zeilen}"$'\n'"journalctl --user -u $unit" >/dev/null 2>&1 || true
+fi

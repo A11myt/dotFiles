@@ -52,9 +52,9 @@ class Units(unittest.TestCase):
 
     def test_execstart_ziele_existieren(self):
         for p in UNITS:
-            for key in ("ExecStart", "ExecCondition"):
+            for key in ("ExecStart", "ExecCondition", "ExecStartPre", "ExecStopPost"):
                 cmd = parse(p).get("Service", key, fallback="") if p.suffix == ".service" else ""
-                m = re.match(r"%h/\.local/bin/(\S+)", cmd)
+                m = re.match(r"-?%h/\.local/bin/(\S+)", cmd)
                 if not m:
                     continue
                 with self.subTest(unit=p.name, key=key):
@@ -69,6 +69,15 @@ class Units(unittest.TestCase):
                 continue
             with self.subTest(unit=p.name):
                 self.assertIn(p.name, enabled)
+
+    def test_totmannschalter_pulse(self):
+        """Backup, Prüfung und Wache melden Start und Ergebnis; ein Puls-Fehler (-) lässt den Dienst nie scheitern."""
+        for name in ("backup", "backup-verify", "dotdoctor-watch"):
+            p = next(u for u in UNITS if u.name == f"{name}.service")
+            with self.subTest(unit=p.name):
+                svc = parse(p)["Service"]
+                self.assertEqual(svc.get("ExecStartPre"), f"-%h/.local/bin/fernmeldung puls {name} start")
+                self.assertEqual(svc.get("ExecStopPost"), f"-%h/.local/bin/fernmeldung puls {name} --systemd")
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze fehlt")
     def test_systemd_analyze_verify(self):
@@ -107,6 +116,24 @@ class UnitFailed(unittest.TestCase):
             logs = list((home / ".logs/unit-failed").glob("*.log"))
             self.assertEqual(len(logs), 1)
             self.assertIn("[ERROR] backup.service fehlgeschlagen", logs[0].read_text())
+
+    def test_fernmeldung_bekommt_den_fehlschlag(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / ".config/scripts").mkdir(parents=True)
+            (home / ".config/scripts/log.sh").symlink_to(ROOT / "scripts/.config/scripts/log.sh")
+            fake = home / "fern"
+            fake.write_text('#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done > "$HOME/fern.args"\nexit 3\n')
+            fake.chmod(0o755)
+            env = {"HOME": d, "PATH": f"{FAKES}:{os.environ['PATH']}", "FERNMELDUNG": str(fake),
+                   "FAKE_JOURNAL": "restic: Exit 1", "FAKE_DESCRIPTION": "Tägliches Backup"}
+            r = subprocess.run([str(BIN / "unit-failed"), "backup.service"], env=env, capture_output=True,
+                               text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)   # nicht eingerichtet (Exit 3) stört nicht
+            args = (home / "fern.args").read_text()
+            for part in ("senden", "--prio\ndringend", "--quelle\ndienst", "dienst|backup.service",
+                         "Fehlgeschlagen: Tägliches Backup", "restic: Exit 1"):
+                self.assertIn(part, args)
 
 
 if __name__ == "__main__":
