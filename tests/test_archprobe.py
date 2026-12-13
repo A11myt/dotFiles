@@ -74,6 +74,54 @@ class ArchprobeAuswertung(unittest.TestCase):
         self.assertEqual(r["in_repos"], ["a"])   # yay selbst ist die Ausnahme (bootstrappt install.sh)
         self.assertFalse(r["ok"])
 
+    def test_befehle(self):
+        entries = {"gtk-update-icon-cache": ("gtk3", "blueman"), "ls": ("coreutils", ""), "matugen": ("matugen-bin", ""),
+                   "obsidian": ("md.obsidian.Obsidian", ""), "weg": ("weg", ""), "nft": ("nftables", ""),
+                   "/usr/lib/x/agent": ("polkit-x", "")}
+        owners = {"usr/bin/gtk-update-icon-cache": {"gtk-update-icon-cache"}, "usr/bin/ls": {"coreutils"},
+                  "usr/bin/matugen": {"matugen"}, "usr/bin/nft": {"nftables"}, "usr/lib/x/agent": {"polkit-x"}}
+        r = ap.check_befehle(entries, owners, closure={"coreutils", "gtk-update-icon-cache", "polkit-x"},
+                             aur={"matugen-bin"}, flatpak={"md.obsidian.Obsidian"})
+        self.assertEqual(r["falsches_paket"], ["gtk-update-icon-cache: kommt aus gtk-update-icon-cache, nicht aus gtk3"])
+        self.assertEqual([m.split(":")[0] for m in r["nicht_installiert"]], ["nft"])
+        self.assertEqual([m.split(":")[0] for m in r["unbekannt"]], ["weg"])
+        self.assertEqual([m.split(":")[0] for m in r["hinweis"]], ["matugen"])   # nur Hinweis, kein Fehler
+        self.assertEqual(ap.command_path("/usr/lib/x/agent"), ["usr/lib/x/agent"])
+        self.assertEqual(ap.command_path("nft"), ["usr/bin/nft", "usr/sbin/nft"])
+
+    def test_flatpak(self):
+        katalog = {("summary", "a"): {}, ("appstream", "a"): {}, ("summary", "alt"): {}}
+        r = ap.check_flatpak(["a", "alt", "weg"], lookup=lambda k, i: katalog.get((k, i)))
+        self.assertEqual(r, {"fehlt": ["weg"], "eol": ["alt"]})
+
+    def test_system_hilfen(self):
+        pam = (_env.ROOT / "system/pam.d/greetd").read_text()
+        self.assertIn("pam_gnome_keyring.so", ap.pam_modules(pam))
+        self.assertNotIn("pam_securetty.so", ap.pam_modules("# auth required pam_securetty.so\n"))
+        out = ("   unverändert: /etc/a\n   neu: /etc/b\n   aktualisiert: /etc/c (alte Fassung: /etc/c.vor-install)\n"
+               "   vorhanden, bleibt: /etc/d\n")
+        self.assertEqual([l.split(":")[0] for l in ap.install_changes(out)], ["neu", "aktualisiert"])
+        self.assertIn(("system", "greetd.service"), ap.units())
+        self.assertTrue(all(dst.startswith("/etc/") for _, dst, _ in ap.manifest()))
+
+    def test_absturz_erkennen(self):
+        out = ("  ✓ Links öffnen mit bash: line 1: xdg-mime: command not found\n  ⚠ 45 Programme fehlen\n"
+               "Traceback (most recent call last):\n/x/y: line 3: z: unbound variable\n")
+        self.assertEqual(len(ap.crash_lines(out)), 3)
+        self.assertEqual(ap.crash_lines("  ⚠ kein Backup von ~ eingerichtet\n"), [])
+
+    def test_bericht(self):
+        res = [("pakete", 0, "\x1b[32m✓\x1b[0m pkglist.txt löst sich auf\n\x1b[33m⚠\x1b[0m aur.txt: x verwaist\n"),
+               ("system", 1, "\x1b[31m✗\x1b[0m nft -c -f /etc/nftables.conf:\n/etc/nftables.conf:39: Error\n"),
+               ("home", 2, "archprobe: Probe nicht möglich: kein Netz\n")]
+        md = ap.bericht(res, "Repo-Stand abc")
+        self.assertIn("| `pakete` | ✓ grün |", md)
+        self.assertIn("| `system` | ✗ Befund |", md)
+        self.assertIn("| `home` | – nicht möglich |", md)
+        self.assertIn("- ⚠ aur.txt: x verwaist", md)
+        self.assertIn("/etc/nftables.conf:39: Error", md)   # Details zum Befund im Codeblock
+        self.assertNotIn("\x1b", md)
+
     def test_pacman_conf_fuer_container(self):
         conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
         out = ap.pacman_conf_for_probe(conf)
@@ -97,6 +145,18 @@ class ArchprobeAuswertung(unittest.TestCase):
 class ArchprobeEcht(unittest.TestCase):
     def test_pakete(self):
         self.assertEqual(ap.main(["pakete"]), 0)
+
+    def test_befehle(self):
+        self.assertEqual(ap.main(["befehle"]), 0)
+
+    def test_system(self):
+        self.assertEqual(ap.main(["system"]), 0)
+
+    def test_home(self):
+        self.assertEqual(ap.main(["home"]), 0)
+
+    def test_bootstrap(self):
+        self.assertEqual(ap.main(["bootstrap"]), 0)
 
 
 if __name__ == "__main__":

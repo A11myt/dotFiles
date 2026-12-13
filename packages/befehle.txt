@@ -73,7 +73,7 @@ cmp                     diffutils
 python3                 python          python-dateutil
 fc-list                 fontconfig      alacritty
 gsettings               glib2           nautilus
-gtk-update-icon-cache   gtk3            blueman
+gtk-update-icon-cache   gtk-update-icon-cache   blueman
 nft                     nftables
 docker                  docker
 zsh                     zsh

@@ -181,6 +181,18 @@ else
     note "keine Konflikte"
 fi
 
+# Sammelordner, in die auch Programme schreiben, dürfen kein Link ins Repo werden: In einem frischen $HOME würde stow
+# ~/.local als Ganzes verlinken (Paket bin hat nur .local/bin) – dann landeten ~/.local/share und ~/.local/state
+# (Schlüsselbund, Kalender-Adressen, Backup-Stand) im Arbeitsbaum des öffentlichen Repos. (gefunden: archprobe.py home)
+for d in .config .local .local/share .local/state; do
+    if [[ -L $HOME/$d ]] && owned "$HOME/$d"; then
+        note "⚠ ~/$d ist ein Link ins Repo ($(readlink -- "$HOME/$d")) – Programme schreiben dort ins Repo."
+        note "  Auflösen: Link löschen, ~/$d als Ordner anlegen, Inhalt aus dem Repo-Ordner zurückverschieben, ./install.sh"
+    elif [[ ! -e $HOME/$d ]]; then
+        run mkdir -p -- "$HOME/$d"
+    fi
+done
+
 if ! command -v stow >/dev/null; then
     run sudo pacman -S --needed --noconfirm stow
 fi

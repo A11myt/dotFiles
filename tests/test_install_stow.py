@@ -55,6 +55,19 @@ class RealStowTest(InstallBase):
         self.assertEqual(self.tree(), before)
         self.assert_agrees(False)
 
+    def test_frisches_home_sammelordner_bleiben_echt(self):
+        # stow faltet sonst ~/.local als Ganzes ins Repo (Paket bin) – Programme schrieben dann ins Repo
+        self.ok()
+        for d in (".config", ".local", ".local/share", ".local/state"):
+            self.assertFalse((self.home / d).is_symlink(), d)
+            self.assertTrue((self.home / d).is_dir(), d)
+        self.assertTrue((self.home / ".local/bin").is_symlink())
+
+    def test_gefalteter_ordner_wird_gemeldet(self):
+        (self.home / ".local").symlink_to(os.path.relpath(self.repo / "bin/.local", self.home))
+        out = self.ok()
+        self.assertIn("⚠ ~/.local ist ein Link ins Repo", out)
+
     # ── Konfliktsuche == stow ─────────────────────────────────────
     def test_leeres_home(self):
         self.assert_agrees(False)

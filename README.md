@@ -158,9 +158,35 @@ der `pacman.conf` aus `system/`:
 
 - `archprobe.py pakete` löst `packages/pkglist.txt` vollständig auf (fehlende/umbenannte Namen, Konflikte zwischen
   den Paketen samt Abhängigkeiten, auch über `provides` und mit Versionsgrenzen) und prüft `packages/aur.txt` gegen das
-  AUR (fehlt, inzwischen in den offiziellen Repos, verwaist, als veraltet markiert). So fiel auf, dass `steam` und
+  AUR (fehlt, inzwischen in den offiziellen Repos, verwaist, als veraltet markiert) und `packages/flatpak.txt` gegen
+  Flathub (fehlt; ⚠ eingestellt). So fiel auf, dass `steam` und
   `lib32-*` multilib brauchen, das ein frisches archinstall oft aus hat – `install.sh --packages` kopiert deshalb die
   `pacman.conf` aus dem Repo zuerst, wenn ihr Repos fehlen.
+- `archprobe.py befehle` prüft `packages/befehle.txt` gegen die Dateilisten der Repos (`pacman -F`, kein
+  Installieren nötig): liefert das genannte Paket den Befehl wirklich, und ist es nach dem Neuaufbau da (Grundsystem +
+  `pkglist.txt` samt Abhängigkeiten)? AUR-Pakete, deren Befehl es inzwischen auch in den Repos gibt, sind ein ⚠
+  (z. B. `matugen`). So fiel auf, dass `gtk-update-icon-cache` ein eigenes Paket geworden ist.
+- `archprobe.py system` installiert in einer Wegwerf-Kopie des Rootfs die nötigen Pakete (Paket-Cache in
+  `~/.cache/dotfiles-archprobe/pkg`), lässt `install.sh --system` zweimal laufen (der zweite Lauf darf nichts mehr
+  ändern) und prüft `/etc` mit den echten Programmen: `nft -c -f /etc/nftables.conf`, `sshd -t` mit der Härtung,
+  PAM-Module und eingebundene Dateien von `/etc/pam.d/greetd`, sysctl-Schlüssel, Dienste aus `system/UNITS`
+  aktiviert, `systemd-analyze verify`. `sudo` ist dort eine Attrappe (man ist schon root); Besitzer (`install -o/-g`)
+  lassen sich im User-Namespace nicht setzen und werden nur gemeldet.
+- `archprobe.py home` lässt `install.sh` als Benutzer in einem leeren `$HOME` laufen (echtes stow von Arch; der
+  zweite Lauf darf nichts ändern), prüft, dass `~/.config`, `~/.local`, `~/.local/share` und `~/.local/state` echte
+  Ordner bleiben, die eigenen User-Units mit `systemd-analyze verify` und dass `dotdoctor` (auch `--json`), `dotdrift
+  --json`, `abnahme kurz`, `wallthemes`/`fontgen`/`nightlight state` und `sysupdate --check --json` auf dem frischen
+  System nicht abstürzen (Befunde sind dort normal). So fiel auf, dass stow in einem frischen `$HOME` `~/.local` als
+  Ganzes ins Repo verlinkt hätte (Kalender-Adressen, Schlüsselbund und Backup-Stand wären im Arbeitsbaum gelandet) –
+  `install.sh` legt diese Ordner jetzt vorher an und warnt bei einem gefalteten Link. Außerdem zeigte `dotdoctor` ohne
+  `xdg-utils` „✓ Links öffnen mit … command not found“ und ohne erreichbares systemd dessen Fehlermeldungen als
+  „fehlgeschlagene Dienste“.
+- `archprobe.py bootstrap [--voll]` spielt den Neuaufbau als frischer Benutzer durch: `bootstrap.sh` per Pipe wie
+  bei `curl | bash`, Klon von einer `file://`-URL mit dem Arbeitsstand, `git`/`base-devel` mit echtem pacman; der
+  erste Aufruf muss auf Neustart/Login warten, der zweite (`--ohne-daten`) abschließen, `bootstrap.sh status` alles
+  erledigt zeigen. Ohne `--voll` mit `--nur-links` (läuft in `./check.sh --arch`); `--voll` installiert die ganze
+  `pkglist.txt` mit echtem pacman (~3 GB, Paket-Cache bleibt; findet Datei-Konflikte und scheiternde Hooks), AUR und
+  Flatpak nur als Attrappe (makepkg läuft nicht als root, Flatpaks wären mehrere GB).
 - `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):

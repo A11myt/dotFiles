@@ -22,6 +22,19 @@ jobs:
       - name: PySide6 für QML-Lint und Quickshell-Prüfstand
         run: python3 -m pip install --user --break-system-packages PySide6-Essentials && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./check.sh
+  # Arch-Probe (tests/archprobe.py): Paketlisten, befehle.txt, /etc und bootstrap.sh gegen ein echtes Arch – wöchentlich,
+  # weil sich die Arch-Repos/das AUR ändern, ohne dass sich hier etwas ändert. Dafür oben unter `on:` ergänzen:
+  #   schedule: [{cron: "17 5 * * 1"}]
+  arch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: User-Namespaces erlauben (Ubuntu 24.04 sperrt sie per AppArmor)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - uses: actions/cache@v4
+        with: {path: ~/.cache/dotfiles-archprobe/pkg, key: archprobe-pkg}
+      - run: |
+          for t in pakete befehle system home bootstrap; do python3 tests/archprobe.py "$t" || exit 1; done
 ```
 
 Hinweis: Ubuntu-Runner haben eine ältere shellcheck-Version (0.9) als die lokal getestete (0.11) –
