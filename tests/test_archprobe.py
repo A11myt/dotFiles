@@ -94,6 +94,16 @@ class ArchprobeAuswertung(unittest.TestCase):
         r = ap.check_flatpak(["a", "alt", "weg"], lookup=lambda k, i: katalog.get((k, i)))
         self.assertEqual(r, {"fehlt": ["weg"], "eol": ["alt"]})
 
+    def test_system_hilfen(self):
+        pam = (_env.ROOT / "system/pam.d/greetd").read_text()
+        self.assertIn("pam_gnome_keyring.so", ap.pam_modules(pam))
+        self.assertNotIn("pam_securetty.so", ap.pam_modules("# auth required pam_securetty.so\n"))
+        out = ("   unverändert: /etc/a\n   neu: /etc/b\n   aktualisiert: /etc/c (alte Fassung: /etc/c.vor-install)\n"
+               "   vorhanden, bleibt: /etc/d\n")
+        self.assertEqual([l.split(":")[0] for l in ap.install_changes(out)], ["neu", "aktualisiert"])
+        self.assertIn(("system", "greetd.service"), ap.units())
+        self.assertTrue(all(dst.startswith("/etc/") for _, dst, _ in ap.manifest()))
+
     def test_pacman_conf_fuer_container(self):
         conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
         out = ap.pacman_conf_for_probe(conf)
@@ -120,6 +130,9 @@ class ArchprobeEcht(unittest.TestCase):
 
     def test_befehle(self):
         self.assertEqual(ap.main(["befehle"]), 0)
+
+    def test_system(self):
+        self.assertEqual(ap.main(["system"]), 0)
 
 
 if __name__ == "__main__":

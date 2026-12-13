@@ -166,6 +166,12 @@ der `pacman.conf` aus `system/`:
   Installieren nötig): liefert das genannte Paket den Befehl wirklich, und ist es nach dem Neuaufbau da (Grundsystem +
   `pkglist.txt` samt Abhängigkeiten)? AUR-Pakete, deren Befehl es inzwischen auch in den Repos gibt, sind ein ⚠
   (z. B. `matugen`). So fiel auf, dass `gtk-update-icon-cache` ein eigenes Paket geworden ist.
+- `archprobe.py system` installiert in einer Wegwerf-Kopie des Rootfs die nötigen Pakete (Paket-Cache in
+  `~/.cache/dotfiles-archprobe/pkg`), lässt `install.sh --system` zweimal laufen (der zweite Lauf darf nichts mehr
+  ändern) und prüft `/etc` mit den echten Programmen: `nft -c -f /etc/nftables.conf`, `sshd -t` mit der Härtung,
+  PAM-Module und eingebundene Dateien von `/etc/pam.d/greetd`, sysctl-Schlüssel, Dienste aus `system/UNITS`
+  aktiviert, `systemd-analyze verify`. `sudo` ist dort eine Attrappe (man ist schon root); Besitzer (`install -o/-g`)
+  lassen sich im User-Namespace nicht setzen und werden nur gemeldet.
 - `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):

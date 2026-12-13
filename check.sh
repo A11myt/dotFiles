@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Statische Prüfung des ganzen Repos – vor jedem Commit/PR ausführen:  ./check.sh
 # Fehlende optionale Werkzeuge (shellcheck, luacheck, pyflakes, stow, python-dateutil) werden übersprungen, nicht als Fehler gewertet.
-#   ./check.sh --arch   zusätzlich die Arch-Probe: Paketlisten/befehle.txt mit echtem pacman/AUR (tests/archprobe.py, Netz)
+#   ./check.sh --arch   zusätzlich die Arch-Probe: Paketlisten/befehle.txt mit echtem pacman/AUR,
+#                       install.sh --system mit echtem nft/sshd/PAM/systemd (tests/archprobe.py, Netz)
 set -uo pipefail
 cd "$(dirname "$(realpath "$0")")"
 ARCH=0; [[ ${1:-} == --arch ]] && ARCH=1
@@ -162,7 +163,7 @@ rm -rf "$tmp"
 
 # ── Arch-Probe (nur mit --arch: lädt ein Arch-Rootfs, braucht Netz und User-Namespaces) ──
 if (( ARCH )); then
-    for t in pakete befehle; do
+    for t in pakete befehle system; do
         out=$(python3 tests/archprobe.py "$t" 2>&1); rc=$?
         case $rc in
             0) ok "Arch-Probe $t: $(grep -m1 '✓' <<<"$out" | cut -d' ' -f2-)"; grep '⚠' <<<"$out" ;;

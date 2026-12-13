@@ -6,6 +6,9 @@ Holt das offizielle Arch-Bootstrap-Archiv (sha256 gegen die Prüfsummen des Spie
 Dort laufen echtes pacman mit dem Schlüsselbund von Arch und der pacman.conf aus system/ (inkl. multilib).
 
   archprobe.py rootfs [--neu]     Rootfs anlegen/aktualisieren (Download ~130 MB, einmalig)
+  archprobe.py system             install.sh --system in einer Wegwerf-Kopie (zweimal: ändert der zweite Lauf
+                                  nichts?), danach /etc mit den echten Programmen: nft -c, sshd -t, PAM-Module,
+                                  sysctl-Schlüssel, Dienste aus system/UNITS aktiviert, systemd-analyze verify
   archprobe.py shell [befehl …]   im Container eine Shell bzw. einen Befehl starten
   archprobe.py pakete [--json]    packages/pkglist.txt mit echtem pacman auflösen (fehlende Namen, Konflikte),
                                   packages/aur.txt gegen das AUR (fehlt, verwaist, inzwischen in den Repos),
@@ -159,15 +162,16 @@ exec /usr/sbin/chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/
 
 
 def enter(cmd: str, capture: bool = False, stdin: str | None = None,
-          binds: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+          binds: dict[str, str] | None = None, root: Path | None = None) -> subprocess.CompletedProcess:
     """Befehl (bash -c) im Container als root ausführen. binds: Pfad außen → Pfad innen."""
-    if not RFS.is_dir():
+    root = root or RFS
+    if not root.is_dir():
         raise ProbeUnmoeglich("kein Rootfs – erst: archprobe.py rootfs")
     chroot = shutil.which("chroot") or "/usr/sbin/chroot"
     env = dict(os.environ)
     env["ARCHPROBE_BIND"] = " ".join(f"{a}:{b}" for a, b in (binds or {}).items())
     script = _ENTER.replace("/usr/sbin/chroot", chroot)
-    return subprocess.run(["unshare", "-Urmpf", "--mount-proc", "bash", "-c", script, "_", str(RFS), cmd],
+    return subprocess.run(["unshare", "-Urmpf", "--mount-proc", "bash", "-c", script, "_", str(root), cmd],
                           env=env, text=True, input=stdin,
                           stdout=subprocess.PIPE if capture else None,
                           stderr=subprocess.STDOUT if capture else None)
@@ -473,6 +477,185 @@ def cmd_befehle(as_json: bool) -> int:
     return 0 if res["ok"] else 1
 
 
+# ── install.sh --system in einer Wegwerf-Kopie des Rootfs ───────
+WORK = CACHE / "work"
+PKG_CACHE = CACHE / "pkg"
+REPO_IN = "/home/jason/Workspace/Github/dotfiles"
+# Programme, mit denen die Dateien aus system/ geprüft werden, und was install.sh selbst braucht
+# (diffutils: install.sh vergleicht mit cmp – nicht in base, kommt auf dem Rechner mit pkglist.txt)
+SYSTEM_TOOLS = ["nftables", "openssh", "stow", "git", "python", "greetd", "greetd-regreet", "gnome-keyring", "diffutils"]
+# sudo im Container: man ist dort schon root. Besitzer setzen (install -o/-g) geht im User-Namespace mit nur einer
+# uid nicht – die Optionen werden protokolliert und weggelassen, alles andere läuft echt.
+SUDO_SHIM = """#!/bin/bash
+printf '%s\\n' "$*" >> /var/log/archprobe-sudo.log
+if [[ $1 == install ]]; then
+    args=(); skip=0
+    for a in "${@:2}"; do
+        if (( skip )); then skip=0; continue; fi
+        case $a in -o|-g) skip=1 ;; -o*|-g*) ;; *) args+=("$a") ;; esac
+    done
+    exec install "${args[@]}"
+fi
+exec "$@"
+"""
+
+
+def _rm_tree(p: Path) -> None:
+    if p.exists():
+        subprocess.run(["unshare", "-Ur", "rm", "-rf", str(p)], check=False)
+
+
+def fresh_work() -> Path:
+    """Wegwerf-Kopie des Rootfs (das Rootfs selbst bleibt sauber), Arbeitsstand des Repos darin als frischer Klon."""
+    _rm_tree(WORK)
+    r = subprocess.run(["unshare", "-Ur", "cp", "-a", str(RFS), str(WORK)], capture_output=True, text=True)
+    if r.returncode:
+        raise ProbeUnmoeglich(f"Kopie des Rootfs fehlgeschlagen: {r.stderr[-300:]}")
+    PKG_CACHE.mkdir(parents=True, exist_ok=True)
+    dst = WORK / REPO_IN.lstrip("/")
+    dst.mkdir(parents=True)
+    files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.split("\0")
+    for f in filter(None, files):
+        src = ROOT / f
+        if src.is_file() or src.is_symlink():
+            (dst / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst / f, follow_symlinks=False)
+    git = ["git", "-C", str(dst), "-c", "user.email=probe@archprobe", "-c", "user.name=archprobe"]
+    subprocess.run(git[:3] + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-qm", "archprobe"], check=True)
+    sudo = WORK / "usr/local/bin/sudo"
+    sudo.write_text(SUDO_SHIM)
+    sudo.chmod(0o755)
+    return WORK
+
+
+def wenter(cmd: str, **kw) -> subprocess.CompletedProcess:
+    kw.setdefault("capture", True)
+    return enter(cmd, root=WORK, binds={str(PKG_CACHE): "/var/cache/pacman/pkg"}, **kw)
+
+
+def manifest() -> list[tuple[str, str, str]]:
+    out = []
+    for line in (ROOT / "system/MANIFEST").read_text(encoding="utf-8").splitlines():
+        f = line.split()
+        if f and not f[0].startswith("#"):
+            out.append((f[0], f[1], f[2]))
+    return out
+
+
+def units() -> list[tuple[str, str]]:
+    out = []
+    for line in (ROOT / "system/UNITS").read_text(encoding="utf-8").splitlines():
+        f = line.split("#", 1)[0].split()
+        if f:
+            out.append((f[0], f[1]))
+    return out
+
+
+def pam_modules(text: str) -> set[str]:
+    return set(re.findall(r"\b(pam_[\w-]+\.so)\b", "\n".join(l.split("#", 1)[0] for l in text.splitlines())))
+
+
+def install_changes(out: str) -> list[str]:
+    """Zeilen, in denen install.sh etwas unter /etc neu anlegt oder ändert."""
+    return [l.strip() for l in out.splitlines() if re.match(r"\s*(neu|aktualisiert): /", l)]
+
+
+def cmd_system() -> int:
+    build_rootfs()
+    log("Wegwerf-Kopie des Rootfs mit dem Arbeitsstand des Repos")
+    fresh_work()
+    sys_units = [u for lvl, u in units() if lvl == "system"]
+    owners = file_owners([f"usr/lib/systemd/system/{u}" for u in sys_units])
+    pkgs = sorted(set(SYSTEM_TOOLS) | set().union(*owners.values()))
+    log(f"Pakete im Container: {' '.join(pkgs)}")
+    r = wenter(f"pacman -S --needed --noconfirm {' '.join(pkgs)}")
+    if r.returncode:
+        print(r.stdout[-2000:])
+        raise ProbeUnmoeglich("Pakete für die System-Probe ließen sich nicht installieren")
+    befunde: list[tuple[str, str]] = []   # (ok|bad|warn, text)
+
+    def add(kind: str, text: str) -> None:
+        befunde.append((kind, text))
+
+    run_install = (f"useradd -U jason 2>/dev/null; cd {REPO_IN} && "
+                   "HOME=/home/jason USER=jason LANG=C.UTF-8 ./install.sh --system 2>&1")
+    log("install.sh --system (1. Lauf)")
+    r1 = wenter(run_install)
+    if r1.returncode:
+        add("bad", f"install.sh --system bricht ab (Exit {r1.returncode}):\n" + r1.stdout[-1500:])
+    else:
+        add("ok", f"install.sh --system läuft durch ({len(install_changes(r1.stdout))} Dateien nach /etc)")
+        log("install.sh --system (2. Lauf)")
+        r2 = wenter(run_install)
+        changed = install_changes(r2.stdout)
+        if r2.returncode or changed:
+            add("bad", "zweiter Lauf von install.sh --system ändert noch etwas: " + "; ".join(changed or [r2.stdout[-500:]]))
+        else:
+            add("ok", "zweiter Lauf ändert nichts (idempotent)")
+
+    # Dateien aus system/ mit den echten Programmen prüfen
+    log("Systemdateien mit den echten Programmen prüfen")
+    checks = {
+        "nft -c -f /etc/nftables.conf": "unshare -n nft -c -f /etc/nftables.conf 2>&1",
+        "sshd -t (mit sshd_config.d/10-haertung.conf)": "ssh-keygen -A >/dev/null && sshd -t 2>&1",
+    }
+    for name, cmd in checks.items():
+        r = wenter(cmd)
+        add("ok" if r.returncode == 0 else "bad", name + ("" if r.returncode == 0 else ":\n" + r.stdout.strip()[-800:]))
+
+    have = set(wenter("ls /usr/lib/security").stdout.split())
+    for src, dst, _ in manifest():
+        if src.startswith("pam.d/"):
+            text = (ROOT / "system" / src).read_text(encoding="utf-8")
+            inc = re.findall(r"^\s*\w+\s+(?:include|substack)\s+(\S+)", text, re.M)
+            missing_inc = [i for i in inc if wenter(f"test -f /etc/pam.d/{i}").returncode]
+            missing = sorted(pam_modules(text) - have)
+            if missing or missing_inc:
+                add("bad", f"{dst}: PAM-Module fehlen {missing} / eingebundene Dateien fehlen {missing_inc}")
+            else:
+                add("ok", f"{dst}: alle PAM-Module und eingebundenen Dateien vorhanden")
+
+    keys = []
+    for src, _, _ in manifest():
+        if src.startswith("sysctl/"):
+            for line in (ROOT / "system" / src).read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    keys.append(line.split("=", 1)[0].strip().lstrip("-"))
+    r = wenter("for k in $(cat); do [ -e /proc/sys/${k//.//} ] || echo $k; done", stdin="\n".join(keys) + "\n")
+    unknown = r.stdout.split()
+    if unknown:
+        add("warn", f"sysctl: Schlüssel, die dieser Kernel nicht kennt (Kernel der Box, nicht von Arch): {unknown}")
+    else:
+        add("ok", f"sysctl: alle {len(keys)} Schlüssel gibt es")
+
+    # Dienste: aktiviert? systemd-analyze verify mit den echten Programmen
+    for u in sys_units:
+        st = wenter(f"systemctl is-enabled {u} 2>&1").stdout.strip()
+        add("ok" if st == "enabled" else "bad", f"system {u}: {st or '?'}")
+    r = wenter("systemd-analyze verify --man=no " + " ".join(f"/usr/lib/systemd/system/{u}" for u in sys_units) + " 2>&1")
+    # Meldungen zu fremden Units (z. B. vom Grundsystem) und zu fehlendem Bus/Boot im Container ausblenden
+    noise = ("Failed to connect", "not booted", "Running in chroot", "/run/systemd", "Read-only file system")
+    lines = [l for l in r.stdout.splitlines()
+             if l.strip() and not any(n in l for n in noise) and any(u.split(".")[0] in l for u in sys_units)]
+    add("bad" if lines else "ok", "systemd-analyze verify (system/UNITS)" + (":\n" + "\n".join(lines) if lines else ""))
+    sudo_log = wenter("cat /var/log/archprobe-sudo.log 2>/dev/null").stdout
+    owners_set = [l for l in dict.fromkeys(sudo_log.splitlines()) if l.startswith("install") and (" -o " in l or " -g " in l)]
+    if owners_set:
+        add("warn", "Besitzer nicht gesetzt (geht im Namespace nicht, nur protokolliert): " + "; ".join(owners_set))
+    _rm_tree(WORK)
+
+    fail = 0
+    for kind, text in befunde:
+        sym = {"ok": "\033[32m✓\033[0m", "bad": "\033[31m✗\033[0m", "warn": "\033[33m⚠\033[0m"}[kind]
+        print(f"{sym} {text}")
+        fail |= kind == "bad"
+    return 1 if fail else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -480,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("shell"); p.add_argument("befehl", nargs=argparse.REMAINDER)
     p = sub.add_parser("pakete"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("befehle"); p.add_argument("--json", action="store_true")
+    sub.add_parser("system")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "rootfs":
@@ -492,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_pakete(a.json)
         if a.cmd == "befehle":
             return cmd_befehle(a.json)
+        if a.cmd == "system":
+            return cmd_system()
     except ProbeUnmoeglich as e:
         print(f"archprobe: Probe nicht möglich: {e}", file=sys.stderr)
         return 2
