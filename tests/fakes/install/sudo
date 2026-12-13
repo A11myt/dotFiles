@@ -2,4 +2,6 @@
 # sudo-Attrappe: protokolliert nach $HOME/sudo.log; „install -Dm644 …“ wird wirklich ausgeführt (Ziel liegt unter
 # $INSTALL_SYSROOT), alles andere nicht.
 printf '%s\n' "$*" >> "$HOME/sudo.log"
+# pacman -S … - liest die Pakete von stdin: mitschreiben (install.sh hängt die Hardware-Pakete an pkglist.txt an)
+if [[ $1 == pacman && ${*: -1} == - ]]; then cat > "$HOME/pacman-stdin.$(date +%s%N)"; fi
 if [[ $1 == install && $2 == -Dm644 ]]; then exec "$@"; fi

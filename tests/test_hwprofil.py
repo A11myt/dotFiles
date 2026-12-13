@@ -219,12 +219,17 @@ class DotdoctorHw(unittest.TestCase):
 
 
 class InstallHw(InstallBase):
-    def test_pakete_fuer_die_hardware(self):
+    def stdin_lists(self) -> list[list[str]]:
+        return [p.read_text().split() for p in sorted(self.home.glob("pacman-stdin.*"))]
+
+    def test_pakete_fuer_die_hardware_in_einer_transaktion(self):
         out = self.ok("--packages")      # InstallBase: T470
-        self.assertIn("Pakete für diese Hardware (cpu-intel gpu-intel akku akku-ladegrenze", out)
-        hw = [c for c in self.log("sudo") if c.startswith("pacman -S --needed --noconfirm intel-ucode")]
-        self.assertEqual(hw, ["pacman -S --needed --noconfirm intel-ucode intel-media-driver vulkan-intel "
-                              "lib32-vulkan-intel"])
+        self.assertIn("+ 4 für diese Hardware: cpu-intel gpu-intel akku akku-ladegrenze", out)
+        calls = [c for c in self.log("sudo") if c.startswith("pacman -S ")]
+        self.assertEqual(calls, ["pacman -S --needed --noconfirm -"], "pkglist und Hardware: genau ein pacman-Aufruf")
+        (pkgs,) = self.stdin_lists()
+        repo = dotdrift.read_list(self.repo / "packages/pkglist.txt")
+        self.assertEqual(pkgs, repo + ["intel-ucode", "intel-media-driver", "vulkan-intel", "lib32-vulkan-intel"])
 
     def test_system_ohne_ladegrenze_ueberspringt_akkudatei(self):
         amd_nvidia_desktop(FakeSys(Path(self.root) / "desktop"))
@@ -255,7 +260,9 @@ class InstallHw(InstallBase):
     def test_ohne_merkmale(self):
         self.env["HWPROFIL_ROOT"] = str(self.root / "leer")
         out = self.ok("--packages")
-        self.assertIn("Pakete für diese Hardware (keine Merkmale erkannt)", out)
+        self.assertIn("+ 0 für diese Hardware: keine Merkmale erkannt", out)
+        (pkgs,) = self.stdin_lists()
+        self.assertEqual(pkgs, dotdrift.read_list(self.repo / "packages/pkglist.txt"))
 
 
 if __name__ == "__main__":

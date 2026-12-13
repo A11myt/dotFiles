@@ -128,7 +128,7 @@ put() {
 # Merkmale dieses Rechners (hwprofil, einmal ermittelt); ohne python3 (frisches Arch, Probelauf) unbekannt
 HW_MERKMALE=""
 hw_init() {
-    [[ -n $HW_MERKMALE ]] || HW_MERKMALE=" $(python3 bin/.local/bin/hwprofil merkmale 2>/dev/null | tr '\n' ' ')"
+    [[ -n $HW_MERKMALE ]] || HW_MERKMALE=" $(python3 bin/.local/bin/hwprofil merkmale 2>/dev/null | tr '\n' ' ' || true)"
 }
 # Trifft das Merkmal zu? Ohne python3 lässt sich das nicht sagen → ja (lieber eine Datei zu viel als eine zu wenig)
 hw_has() {
@@ -150,20 +150,24 @@ if (( PACKAGES )); then
         put system/pacman/pacman.conf /etc/pacman.conf
         run sudo pacman -Sy
     fi
-    log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
-    run sudo pacman -S --needed --noconfirm - < packages/pkglist.txt
-    # Treiber/Microcode passend zur Hardware (packages/hw/<merkmal>.txt, Merkmale von hwprofil)
+    # Treiber/Microcode passend zur Hardware (packages/hw/<merkmal>.txt, Merkmale von hwprofil) – in DERSELBEN
+    # Transaktion wie pkglist.txt: steam/vulkan-tools brauchen „einen“ Vulkan-Treiber, allein wählte pacman dafür
+    # nvidia-utils (gefunden: archprobe.py pakete). hwprofil braucht python, das ein frisches Arch noch nicht hat.
+    if ! command -v python3 >/dev/null; then
+        log "python für hwprofil (Hardware-Erkennung)"
+        run sudo pacman -S --needed --noconfirm python
+    fi
+    hwpkgs=() merkmale=()
     if command -v python3 >/dev/null; then
         hw_init
         read -ra merkmale <<<"$HW_MERKMALE"
-        mapfile -t hwpkgs < <(python3 bin/.local/bin/hwprofil pakete)
-        log "Pakete für diese Hardware (${merkmale[*]:-keine Merkmale erkannt})"
-        if (( ${#hwpkgs[@]} )); then run sudo pacman -S --needed --noconfirm "${hwpkgs[@]}"
-        else note "keine"; fi
-    else   # nur im Probelauf auf frischem Arch: python kommt erst mit pkglist.txt
-        log "Pakete für diese Hardware"
-        note "[probe] python3 fehlt noch (kommt mit pkglist.txt) – danach: hwprofil pakete"
+        mapfile -t hwpkgs < <(python3 bin/.local/bin/hwprofil pakete || true)
+    else
+        note "[probe] Hardware erst nach python bekannt – dann kommen die Pakete aus hwprofil pakete dazu"
     fi
+    log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge + ${#hwpkgs[@]} für diese Hardware: ${merkmale[*]:-keine Merkmale erkannt}; nur fehlende)"
+    (( ${#hwpkgs[@]} )) && note "Hardware: ${hwpkgs[*]}"
+    run sudo pacman -S --needed --noconfirm - < <(cat packages/pkglist.txt; (( ${#hwpkgs[@]} )) && printf '%s\n' "${hwpkgs[@]}")
     if ! command -v yay >/dev/null; then
         log "yay bootstrappen"
         if (( DRY )); then note "[probe] yay-bin aus dem AUR bauen (makepkg -si)"

@@ -365,6 +365,30 @@ def check_flatpak(ids: list[str], lookup=_flathub) -> dict:
     return res
 
 
+def hw_lists() -> dict[str, list[str]]:
+    """packages/hw/<merkmal>.txt (hwprofil) – Pakete je Hardware-Merkmal."""
+    return {p.stem: listed(p) for p in sorted((ROOT / "packages/hw").glob("*.txt"))}
+
+
+def check_hw(repo: list[str], base: dict, hw: dict[str, list[str]], resolve=None) -> dict[str, dict]:
+    """pkglist.txt zusammen mit jeder packages/hw/-Liste auflösen (so installiert install.sh sie) und einmal mit
+    allen zusammen (Hybrid-Laptop: Intel + NVIDIA). Gemeldet wird nur, was die hw-Liste neu hineinbringt."""
+    resolve = resolve or resolve_repo
+    combos = {f"hw/{m}.txt": pkgs for m, pkgs in hw.items()}
+    if len(hw) > 1:
+        combos["hw/ alle zusammen"] = [p for pkgs in hw.values() for p in pkgs]
+    out = {}
+    for name, pkgs in combos.items():
+        r = resolve(repo + [p for p in pkgs if p not in repo])
+        own = set(pkgs)
+        res = {"fehlt": [n for n in r["fehlt"] if n in own],
+               "konflikt": [c for c in r["konflikt"] if c not in base.get("konflikt", [])],
+               "ziele": r["ziele"] - base.get("ziele", 0)}
+        res["ok"] = not res["fehlt"] and not res["konflikt"]
+        out[name] = res
+    return out
+
+
 def cmd_pakete(as_json: bool) -> int:
     build_rootfs()
     repo = listed(ROOT / "packages/pkglist.txt")
@@ -377,7 +401,10 @@ def cmd_pakete(as_json: bool) -> int:
     log(f"flatpak.txt: {len(flat)} Apps gegen Flathub")
     f = check_flatpak(flat)
     r = {k: v for k, v in r.items() if k != "pakete"}
-    result = {"repo": r, "aur": a, "flatpak": f, "ok": r["ok"] and a["ok"] and not f["fehlt"]}
+    log(f"packages/hw/: {len(hw_lists())} Listen je Hardware-Merkmal zusammen mit pkglist.txt auflösen")
+    hw = check_hw(repo, r, hw_lists())
+    result = {"repo": r, "hw": hw, "aur": a, "flatpak": f,
+              "ok": r["ok"] and a["ok"] and not f["fehlt"] and all(x["ok"] for x in hw.values())}
     if as_json:
         print(json.dumps(result, ensure_ascii=False, indent=1))
     else:
@@ -398,6 +425,13 @@ def print_pakete(res: dict) -> None:
         bad(f"pkglist.txt: Konflikt – {c}")
     for s in r["sonst"]:
         bad(f"pacman: {s}")
+    for name, h in res.get("hw", {}).items():
+        for n in h["fehlt"]:
+            bad(f"{name}: „{n}“ gibt es in den Repos nicht")
+        for c in h["konflikt"]:
+            bad(f"{name}: Konflikt mit pkglist.txt – {c}")
+        if h["ok"]:
+            ok(f"{name} löst sich mit pkglist.txt auf (+{h['ziele']} Pakete)")
     for n in a["fehlt"]:
         bad(f"aur.txt: „{n}“ gibt es im AUR nicht (mehr)")
     for n in a["in_repos"]:
@@ -664,7 +698,7 @@ def cmd_system() -> int:
 # ── install.sh als Benutzer + eigene Werkzeuge auf dem frischen System ──
 # Nur lesende Aufrufe: dürfen auf einem frischen System Befunde melden (Exit 1), aber nicht abstürzen
 FRESH_CMDS = ["dotdoctor", "dotdoctor --json", "dotdrift --json", "abnahme kurz", "wallthemes state", "fontgen state",
-              "nightlight state", "sysupdate --check --json"]
+              "nightlight state", "sysupdate --check --json", "hwprofil", "hwprofil speichern"]
 CRASH = re.compile(r"Traceback \(most recent call last\)|command not found|unbound variable|syntax error|"
                    r"No such file or directory|: line \d+: ")
 XDG_DIRS = [".config", ".local", ".local/share", ".local/state"]

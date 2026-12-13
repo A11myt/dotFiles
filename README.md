@@ -163,6 +163,9 @@ der `pacman.conf` aus `system/`:
   Flathub (fehlt; ⚠ eingestellt). So fiel auf, dass `steam` und
   `lib32-*` multilib brauchen, das ein frisches archinstall oft aus hat – `install.sh --packages` kopiert deshalb die
   `pacman.conf` aus dem Repo zuerst, wenn ihr Repos fehlen.
+- Dabei löst `archprobe.py pakete` auch `pkglist.txt` zusammen mit jeder Liste aus `packages/hw/` auf (und mit allen
+  zusammen, wie ein Hybrid-Laptop). So fiel auf, dass `pkglist.txt` allein `nvidia-utils` als Vulkan-Treiber zieht –
+  `install.sh` installiert die Hardware-Pakete deshalb in derselben Transaktion.
 - `archprobe.py befehle` prüft `packages/befehle.txt` gegen die Dateilisten der Repos (`pacman -F`, kein
   Installieren nötig): liefert das genannte Paket den Befehl wirklich, und ist es nach dem Neuaufbau da (Grundsystem +
   `pkglist.txt` samt Abhängigkeiten)? AUR-Pakete, deren Befehl es inzwischen auch in den Repos gibt, sind ein ⚠
@@ -176,7 +179,7 @@ der `pacman.conf` aus `system/`:
 - `archprobe.py home` lässt `install.sh` als Benutzer in einem leeren `$HOME` laufen (echtes stow von Arch; der
   zweite Lauf darf nichts ändern), prüft, dass `~/.config`, `~/.local`, `~/.local/share` und `~/.local/state` echte
   Ordner bleiben, die eigenen User-Units mit `systemd-analyze verify` und dass `dotdoctor` (auch `--json`), `dotdrift
-  --json`, `abnahme kurz`, `wallthemes`/`fontgen`/`nightlight state` und `sysupdate --check --json` auf dem frischen
+  --json`, `abnahme kurz`, `wallthemes`/`fontgen`/`nightlight state` und `sysupdate --check --json`, `hwprofil` (auch `speichern`) auf dem frischen
   System nicht abstürzen (Befunde sind dort normal). So fiel auf, dass stow in einem frischen `$HOME` `~/.local` als
   Ganzes ins Repo verlinkt hätte (Kalender-Adressen, Schlüsselbund und Backup-Stand wären im Arbeitsbaum gelandet) –
   `install.sh` legt diese Ordner jetzt vorher an und warnt bei einem gefalteten Link. Außerdem zeigte `dotdoctor` ohne

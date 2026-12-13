@@ -86,6 +86,39 @@ befehl = "dotdoctor --programme"
 erwartet = ['alle \d+ aufgerufenen Programme installiert']
 dateien = ["packages"]
 
+[[pruefung]]
+id = "hwprofil-thinkpad"
+name = "hwprofil erkennt das ThinkPad richtig (Grafik, Akkus, Bildschirm, Helligkeit)"
+bereich = "Installation"
+hinweis = "Falsch erkannt? Korrektur in ~/.config/hwprofil/merkmale (+merkmal/-merkmal), Befund in den PR."
+befehl = "hwprofil"
+erwartet = ["ThinkPad T470", 'Merkmale:.*cpu-intel gpu-intel akku akku-ladegrenze bildschirm-intern helligkeit thinkpad',
+            'eDP-1 \(eingebaut\)', "intel_backlight", 'BAT0.*Ladegrenze einstellbar', 'BAT1.*Ladegrenze einstellbar']
+verboten = ["unbekannt in"]
+dateien = ["bin/.local/bin/hwprofil"]
+
+[[pruefung]]
+id = "dotdoctor-hardware"
+name = "dotdoctor --hardware: Treiber und Microcode da, Profil aktuell"
+bereich = "Installation"
+hinweis = """Fehlt intel-ucode: sudo pacman -S intel-ucode && sudo grub-mkconfig -o /boot/grub/grub.cfg.
+„kein gespeichertes Hardware-Profil“: einmal neu anmelden (Hyprland schreibt es beim Start)."""
+befehl = "dotdoctor --hardware"
+erwartet = ['Treiber/Microcode für diese Hardware installiert']
+verboten = ["⚠", "✗"]
+dateien = ["bin/.local/bin/hwprofil", "bin/.local/bin/dotdoctor", "packages/hw"]
+
+[[pruefung]]
+id = "helligkeit-hwprofil"
+name = "Helligkeit: Tasten, OSD und Regler in den Schnelleinstellungen"
+bereich = "Installation"
+hinweis = "Nach dem Merge einmal neu anmelden (Hyprland lädt hw.lua, Quickshell liest das Profil)."
+befehl = "cat ~/.local/state/hwprofil/profil.json | grep -E '\"helligkeit\"'"
+erwartet = ['"helligkeit": "intel_backlight"']
+frage = "Ändern die Helligkeitstasten die Helligkeit, mit OSD, und gibt es den Regler unter SUPER+S?"
+dateien = ["hypr/.config/hypr/keybinds.lua", "hypr/.config/hypr/hw.lua", "quickshell/.config/quickshell/services/Hardware.qml",
+           "quickshell/.config/quickshell/osd/Osd.qml", "quickshell/.config/quickshell/panels/QuickSettings.qml"]
+
 # ── Selbstüberwachung ───────────────────────────────────────────────
 
 [[pruefung]]
