@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import qs_lint
 
@@ -70,6 +71,17 @@ class CommandProblemsTest(unittest.TestCase):
         self.assertIn("keybinds.py endet mit Code 1 (Schritt: cheatsheet toggle): Traceback: kaputt", text)
         self.assertNotIn("wallthemes", text)
         self.assertNotIn("hyprctl: nicht", text)
+
+
+    def test_uncovered_commands(self):
+        """Abdeckung: Befehle mit Auswertung ohne Beispiel werden gemeldet (Wegwerf-Pfade gekürzt),
+        Ausnahmen aus UNFED_OK nicht."""
+        import qs_sim
+        ev = lambda *argv: {"t": "unfed", "data": list(argv), "step": "x"}  # noqa: E731
+        events = [ev("readlink", "-e", "/tmp/qssim-ab12/home/.cache/x"), ev("/tmp/qssim-ab12/tree/qs/scripts/neu.sh"),
+                  ev("gibts-ok", "--json"), {"t": "process", "data": ["egal"]}]
+        with mock.patch.object(qs_sim, "UNFED_OK", [(r"^gibts-ok ", "Grund")]):
+            self.assertEqual(qs_sim.uncovered(events), ["readlink -e …/.cache/x", "…/scripts/neu.sh"])
 
 
 @unittest.skipIf(WHY, WHY or "")

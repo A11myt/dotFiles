@@ -144,3 +144,11 @@ befehl = 'scripts/health\.py$'
 datei = '@HOME@/.cache/quickshell/health.json'
 ausgabe = '''{"time":1797120000,"doctor":[{"section":"Backup","state":"ok","msg":"letztes Backup vor 3 h"},{"section":"Sicherheit","state":"warn","msg":"2 Pakete mit bekannten Lücken"},{"section":"Dienste","state":"fail","msg":"backup.service fehlgeschlagen","detail":["restic: Netz nicht erreichbar"]}],"updates":{"time":1797118000,"pkgs":[],"reboot":""},"lastUpgrade":1796900000,"archNews":[]}'''
 pruefe = 'o.healthState === "fail" && o.problems.length === 2'
+
+[sperre]
+# readlink -e ~/.cache/wallpaper-picker/current → lock/LockContent.qml (Hintergrundbild der Sperre)
+befehl = '^readlink -e \S+/wallpaper-picker/current$'
+ausgabe = """
+@HOME@/Bilder/Wallpaper/wald.jpg
+"""
+pruefe = 'o.children !== undefined && Array.prototype.some.call(o.children, c => String(c.source ?? "").endsWith("/Bilder/Wallpaper/wald.jpg"))'

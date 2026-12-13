@@ -10,7 +10,11 @@ import Quickshell
         QsSim.log("process", command)
         if (typeof QsSimRunner === "undefined") return
         const r = JSON.parse(QsSimRunner.run(command))
-        if (!r.ran) return
+        if (!r.ran) {
+            // Ausgabe würde ausgewertet, aber es gibt kein Beispiel (tests/qs_ausgaben.toml) → Abdeckung
+            if (stdout && (stdout.qsSimType === "StdioCollector" || stdout.qsSimType === "SplitParser")) QsSim.log("unfed", command)
+            return
+        }
         QsSim.log("ran", { command: command, code: r.code, err: r.err, sample: r.sample ?? "" })
         qsSimFeed(stdout, r.out)
         running = false

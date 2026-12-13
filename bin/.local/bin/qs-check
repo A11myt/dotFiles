@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """qs-check – Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geht.
 
-  qs-check             qmllint mit den installierten Quickshell-Typen + Prüfstand (Start, Zustand
-                       „belebt“, alle Panels/IPC-Funktionen) – der Prüfstand braucht pyside6
+  qs-check             qmllint mit den installierten Quickshell-Typen (+ JS, das Qt nicht kennt) und
+                       Prüfstand (Start, alle Panels/IPC-Funktionen im Zustand „belebt“ mit Beispieldaten
+                       aus tests/qs_ausgaben.toml und mit falschen Antworten) – braucht pyside6
   qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
 
@@ -66,22 +67,25 @@ def main(argv: list[str]) -> int:
     if importlib.util.find_spec("PySide6") is None:
         print("– Prüfstand übersprungen: pyside6 fehlt (sudo pacman -S pyside6)")
         return rc
-    r = subprocess.run([sys.executable, str(tests / "qs_sim.py"), "--zustand", "belebt", "--klicken"],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode == 2:
-        print(f"– Prüfstand nicht möglich: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
-        return rc
-    events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
-    errs = [e for e in events if e["t"] == "error"]
-    for e in errs:
-        where = f"{e['file'].removeprefix('quickshell/.config/quickshell/')}:{e['line']}" if e["file"] else ""
-        step = f"  (bei: {e['step']})" if e.get("step") else ""
-        print(f"  ✗ {where} {e['msg']}{step}".replace("  ✗  ", "  ✗ "))
-    if errs:
-        print(f"✗ Prüfstand: {len(errs)} Laufzeitfehler")
-        return 1
-    done = next((e["data"] for e in events if e["t"] == "done"), 0)
-    print(f"✓ Prüfstand: Start und {done} Schritte (Panels, Seiten, Zustand „belebt“) ohne Laufzeitfehler")
+    # belebt: Beispieldaten müssen ankommen; kaputt: dieselben Befehle antworten mit Unsinn
+    for state, what in (("belebt", "Zustand „belebt“ mit Beispieldaten"), ("kaputt", "falsche Antworten der Skripte")):
+        r = subprocess.run([sys.executable, str(tests / "qs_sim.py"), "--zustand", state, "--klicken"],
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode == 2:
+            print(f"– Prüfstand nicht möglich: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
+            return rc
+        events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
+        errs = [e for e in events if e["t"] == "error"]
+        for e in errs:
+            where = f"{e['file'].removeprefix('quickshell/.config/quickshell/')}:{e['line']}" if e["file"] else ""
+            step = f"  (bei: {e['step']})" if e.get("step") else ""
+            print(f"  ✗ {where} {e['msg']}{step}".replace("  ✗  ", "  ✗ "))
+        if errs:
+            print(f"✗ Prüfstand ({what}): {len(errs)} Fehler")
+            rc = 1
+            continue
+        done = next((e["data"] for e in events if e["t"] == "done"), 0)
+        print(f"✓ Prüfstand: Start und {done} Schritte (Panels, Seiten, {what}) ohne Fehler")
     return rc
 
 
