@@ -548,6 +548,13 @@ PanelWindow {
                         Text { Layout.fillWidth: true; text: modelData.msg; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 12; wrapMode: Text.WordWrap }
                         Small { Layout.fillWidth: true; visible: text !== ""; text: (modelData.detail ?? []).slice(0, 2).join(" · "); elide: Text.ElideRight }
                         Small {
+                            // aus dotdoctors Verlauf: länger als einen Tag offen → Alter zeigen
+                            readonly property int tage: modelData.seit ? Math.floor((Date.now() / 1000 - modelData.seit) / 86400) : 0
+                            visible: tage >= 1
+                            text: "offen seit " + (tage === 1 ? "1 Tag" : tage + " Tagen")
+                            color: modelData.state === "fail" ? Theme.error : Theme.tertiary
+                        }
+                        Small {
                             readonly property var rc: modelData.aktion ? win.fixResult[modelData.aktion.id] : undefined
                             visible: rc !== undefined && rc !== 0
                             text: "„" + (modelData.aktion?.titel ?? "") + "“ fehlgeschlagen (Exit " + rc + ") – im Terminal: dotdoctor --beheben " + (modelData.aktion?.id ?? "")

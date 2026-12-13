@@ -1308,3 +1308,74 @@ class Abschnitte(unittest.TestCase):
             self.assertIn("--liste", r.stderr)
             r = subprocess.run([sys.executable, dd, "--liste"], env=env, capture_output=True, text=True)
             self.assertEqual([l.split()[0] for l in r.stdout.splitlines()], list(dotdoctor.ABSCHNITTE))
+
+
+class Verlauf(unittest.TestCase):
+    """Befund-Verlauf: seit wann offen, wann behoben – nur für Abschnitte, die gelaufen sind."""
+
+    def r(self, abschnitt, msg, state="warn"):
+        return {"section": abschnitt.title(), "abschnitt": abschnitt, "state": state, "msg": msg, "detail": []}
+
+    def test_seit_bleibt_und_behoben_nur_wenn_abschnitt_lief(self):
+        v = {"offen": {}, "behoben": []}
+        v = dotdoctor.verlauf_aktualisieren(v, [self.r("backup", "letztes Backup vor 4 Tagen"),
+                                                self.r("sicherheit", "keine Firewall aktiv"),
+                                                self.r("system", "Kernel 6.1", "ok")], {"backup", "sicherheit"}, NOW)
+        self.assertEqual(len(v["offen"]), 2)
+        # Tag 2: Backup ist ✗ geworden (andere Zahl, gleicher Befund), Sicherheit lief nicht mit (--nur backup)
+        v = dotdoctor.verlauf_aktualisieren(v, [self.r("backup", "letztes Backup vor 15 Tagen", "fail")], {"backup"},
+                                            NOW + DAY)
+        e = v["offen"]["backup|letztes Backup vor # Tagen"]
+        self.assertEqual((e["seit"], e["zuletzt"], e["state"]), (NOW, NOW + DAY, "fail"))
+        self.assertIn("sicherheit|keine Firewall aktiv", v["offen"])
+        self.assertEqual(v["behoben"], [])
+        # Tag 3: alles lief, beides weg → behoben mit Zeitraum
+        v = dotdoctor.verlauf_aktualisieren(v, [], {"backup", "sicherheit"}, NOW + 2 * DAY)
+        self.assertEqual(v["offen"], {})
+        self.assertEqual(sorted((e["abschnitt"], e["seit"], e["bis"]) for e in v["behoben"]),
+                         [("backup", NOW, NOW + 2 * DAY), ("sicherheit", NOW, NOW + 2 * DAY)])
+
+    def test_behoben_ist_begrenzt(self):
+        v = {"offen": {f"a|m{i}": {"abschnitt": "a", "section": "A", "state": "warn", "msg": f"m{i}", "seit": 1,
+                                  "zuletzt": 1} for i in range(80)}, "behoben": []}
+        v = dotdoctor.verlauf_aktualisieren(v, [], {"a"}, NOW)
+        self.assertEqual(len(v["behoben"]), dotdoctor.VERLAUF_BEHOBEN_MAX)
+
+    def test_kaputte_datei(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "verlauf.json"
+            for inhalt in ("", "[]", '{"offen": 1}', "kein json"):
+                p.write_text(inhalt)
+                self.assertEqual(dotdoctor.verlauf_laden(p), {"offen": {}, "behoben": []})
+
+    def test_report_ergaenzt_seit_und_bericht_nennt_alter(self):
+        self.addCleanup(setattr, dotdoctor, "VERLAUF_OFFEN", {})
+        self.addCleanup(dotdoctor.RESULTS.clear)
+        self.addCleanup(setattr, dotdoctor, "failures", dotdoctor.failures)
+        self.addCleanup(setattr, dotdoctor, "SECTION", dotdoctor.SECTION)
+        dotdoctor.VERLAUF_OFFEN = {"Backup|letztes Backup vor # Tagen": {"seit": NOW - 5 * DAY}}
+        with mock.patch.object(dotdoctor, "JSON", True):
+            dotdoctor.section("Backup")
+            dotdoctor.report("warn", "letztes Backup vor 6 Tagen")
+            dotdoctor.report("warn", "ganz neu")
+        self.assertEqual([r.get("seit") for r in dotdoctor.RESULTS], [NOW - 5 * DAY, None])
+        _, text, _ = dotdoctor.report_message(dotdoctor.RESULTS, "t470", NOW)
+        self.assertIn("Backup: letztes Backup vor 6 Tagen (seit 5 Tagen)", text)
+        self.assertIn("Backup: ganz neu\n", text + "\n")
+
+    def test_dauer(self):
+        self.assertEqual([dotdoctor._dauer(s) for s in (5, 600, 7200, DAY, 3 * DAY)],
+                         ["1 min", "10 min", "2 h", "1 Tag", "3 Tagen"])
+
+    def test_cli_schreibt_verlauf_und_zeigt_ihn(self):
+        dd = str(_env.ROOT / "bin/.local/bin/dotdoctor")
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "HOME": d, "XDG_STATE_HOME": d}
+            run = lambda *a: subprocess.run([sys.executable, dd, *a], env=env, capture_output=True, text=True,  # noqa: E731
+                                            timeout=60)
+            run("--nur", "backup")
+            v = json.loads(run("--verlauf", "--json").stdout)
+            self.assertEqual([e["abschnitt"] for e in v["offen"].values()], ["backup"])
+            first = json.loads(run("--nur", "backup", "--json").stdout)["results"]
+            self.assertTrue(all("seit" in r for r in first if r["state"] != "ok"), first)
+            self.assertIn("kein Backup", run("--verlauf").stdout)

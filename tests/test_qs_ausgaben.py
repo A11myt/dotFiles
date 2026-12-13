@@ -39,6 +39,8 @@ OPTIONAL = {
     "nachrichten": {},
     "farben": {"colors[]": "Quellfarben gibt es erst mit Wallpaper (matugen)"},
     "mail": {"accounts[].mails[]": "ohne IMAP-Server keine Mails"},
+    "gesundheit": {"doctor[].seit": "erst ab dem zweiten dotdoctor-Lauf (Verlauf)",
+                   "doctor[].aktion": "nur bei Befunden mit hinterlegter Reparatur"},
 }
 
 

@@ -7,6 +7,9 @@
                        samt Exit-Regel. --sicherheit, --hardware, --programme, --abnahme, --neuaufbau = --nur <abschnitt>
   dotdoctor --zeiten   am Ende die Laufzeit je Abschnitt (langsamste zuerst), Summe und echte Gesamtzeit
   dotdoctor --seriell  Abschnitte nacheinander statt parallel (Fehlersuche; Ausgabe ist in beiden Fällen gleich)
+  dotdoctor --verlauf  offene Befunde mit „seit wann“ und die zuletzt behobenen (aus ~/.local/state/dotdoctor/verlauf.json,
+                       fortgeschrieben von jedem Lauf außer der Wache; Befunde älter als ein Tag zeigen „seit …“, auch im Dashboard
+                       und im Wochenbericht); --json
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
   dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
@@ -204,7 +207,11 @@ def report(state: str, msg: str, detail: str = "") -> None:
     aid = aktion_fuer(sec, msg, detail) if state != "ok" else None
     if aid:
         r["aktion"] = {k: v for k, v in aktion(aid).items() if k != "befehl"}
-    lines = [f"  {C[state]} {msg}", *(f"      {line}" for line in r["detail"])]
+    seit = VERLAUF_OFFEN.get(befund_key(r), {}).get("seit") if state != "ok" else None
+    if seit:
+        r["seit"] = seit
+    alter = f"  \033[2m(seit {_dauer(time.time() - seit)})\033[0m" if seit and time.time() - seit >= 86400 else ""
+    lines = [f"  {C[state]} {msg}{alter}", *(f"      {line}" for line in r["detail"])]
     if aid:
         lines.append(f"      \033[2m↳ beheben: dotdoctor --beheben {aid}\033[0m")
     if buf is not None:
@@ -215,6 +222,89 @@ def report(state: str, msg: str, detail: str = "") -> None:
     RESULTS.append(r)
     if not JSON:
         print("\n".join(lines))
+
+
+# ── Verlauf: seit wann ist ein Befund offen, was wurde zuletzt behoben? ────
+VERLAUF = HOME / ".local/state/dotdoctor/verlauf.json"
+VERLAUF_BEHOBEN_MAX = 50
+VERLAUF_OFFEN: dict[str, dict] = {}      # vor run_all geladen (verlauf_vorbereiten), danach nur gelesen (threadsicher)
+
+
+def befund_key(r: dict) -> str:
+    """Schlüssel über Läufe hinweg: Abschnitt + Meldung ohne Zahlen (Alter, Anzahl) – ⚠→✗ bleibt derselbe Befund."""
+    return f"{r.get('abschnitt') or r['section']}|" + re.sub(r"\d+(?:[.,]\d+)?", "#", r["msg"])
+
+
+def _dauer(sek: float) -> str:
+    tage = int(sek // 86400)
+    if tage >= 1:
+        return "1 Tag" if tage == 1 else f"{tage} Tagen"
+    h = int(sek // 3600)
+    return f"{h} h" if h else f"{max(1, int(sek // 60))} min"
+
+
+def verlauf_laden(path: Path) -> dict:
+    try:
+        v = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(v.get("offen"), dict) and isinstance(v.get("behoben"), list):
+            return v
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"offen": {}, "behoben": []}
+
+
+def verlauf_aktualisieren(verlauf: dict, results: list[dict], gelaufen: set[str], now: float) -> dict:
+    """Neuer Verlauf nach einem Lauf. Offene Befunde behalten ihr „seit“; verschwundene gelten nur als behoben, wenn
+    ihr Abschnitt diesmal gelaufen ist (--nur backup schließt keine Sicherheits-Befunde)."""
+    alt = verlauf["offen"]
+    offen: dict[str, dict] = {}
+    for r in results:
+        if r["state"] == "ok":
+            continue
+        k = befund_key(r)
+        offen[k] = {"section": r["section"], "abschnitt": r.get("abschnitt", ""), "state": r["state"],
+                    "msg": r["msg"], "seit": alt.get(k, {}).get("seit", int(now)), "zuletzt": int(now)}
+    behoben = list(verlauf["behoben"])
+    for k, e in alt.items():
+        if k in offen:
+            continue
+        if e.get("abschnitt") in gelaufen:
+            behoben.append({**e, "bis": int(now)})
+        else:
+            offen[k] = e
+    return {"offen": offen, "behoben": behoben[-VERLAUF_BEHOBEN_MAX:]}
+
+
+def verlauf_vorbereiten(path: Path | None = None) -> None:
+    """Offene Befunde des letzten Laufs laden, damit report() „seit“ ergänzen kann."""
+    global VERLAUF_OFFEN
+    VERLAUF_OFFEN = verlauf_laden(path or VERLAUF)["offen"]
+
+
+def verlauf_speichern(path: Path | None = None) -> None:
+    path = path or VERLAUF
+    neu = verlauf_aktualisieren(verlauf_laden(path), RESULTS, {z["id"] for z in ZEITEN}, time.time())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(neu, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass        # Verlauf ist nur Komfort
+
+
+def verlauf_text(v: dict, now: float, n_behoben: int = 10) -> str:
+    """dotdoctor --verlauf: offene Befunde, älteste zuerst; zuletzt behobene, neueste zuerst."""
+    out = ["\033[1mOffen\033[0m"]
+    offen = sorted(v["offen"].values(), key=lambda e: e["seit"])
+    out += [f"  {C[e['state']]} seit {_dauer(now - e['seit']):9} {e['section']}: {e['msg']}" for e in offen] \
+        or ["  nichts – alles grün"]
+    behoben = sorted(v["behoben"], key=lambda e: -e["bis"])[:n_behoben]
+    if behoben:
+        out += ["", "\033[1mZuletzt behoben\033[0m"]
+        out += [f"  {C['ok']} {datetime.fromtimestamp(e['bis']):%d.%m. %H:%M}  {e['section']}: {e['msg']}"
+                f"  \033[2m(war {_dauer(e['bis'] - e['seit'])} offen)\033[0m" for e in behoben]
+    return "\n".join(out)
 
 
 def section(name: str) -> None:
@@ -1822,7 +1912,7 @@ def json_out(**extra) -> None:
 REPORT_FACTS = ("Backup", "Systemupdate")   # aus diesen Abschnitten immer die erste Zeile, auch wenn grün
 
 
-def report_message(results: list[dict], host: str) -> tuple[str, str, str]:
+def report_message(results: list[dict], host: str, now: float = 0) -> tuple[str, str, str]:
     """Gesamtergebnis → (titel, text, prio) für einen Wochenbericht aufs Handy: Probleme zuerst, dann Eckdaten."""
     bad = [r for r in results if r["state"] in ("fail", "warn")]
     bad.sort(key=lambda r: r["state"] != "fail")
@@ -1833,7 +1923,9 @@ def report_message(results: list[dict], host: str) -> tuple[str, str, str]:
     else:
         title = f"Wochenbericht {host}: " + ", ".join(p for p in (f"{n_fail} ✗" if n_fail else "",
                                                                   f"{n_warn} ⚠" if n_warn else "") if p)
-    lines = [f"{'✗' if r['state'] == 'fail' else '⚠'} {r['section']}: {r['msg']}" for r in bad[:12]]
+    lines = [f"{'✗' if r['state'] == 'fail' else '⚠'} {r['section']}: {r['msg']}"
+             + (f" (seit {_dauer(now - r['seit'])})" if now and r.get("seit") and now - r["seit"] >= 86400 else "")
+             for r in bad[:12]]
     if len(bad) > 12:
         lines.append(f"… und {len(bad) - 12} weitere (dotdoctor)")
     facts = []
@@ -1860,8 +1952,10 @@ def weekly_report() -> int:
     if not report_enabled() or not (fern_status() or {}).get("eingerichtet"):
         return 0            # nicht eingerichtet/abgeschaltet: nicht einmal die Checks laufen lassen
     JSON = True
+    verlauf_vorbereiten()
     run_all(updates=False)
-    title, text, prio = report_message(RESULTS, socket.gethostname())
+    verlauf_speichern()
+    title, text, prio = report_message(RESULTS, socket.gethostname(), time.time())
     _fernmeldung(["senden", "--immer", "--prio", prio, "--quelle", "bericht", title, text])
     return 0
 
@@ -2064,6 +2158,13 @@ def main() -> int:
         return 0
     if "--bericht" in sys.argv:
         return weekly_report()
+    if "--verlauf" in sys.argv:
+        v = verlauf_laden(VERLAUF)
+        if JSON:
+            print(json.dumps(v, ensure_ascii=False))
+        else:
+            print(verlauf_text(v, time.time()))
+        return 0
     if "--liste" in sys.argv:
         for aid, (_, regel) in ABSCHNITTE.items():
             print(f"{aid:12} Exit 1 bei " + {"fail": "✗", "befund": "⚠ oder ✗", "nie": "– (nie)"}[regel])
@@ -2078,7 +2179,9 @@ def main() -> int:
     else:
         flags = [f for f in EINZELFLAGS if f"--{f}" in sys.argv]
         nur = flags or None
+    verlauf_vorbereiten()
     run_all("--updates" in sys.argv, nur)
+    verlauf_speichern()
     if JSON:
         json_out()
     else:
