@@ -8,7 +8,10 @@ Dort laufen echtes pacman mit dem Schlüsselbund von Arch und der pacman.conf au
   archprobe.py rootfs [--neu]     Rootfs anlegen/aktualisieren (Download ~130 MB, einmalig)
   archprobe.py shell [befehl …]   im Container eine Shell bzw. einen Befehl starten
   archprobe.py pakete [--json]    packages/pkglist.txt mit echtem pacman auflösen (fehlende Namen, Konflikte),
-                                  packages/aur.txt gegen das AUR (fehlt, verwaist, inzwischen in den Repos)
+                                  packages/aur.txt gegen das AUR (fehlt, verwaist, inzwischen in den Repos),
+                                  packages/flatpak.txt gegen Flathub
+  archprobe.py befehle [--json]   packages/befehle.txt gegen die Dateilisten der Repos (pacman -F): liefert das
+                                  genannte Paket den Befehl, und wird es mit pkglist.txt installiert?
 
 Exit: 0 alles gut, 1 Befund, 2 Probe nicht möglich (kein Netz, keine User-Namespaces) – Tests überspringen dann.
 Cache-Ort: $ARCHPROBE_CACHE (Standard ~/.cache/dotfiles-archprobe), Spiegel: $ARCHPROBE_MIRROR.
@@ -23,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -204,6 +208,7 @@ def resolve_repo(pkgs: list[str]) -> dict:
         errs["sonst"] += e2["sonst"]
     ziele = [ln.split()[0] for ln in r.stdout.splitlines() if re.match(r"^[a-z0-9@._+-]+ [a-z0-9-]+ \S+$", ln)]
     errs["ziele"] = len(ziele)
+    errs["pakete"] = ziele
     # pacman -Sp prüft keine Konflikte (erst die echte Installation) – selbst aus „Conflicts With“ ausrechnen
     if ziele:
         info = enter("LANG=C pacman -Si -", capture=True, stdin="\n".join(ziele) + "\n")
@@ -321,6 +326,32 @@ def check_aur(names: list[str], info: dict[str, dict], in_repos: set[str]) -> di
     return res
 
 
+FLATHUB = "https://flathub.org/api/v2"
+
+
+def _flathub(kind: str, app: str) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"{FLATHUB}/{kind}/{urllib.parse.quote(app)}", timeout=30) as r:
+            return json.load(r) or {}
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise ProbeUnmoeglich(f"Flathub antwortet {e.code}") from e
+    except (OSError, ValueError) as e:
+        raise ProbeUnmoeglich(f"Flathub nicht erreichbar ({e})") from e
+
+
+def check_flatpak(ids: list[str], lookup=_flathub) -> dict:
+    """fehlt: Flathub kennt die App nicht; eol: noch installierbar, aber nicht mehr im Katalog (eingestellt)."""
+    res: dict = {"fehlt": [], "eol": []}
+    for i in ids:
+        if lookup("summary", i) is None:
+            res["fehlt"].append(i)
+        elif lookup("appstream", i) is None:
+            res["eol"].append(i)
+    return res
+
+
 def cmd_pakete(as_json: bool) -> int:
     build_rootfs()
     repo = listed(ROOT / "packages/pkglist.txt")
@@ -329,7 +360,11 @@ def cmd_pakete(as_json: bool) -> int:
     r = resolve_repo(repo)
     log(f"aur.txt: {len(aur)} Pakete gegen das AUR")
     a = check_aur(aur, aur_info(aur), sync_names(aur))
-    result = {"repo": r, "aur": a, "ok": r["ok"] and a["ok"]}
+    flat = listed(ROOT / "packages/flatpak.txt")
+    log(f"flatpak.txt: {len(flat)} Apps gegen Flathub")
+    f = check_flatpak(flat)
+    r = {k: v for k, v in r.items() if k != "pakete"}
+    result = {"repo": r, "aur": a, "flatpak": f, "ok": r["ok"] and a["ok"] and not f["fehlt"]}
     if as_json:
         print(json.dumps(result, ensure_ascii=False, indent=1))
     else:
@@ -360,6 +395,82 @@ def print_pakete(res: dict) -> None:
         warn(f"aur.txt: „{n}“ ist als veraltet markiert")
     if a["ok"] and not a["verwaist"] and not a["veraltet"]:
         ok("aur.txt: alle Pakete im AUR gepflegt")
+    for n in res["flatpak"]["fehlt"]:
+        bad(f"flatpak.txt: „{n}“ gibt es auf Flathub nicht (mehr)")
+    for n in res["flatpak"]["eol"]:
+        warn(f"flatpak.txt: „{n}“ ist auf Flathub eingestellt (installierbar, aber nicht mehr im Katalog)")
+    if not res["flatpak"]["fehlt"] and not res["flatpak"]["eol"]:
+        ok("flatpak.txt: alle Apps auf Flathub")
+
+
+# ── befehle.txt gegen die Dateilisten der Repos ─────────────────
+def file_owners(paths: list[str]) -> dict[str, set[str]]:
+    """`pacman -F` über die Dateidatenbank: Pfad (ohne führenden /) → Pakete, die ihn liefern."""
+    r = enter("pacman -Fy >/dev/null 2>&1 || exit 3; xargs pacman -F --machinereadable", capture=True,
+              stdin="\n".join(paths) + "\n")
+    if r.returncode == 3:
+        raise ProbeUnmoeglich("pacman -Fy im Container fehlgeschlagen (Netz?)")
+    out: dict[str, set[str]] = {}
+    for line in r.stdout.splitlines():
+        f = line.split("\0")
+        if len(f) == 4:
+            out.setdefault(f[3], set()).add(f[1])
+    return out
+
+
+def command_path(cmd: str) -> list[str]:
+    """Wo ein Befehl aus befehle.txt liegen kann (relativ zu /, wie pacman -F ihn kennt)."""
+    if cmd.startswith("/"):
+        return [cmd.lstrip("/")]
+    return [f"usr/bin/{cmd}", f"usr/sbin/{cmd}"]
+
+
+def check_befehle(entries: dict[str, tuple[str, str]], owners: dict[str, set[str]], closure: set[str],
+                  aur: set[str], flatpak: set[str]) -> dict:
+    """Jeder Befehl: liefert das genannte Paket die Datei wirklich, und kommt es mit pkglist (+Abhängigkeiten) rein?"""
+    res: dict[str, list[str]] = {"falsches_paket": [], "nicht_installiert": [], "unbekannt": [], "hinweis": []}
+    for cmd, (pkg, _via) in sorted(entries.items()):
+        found = set().union(*(owners.get(p, set()) for p in command_path(cmd)))
+        if pkg in aur or pkg in flatpak:
+            if found and pkg in aur:
+                res["hinweis"].append(f"{cmd}: gibt es inzwischen auch in den offiziellen Repos "
+                                      f"({', '.join(sorted(found))}), installiert wird {pkg} aus dem AUR")
+            continue
+        if not found:
+            res["unbekannt"].append(f"{cmd}: keine Datei /{command_path(cmd)[0]} in den Repos ({pkg})")
+        elif pkg not in found:
+            res["falsches_paket"].append(f"{cmd}: kommt aus {', '.join(sorted(found))}, nicht aus {pkg}")
+        elif not found & closure:
+            res["nicht_installiert"].append(f"{cmd}: {pkg} wird mit pkglist.txt nicht installiert "
+                                            f"(auch nicht als Abhängigkeit)")
+    res["ok"] = not any(v for k, v in res.items() if k != "hinweis")
+    return res
+
+
+def cmd_befehle(as_json: bool) -> int:
+    sys.path.insert(0, str(ROOT / "tests"))
+    import befehle  # noqa: E402  (liegt neben diesem Skript)
+    build_rootfs()
+    entries = befehle.read_list()
+    repo = listed(ROOT / "packages/pkglist.txt")
+    log(f"pkglist.txt auflösen, befehle.txt: {len(entries)} Befehle gegen die Dateilisten der Repos")
+    # Was nach dem Neuaufbau da ist: das Grundsystem (Bootstrap ≈ pacstrap base) + pkglist mit Abhängigkeiten
+    closure = set(resolve_repo(repo)["pakete"]) | set(enter("pacman -Qq", capture=True).stdout.split())
+    paths = sorted({p for c in entries for p in command_path(c)})
+    res = check_befehle(entries, file_owners(paths), closure,
+                        set(listed(ROOT / "packages/aur.txt")), set(listed(ROOT / "packages/flatpak.txt")))
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    else:
+        if res["ok"]:
+            print(f"\033[32m✓\033[0m befehle.txt: alle {len(entries)} Befehle kommen aus dem genannten Paket, "
+                  "und das wird installiert")
+        for k in ("falsches_paket", "nicht_installiert", "unbekannt"):
+            for m in res[k]:
+                print(f"\033[31m✗\033[0m befehle.txt: {m}")
+        for m in res["hinweis"]:
+            print(f"\033[33m⚠\033[0m befehle.txt: {m}")
+    return 0 if res["ok"] else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -368,6 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("rootfs"); p.add_argument("--neu", action="store_true")
     p = sub.add_parser("shell"); p.add_argument("befehl", nargs=argparse.REMAINDER)
     p = sub.add_parser("pakete"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("befehle"); p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "rootfs":
@@ -378,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
             return enter(" ".join(a.befehl) or "exec bash -i").returncode
         if a.cmd == "pakete":
             return cmd_pakete(a.json)
+        if a.cmd == "befehle":
+            return cmd_befehle(a.json)
     except ProbeUnmoeglich as e:
         print(f"archprobe: Probe nicht möglich: {e}", file=sys.stderr)
         return 2

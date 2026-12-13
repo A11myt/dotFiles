@@ -74,6 +74,26 @@ class ArchprobeAuswertung(unittest.TestCase):
         self.assertEqual(r["in_repos"], ["a"])   # yay selbst ist die Ausnahme (bootstrappt install.sh)
         self.assertFalse(r["ok"])
 
+    def test_befehle(self):
+        entries = {"gtk-update-icon-cache": ("gtk3", "blueman"), "ls": ("coreutils", ""), "matugen": ("matugen-bin", ""),
+                   "obsidian": ("md.obsidian.Obsidian", ""), "weg": ("weg", ""), "nft": ("nftables", ""),
+                   "/usr/lib/x/agent": ("polkit-x", "")}
+        owners = {"usr/bin/gtk-update-icon-cache": {"gtk-update-icon-cache"}, "usr/bin/ls": {"coreutils"},
+                  "usr/bin/matugen": {"matugen"}, "usr/bin/nft": {"nftables"}, "usr/lib/x/agent": {"polkit-x"}}
+        r = ap.check_befehle(entries, owners, closure={"coreutils", "gtk-update-icon-cache", "polkit-x"},
+                             aur={"matugen-bin"}, flatpak={"md.obsidian.Obsidian"})
+        self.assertEqual(r["falsches_paket"], ["gtk-update-icon-cache: kommt aus gtk-update-icon-cache, nicht aus gtk3"])
+        self.assertEqual([m.split(":")[0] for m in r["nicht_installiert"]], ["nft"])
+        self.assertEqual([m.split(":")[0] for m in r["unbekannt"]], ["weg"])
+        self.assertEqual([m.split(":")[0] for m in r["hinweis"]], ["matugen"])   # nur Hinweis, kein Fehler
+        self.assertEqual(ap.command_path("/usr/lib/x/agent"), ["usr/lib/x/agent"])
+        self.assertEqual(ap.command_path("nft"), ["usr/bin/nft", "usr/sbin/nft"])
+
+    def test_flatpak(self):
+        katalog = {("summary", "a"): {}, ("appstream", "a"): {}, ("summary", "alt"): {}}
+        r = ap.check_flatpak(["a", "alt", "weg"], lookup=lambda k, i: katalog.get((k, i)))
+        self.assertEqual(r, {"fehlt": ["weg"], "eol": ["alt"]})
+
     def test_pacman_conf_fuer_container(self):
         conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
         out = ap.pacman_conf_for_probe(conf)
@@ -97,6 +117,9 @@ class ArchprobeAuswertung(unittest.TestCase):
 class ArchprobeEcht(unittest.TestCase):
     def test_pakete(self):
         self.assertEqual(ap.main(["pakete"]), 0)
+
+    def test_befehle(self):
+        self.assertEqual(ap.main(["befehle"]), 0)
 
 
 if __name__ == "__main__":

@@ -158,9 +158,14 @@ der `pacman.conf` aus `system/`:
 
 - `archprobe.py pakete` löst `packages/pkglist.txt` vollständig auf (fehlende/umbenannte Namen, Konflikte zwischen
   den Paketen samt Abhängigkeiten, auch über `provides` und mit Versionsgrenzen) und prüft `packages/aur.txt` gegen das
-  AUR (fehlt, inzwischen in den offiziellen Repos, verwaist, als veraltet markiert). So fiel auf, dass `steam` und
+  AUR (fehlt, inzwischen in den offiziellen Repos, verwaist, als veraltet markiert) und `packages/flatpak.txt` gegen
+  Flathub (fehlt; ⚠ eingestellt). So fiel auf, dass `steam` und
   `lib32-*` multilib brauchen, das ein frisches archinstall oft aus hat – `install.sh --packages` kopiert deshalb die
   `pacman.conf` aus dem Repo zuerst, wenn ihr Repos fehlen.
+- `archprobe.py befehle` prüft `packages/befehle.txt` gegen die Dateilisten der Repos (`pacman -F`, kein
+  Installieren nötig): liefert das genannte Paket den Befehl wirklich, und ist es nach dem Neuaufbau da (Grundsystem +
+  `pkglist.txt` samt Abhängigkeiten)? AUR-Pakete, deren Befehl es inzwischen auch in den Repos gibt, sind ein ⚠
+  (z. B. `matugen`). So fiel auf, dass `gtk-update-icon-cache` ein eigenes Paket geworden ist.
 - `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):
