@@ -103,7 +103,8 @@ def installed_packages(runner=run) -> dict[str, set[str] | None]:
 
 
 def package_drift(lists: dict[str, list[str]], inst: dict[str, set[str] | None],
-                  ignore: list[str]) -> tuple[list[dict], list[str]]:
+                  ignore: list[str], hw: dict[str, list[str]] | None = None,
+                  active: set[str] | frozenset = frozenset()) -> tuple[list[dict], list[str]]:
     """Abweichungen der Paketlisten → (Befunde, übersprungene Teile).
 
     Befund-Arten:
@@ -111,25 +112,34 @@ def package_drift(lists: dict[str, list[str]], inst: dict[str, set[str] | None],
       fehlt   steht in der Liste, ist gar nicht installiert              → installieren oder streichen
       liste   steht in der falschen Liste (z. B. aus dem AUR, steht aber in pkglist.txt)
     Pakete, die nur als Abhängigkeit installiert sind, zählen als installiert (pacman -S --needed lässt sie stehen).
+    hw = {merkmal: Pakete} aus packages/hw/: alle zählen als bekannt (nie „neu“), „fehlt“ nur für die Merkmale in
+    active (die Hardware dieses Rechners); solche Befunde haben list = "hw/<merkmal>.txt".
     """
     pats = list(DEFAULT_IGNORE) + ignore
     found: list[dict] = []
     skipped: list[str] = []
     listed = {kind: set(lists.get(KIND_LIST[kind], [])) for kind in PKG_LISTS.values()}
+    hw = hw or {}
+    hw_known = {name for entries in hw.values() for name in entries}
+    hw_active: dict[str, list[str]] = {}
+    for m in sorted(active):
+        for name in hw.get(m, []):
+            hw_active.setdefault(name, []).append(f"hw/{m}.txt")
 
     if any(inst.get(k) is None for k in ("repo", "aur", "alle", "fremd")):
         skipped.append("pacman nicht verfügbar – pkglist.txt/aur.txt nicht geprüft")
     else:
         explicit, every, foreign = inst["repo"] | inst["aur"], inst["alle"], inst["fremd"]
-        for name in sorted(listed["repo"] | listed["aur"] | explicit):
+        for name in sorted(listed["repo"] | listed["aur"] | explicit | set(hw_active)):
             if ignored(name, pats):
                 continue
             source = None if name not in every else "aur" if name in foreign else "repo"
             homes = [k for k in ("repo", "aur") if name in listed[k]]
             if source is None:
                 found += [{"kind": "fehlt", "name": name, "list": KIND_LIST[k]} for k in homes]
+                found += [{"kind": "fehlt", "name": name, "list": f} for f in hw_active.get(name, [])]
             elif not homes:
-                if name in explicit:
+                if name in explicit and name not in hw_known:
                     found.append({"kind": "neu", "name": name, "list": KIND_LIST[source]})
             else:
                 found += [{"kind": "liste", "name": name, "list": KIND_LIST[source], "from": KIND_LIST[k]}
@@ -154,6 +164,8 @@ def updated_lists(lists: dict[str, list[str]], found: list[dict]) -> dict[str, l
     for f in PKG_LISTS:
         new.setdefault(f, set())
     for item in found:
+        if item["list"] not in new:       # packages/hw/ wird von Hand gepflegt
+            continue
         if item["kind"] == "neu":
             new[item["list"]].add(item["name"])
         elif item["kind"] == "fehlt":
@@ -181,14 +193,32 @@ def load_lists(pkg_dir: Path) -> dict[str, list[str]]:
     return {f: read_list(pkg_dir / f) for f in PKG_LISTS}
 
 
-def check_packages(write: bool = False, runner=run) -> dict:
+def load_hw(pkg_dir: Path) -> dict[str, list[str]]:
+    """{merkmal: Pakete} aus packages/hw/<merkmal>.txt."""
+    d = pkg_dir / "hw"
+    return {f.stem: read_list(f) for f in sorted(d.glob("*.txt"))} if d.is_dir() else {}
+
+
+def hw_merkmale() -> set[str] | None:
+    """Merkmale dieses Rechners (hwprofil liegt neben dotdrift); None, wenn hwprofil nicht läuft."""
+    tool = Path(__file__).resolve().parent / "hwprofil"
+    r = run_raw([sys.executable, str(tool), "merkmale"])
+    return None if r is None or r[0] else set(r[1].split())
+
+
+def check_packages(write: bool = False, runner=run, merkmale=hw_merkmale) -> dict:
     pkg_dir = DOTFILES / "packages"
     lists = load_lists(pkg_dir)
-    found, skipped = package_drift(lists, installed_packages(runner), read_list(pkg_dir / "ignore.txt"))
+    hw, active = load_hw(pkg_dir), merkmale()
+    found, skipped = package_drift(lists, installed_packages(runner), read_list(pkg_dir / "ignore.txt"),
+                                   hw, active or set())
+    if active is None and hw:
+        skipped.append("hwprofil läuft nicht – packages/hw/ nur als bekannt gezählt, nicht auf „fehlt“ geprüft")
     res = {"area": "pakete", "title": "Pakete (packages/)", "items": found, "skipped": skipped, "drift": len(found)}
     if write and found:
         res["written"] = write_lists(pkg_dir, updated_lists(lists, found))
-        res["drift"] = 0
+        res["items"] = [i for i in found if i["list"].startswith("hw/")]   # von Hand: installieren oder streichen
+        res["drift"] = len(res["items"])
     return res
 # ── /etc ───────────────────────────────────────────────────────────────────
 # Nur für Tests: Wurzel für /etc (wie INSTALL_SYSROOT bei install.sh)
@@ -204,7 +234,8 @@ def read_manifest(path: Path) -> list[dict]:
         if len(f) < 3 or f[0].startswith("#"):
             continue
         opts = set() if f[2] == "-" else set(f[2].split(","))
-        out.append({"src": f[0], "dst": f[1], "einmal": "einmal" in opts, "vorlage": "vorlage" in opts})
+        wenn = sorted(o[5:] for o in opts if o.startswith("wenn="))
+        out.append({"src": f[0], "dst": f[1], "einmal": "einmal" in opts, "vorlage": "vorlage" in opts, "wenn": wenn})
     return out
 
 
@@ -216,7 +247,7 @@ def unrender(text: str, home: str) -> str:
     return text.replace(home, "@HOME@")
 
 
-def etc_drift(system_dir: Path, sysroot: str, home: str) -> list[dict]:
+def etc_drift(system_dir: Path, sysroot: str, home: str, merkmale: set[str] | None = None) -> list[dict]:
     """Systemdateien aus dem Manifest gegen /etc.
 
     Befund-Arten:
@@ -225,10 +256,13 @@ def etc_drift(system_dir: Path, sysroot: str, home: str) -> list[dict]:
       pacnew    Paket-Update hat eine neue Fassung abgelegt (<ziel>.pacnew) → zusammenführen, dann übernehmen
       unlesbar  keine Leserechte (z. B. nur root)            → sudo dotdrift etc
     „einmal“-Dateien gehören nach dem ersten Kopieren dem Rechner: nur „fehlt“ wird gemeldet.
+    Dateien mit wenn=<merkmal> zählen nur, wenn die Hardware das Merkmal hat (merkmale None = unbekannt → alle).
     """
     import difflib
     found = []
     for e in read_manifest(system_dir / "MANIFEST"):
+        if merkmale is not None and not set(e["wenn"]) <= merkmale:
+            continue
         target = Path(sysroot + e["dst"])
         base = {"name": e["dst"], "src": e["src"]}
         if Path(str(target) + ".pacnew").exists():
@@ -271,9 +305,9 @@ def write_etc(system_dir: Path, sysroot: str, home: str, found: list[dict]) -> l
     return written
 
 
-def check_etc(write: bool = False) -> dict:
+def check_etc(write: bool = False, merkmale=None) -> dict:
     system_dir = DOTFILES / "system"
-    found = etc_drift(system_dir, SYSROOT, str(HOME))
+    found = etc_drift(system_dir, SYSROOT, str(HOME), (merkmale or hw_merkmale)())
     res = {"area": "etc", "title": "Systemdateien (system/ → /etc)", "items": found, "skipped": [],
            "drift": len(found)}
     if not (system_dir / "MANIFEST").exists():

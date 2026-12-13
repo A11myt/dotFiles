@@ -1,0 +1,2 @@
+# Microcode für Intel-CPUs (GRUB bindet ihn per grub-mkconfig automatisch ein)
+intel-ucode

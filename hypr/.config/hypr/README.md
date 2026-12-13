@@ -7,7 +7,8 @@ Hyprland 0.57 mit Lua-Konfiguration. Einstieg ist `hyprland.lua`, die übrigen D
 |---|---|
 | `hyprland.lua` | Einstieg: lädt die anderen Dateien, legt Monitore und Eingabe (Tastatur, Touchpad) fest |
 | `envvars.lua` | Umgebung (u. a. `PATH` mit `~/.local/bin` für Tastenkürzel, Qt/GTK-Themes) |
-| `monitors.lua` | Monitore ein-/ausstecken: Arbeitsflächen 2/3 folgen externen Bildschirmen |
+| `monitors.lua` | Monitore ein-/ausstecken: Arbeitsflächen 2/3 folgen externen Bildschirmen (Desktop ohne eingebauten Bildschirm: der linke Monitor bekommt 1) |
+| `hw.lua` | Hardware aus `hwprofil speichern` (`~/.local/state/hwprofil/profil.lua`): Haupt-GPU → VA-API-/NVIDIA-Umgebung in `envvars.lua`, eingebauter Bildschirm statt festem `eDP-1`; fehlt das Profil, wird es erzeugt |
 | `layout.lua` | Abstände, Rahmen, Unschärfe, Animationen, `misc` (siehe Hinweise) |
 | `rules.lua` | Fenster- und Ebenen-Regeln (Drop-down-Terminal, schwebende Fenster, Unschärfe hinter `qs-*`) |
 | `keybinds.lua` | alle Tastenkürzel – Abschnitte `-- ── Name ──`, Beschreibung als Kommentar hinter jedem `hl.bind` |

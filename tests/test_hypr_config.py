@@ -6,13 +6,17 @@ Aufrufe von ~/.local/bin/… oder ~/.config/…-Dateien, die es im Repo nicht gi
 hl.dsp-Ausdrücke in Skripten/QML (`hyprctl dispatch '…'`), die die API nicht kennt.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 import _env
+import hwfake
 
 ROOT = _env.ROOT
 SIM = ROOT / "tests/hl_sim.lua"
@@ -22,15 +26,34 @@ LUA = next((p for p in (shutil.which(n) for n in ("luajit", "lua5.1", "lua")) if
 STOW_PKGS = re.search(r"^STOW_PKGS=\((.*)\)", (ROOT / "install.sh").read_text(), re.M).group(1).split()
 
 
-def sim(*args: str) -> list:
-    r = subprocess.run([LUA, str(SIM), *args], capture_output=True, text=True, timeout=30)
+_SANDBOX = tempfile.TemporaryDirectory()
+HWPROFIL = ROOT / "bin/.local/bin/hwprofil"
+
+
+def hw_env(kind: str = "t470", profil: bool = True) -> dict:
+    """Umgebung für den Prüfstand: Wegwerf-$HOME mit Hardware-Profil (hw.lua liest es), nichts landet im echten ~.
+    kind: Name einer Funktion aus tests/hwfake.py; profil=False: Profil fehlt, hw.lua muss es selbst erzeugen."""
+    base = Path(_SANDBOX.name) / f"{kind}-{profil}"
+    env = {**os.environ, "HOME": str(base / "home"), "XDG_STATE_HOME": str(base / "state"),
+           "XDG_CONFIG_HOME": str(base / "config"), "HWPROFIL_ROOT": str(base / "sys")}
+    if not base.exists():
+        getattr(hwfake, kind)(hwfake.FakeSys(base / "sys"))
+        (base / "home/.local/bin").mkdir(parents=True)
+        (base / "home/.local/bin/hwprofil").symlink_to(HWPROFIL)
+        if profil:
+            subprocess.run([sys.executable, str(HWPROFIL), "speichern"], env=env, check=True, capture_output=True)
+    return env
+
+
+def sim(*args: str, env: dict | None = None) -> list:
+    r = subprocess.run([LUA, str(SIM), *args], capture_output=True, text=True, timeout=30, env=env or hw_env())
     if r.returncode != 0:
         raise AssertionError(f"hl_sim.lua abgestürzt: {r.stderr}")
     return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
 
 
-def load(directory: Path, entry: str, monitors: int = 2) -> list:
-    return sim(str(directory), entry, str(monitors))
+def load(directory: Path, entry: str, monitors: int = 2, env: dict | None = None) -> list:
+    return sim(str(directory), entry, str(monitors), env=env)
 
 
 def errors(events: list) -> list:
@@ -51,6 +74,30 @@ class HyprConfig(unittest.TestCase):
         for n in (0, 1, 2):
             with self.subTest(externe_monitore=n):
                 self.assertEqual(errors(load(HYPR, "hyprland.lua", n)), [])
+
+    def test_hardware_profile(self):
+        """envvars.lua/monitors.lua/hyprland.lua mit anderer Hardware (hw.lua liest das Profil von hwprofil)."""
+        expect = {"t470": {"LIBVA_DRIVER_NAME": "iHD", "WLR_NO_HARDWARE_CURSORS": "1"},
+                  "amd_laptop": {"LIBVA_DRIVER_NAME": "radeonsi"},
+                  "amd_nvidia_desktop": {"LIBVA_DRIVER_NAME": "nvidia", "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+                                         "NVD_BACKEND": "direct"}}
+        gpu_vars = {"LIBVA_DRIVER_NAME", "WLR_NO_HARDWARE_CURSORS", "__GLX_VENDOR_LIBRARY_NAME", "NVD_BACKEND"}
+        for kind, want in expect.items():
+            for n in (0, 1, 2):
+                with self.subTest(hardware=kind, externe_monitore=n):
+                    out = load(HYPR, "hyprland.lua", n, env=hw_env(kind))
+                    self.assertEqual(errors(out), [])
+                    env = {e["name"]: e["value"] for e in out if e.get("t") == "env" and e["name"] in gpu_vars}
+                    self.assertEqual(env, want)
+
+    def test_hardware_profile_fehlt(self):
+        """Allererster Start: hw.lua erzeugt das Profil über ~/.local/bin/hwprofil, ohne Fehler."""
+        env = hw_env("amd_laptop", profil=False)
+        out = load(HYPR, "hyprland.lua", 1, env=env)
+        self.assertEqual(errors(out), [])
+        self.assertTrue((Path(env["XDG_STATE_HOME"]) / "hwprofil/profil.lua").exists())
+        self.assertIn({"t": "env", "name": "LIBVA_DRIVER_NAME", "value": "radeonsi"},
+                      [{k: e[k] for k in ("t", "name", "value")} for e in out if e.get("t") == "env"])
 
     def test_greeter_config_loads(self):
         self.assertEqual(errors(load(GREETER, "hyprland-greeter.lua")), [])

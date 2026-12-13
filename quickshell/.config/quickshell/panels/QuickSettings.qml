@@ -30,11 +30,14 @@ DropPanel {
 
     PwObjectTracker { objects: [root.sink] }
 
-    // Helligkeit: lesen über sysfs, setzen über brightnessctl
+    // Helligkeit: lesen über sysfs, setzen über brightnessctl – Gerät aus hwprofil (kein Regler: Zeile weg)
     property real brightness: 0
-    FileView { id: bri; path: "/sys/class/backlight/intel_backlight/brightness"; blockLoading: true }
-    FileView { id: briMax; path: "/sys/class/backlight/intel_backlight/max_brightness"; blockLoading: true }
-    function readBrightness() { bri.reload(); brightness = Number(bri.text()) / Math.max(1, Number(briMax.text())) }
+    FileView { id: bri; path: Hardware.backlightDir ? Hardware.backlightDir + "/brightness" : ""; blockLoading: true; printErrors: false }
+    FileView { id: briMax; path: Hardware.backlightDir ? Hardware.backlightDir + "/max_brightness" : ""; blockLoading: true; printErrors: false }
+    function readBrightness() {
+        if (!Hardware.backlight) return
+        bri.reload(); brightness = Number(bri.text()) / Math.max(1, Number(briMax.text()))
+    }
     Process { id: setBri }
     // Nachtlicht und Hell/Dunkel: Zustand über die Werkzeuge
     property var night: ({})
@@ -48,7 +51,7 @@ DropPanel {
 
     function setBrightness(v) {
         brightness = v
-        setBri.command = ["brightnessctl", "-q", "set", Math.round(v * 100) + "%"]
+        setBri.command = ["brightnessctl", "-q", "-d", Hardware.backlight, "set", Math.round(v * 100) + "%"]
         setBri.running = true
     }
 
@@ -143,6 +146,7 @@ DropPanel {
         }
     }
     RowLayout {
+        visible: Hardware.backlight !== ""
         Layout.fillWidth: true
         spacing: 10
         Text { text: "󰃟"; color: Theme.primary; font.pixelSize: 18; font.family: Theme.fontUi; Layout.preferredWidth: 26 }

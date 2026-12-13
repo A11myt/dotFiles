@@ -878,7 +878,7 @@ PanelWindow {
                     spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: (bat.charging ? "󰂄 " : "󰁹 ") + (bat.modelData.name === "BAT0" ? "Intern" : "Wechselakku"); color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 12; font.bold: true }
+                        Text { text: (bat.charging ? "󰂄 " : "󰁹 ") + Hardware.batteryLabel(bat.modelData.name, win.slow.bats.length); color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 12; font.bold: true }
                         Item { Layout.fillWidth: true }
                         Small {
                             text: bat.hours > 0 ? `${bat.charging ? "voll in" : "noch"} ${Math.floor(bat.hours)} h ${Math.round(bat.hours % 1 * 60)} min`

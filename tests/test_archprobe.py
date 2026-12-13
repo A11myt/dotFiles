@@ -142,6 +142,29 @@ class ArchprobeAuswertung(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get("ARCHPROBE") == "1", "echter Arch-Lauf nur mit ARCHPROBE=1 (./check.sh --arch)")
+class ArchprobeHw(unittest.TestCase):
+    def test_hw_listen_einzeln_und_zusammen(self):
+        calls = []
+
+        def resolve(pkgs):
+            calls.append(sorted(pkgs))
+            fehlt = [p for p in pkgs if p == "gibtsnicht"]
+            konflikt = ["a und b"] + (["nvidia-utils und x"] if "nvidia-utils" in pkgs else [])
+            return {"fehlt": fehlt, "konflikt": konflikt, "ziele": 100 + len(pkgs)}
+
+        hw = {"cpu-intel": ["intel-ucode"], "gpu-nvidia": ["nvidia-utils", "gibtsnicht", "git"]}
+        res = ap.check_hw(["git"], {"konflikt": ["a und b"], "ziele": 101}, hw, resolve)
+        self.assertEqual(sorted(res), ["hw/ alle zusammen", "hw/cpu-intel.txt", "hw/gpu-nvidia.txt"])
+        self.assertEqual(res["hw/cpu-intel.txt"], {"fehlt": [], "konflikt": [], "ziele": 1, "ok": True})
+        self.assertEqual(res["hw/gpu-nvidia.txt"]["fehlt"], ["gibtsnicht"])
+        self.assertEqual(res["hw/gpu-nvidia.txt"]["konflikt"], ["nvidia-utils und x"])   # nur, was neu ist
+        self.assertFalse(res["hw/ alle zusammen"]["ok"])
+        self.assertIn(["git", "gibtsnicht", "intel-ucode", "nvidia-utils"], calls)    # git nicht doppelt
+
+    def test_repo_hat_hw_listen(self):
+        self.assertIn("gpu-intel", ap.hw_lists())
+
+
 class ArchprobeEcht(unittest.TestCase):
     def test_pakete(self):
         self.assertEqual(ap.main(["pakete"]), 0)

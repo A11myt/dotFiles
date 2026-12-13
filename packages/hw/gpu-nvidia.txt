@@ -1,0 +1,7 @@
+# NVIDIA (Turing/RTX 20 und neuer): offene Kernel-Module per DKMS (linux-headers steht in pkglist.txt),
+# Wayland-EGL, VA-API über NVDEC. Ältere Karten brauchen einen Legacy-Treiber aus dem AUR – dann von Hand.
+nvidia-open-dkms
+nvidia-utils
+lib32-nvidia-utils
+egl-wayland
+libva-nvidia-driver

@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -179,6 +180,17 @@ def write_theme(dst: Path) -> None:
     (dst / "fonts.json").write_text(text)
 
 
+def write_hwprofil(sysroot: Path, state: Path) -> None:
+    """Hardware-Profil wie nach dem Hyprland-Start (hwprofil speichern), hier vom T470 aus tests/hwfake.py –
+    services/Hardware.qml liest es (Helligkeitsregler, Akku-Namen)."""
+    import hwfake
+    hwfake.t470(hwfake.FakeSys(sysroot))
+    env = {**os.environ, "HWPROFIL_ROOT": str(sysroot), "XDG_STATE_HOME": str(state),
+           "XDG_CONFIG_HOME": str(sysroot / "config")}
+    subprocess.run([sys.executable, str(ROOT / "bin/.local/bin/hwprofil"), "speichern"], env=env, check=True,
+                   capture_output=True)
+
+
 def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
     """Attrappen + qs-Modulbaum nach tmp; Rückgabe (Pfad der shell.qml-Kopie, {Kopie: Original})."""
     types, _ = qs_lint.quickshell_types()
@@ -190,6 +202,7 @@ def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
            "XDG_STATE_HOME": str(home / ".local/state"), "XDG_CACHE_HOME": str(home / ".cache"),
            "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"}
     write_theme(home / ".config/quickshell")
+    write_hwprofil(tmp / "sys", home / ".local/state")
     (home / ".config/hypr").symlink_to(ROOT / "hypr/.config/hypr")   # keybinds.py liest die echte Config
     qs_stubgen.generate(types, tmp / "stubs", OVERRIDES, {
         "SHELLDIR": str(tmp / "tree/qs"), "HOME": str(home), "ENV": json.dumps(env)})
@@ -434,6 +447,8 @@ STATES = {
         if (Notifs.all.length !== 1 || Notifs.popups.length !== 1) fail.push("Benachrichtigung nicht angekommen")
         if (!Cava.playing) fail.push("Musik nicht erkannt (Cava.playing)")
         if (!Theme.c || Object.keys(Theme.c).length < 10) fail.push("colors.json nicht geladen")
+        if (Hardware.backlight !== "intel_backlight" || !Hardware.has("thinkpad")) fail.push("hwprofil-Profil nicht geladen (Hardware)")
+        if (Hardware.batteryLabel("BAT1", 2) !== "Wechselakku" || Hardware.batteryLabel("BAT0", 1) !== "Akku") fail.push("Hardware.batteryLabel")
         if (fail.length) throw new Error("Zustand belebt: " + fail.join(", "))"""),
     ],
 }

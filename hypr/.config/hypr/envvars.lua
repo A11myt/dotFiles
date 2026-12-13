@@ -13,6 +13,16 @@ do
 end
 hl.env("SSH_AUTH_SOCK",       (os.getenv("XDG_RUNTIME_DIR") or "/run/user/1000") .. "/ssh-agent.socket")
 
--- Intel HD 520 fixes
-hl.env("LIBVA_DRIVER_NAME",      "iHD")
-hl.env("WLR_NO_HARDWARE_CURSORS","1")
+-- Grafik je nach Haupt-GPU (hwprofil, siehe hw.lua): VA-API-Treiber für Video-Beschleunigung
+-- (mpv, Firefox, wf-recorder) und Eigenheiten der Treiber. Pakete dazu: packages/hw/gpu-*.txt
+local hw = require("hw")
+if hw.gpu == "intel" then
+    hl.env("LIBVA_DRIVER_NAME",       "iHD")       -- intel-media-driver (Broadwell und neuer)
+    hl.env("WLR_NO_HARDWARE_CURSORS", "1")         -- Intel HD 520 (T470): Cursor flackerte
+elseif hw.gpu == "amd" then
+    hl.env("LIBVA_DRIVER_NAME",       "radeonsi")  -- steckt in mesa
+elseif hw.gpu == "nvidia" then                     -- wiki.hypr.land/Nvidia
+    hl.env("LIBVA_DRIVER_NAME",         "nvidia")  -- libva-nvidia-driver
+    hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+    hl.env("NVD_BACKEND",               "direct")
+end

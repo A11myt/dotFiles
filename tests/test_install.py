@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 import _env
+from hwfake import FakeSys, t470
 
 FAKES = _env.ROOT / "tests/fakes"
 TOOLS = ["bash", "env", "realpath", "dirname", "find", "sort", "grep", "xargs", "cat", "date", "mkdir", "mv", "cmp",
@@ -46,8 +47,10 @@ class InstallBase(unittest.TestCase):
         for t in TOOLS:
             if (w := shutil.which(t)) and not (self.bin / t).exists():
                 (self.bin / t).symlink_to(w)
+        # Hardware wie das ThinkPad T470 (hwprofil liest /sys und /proc von dort)
+        t470(FakeSys(base / "hw"))
         self.env = {"HOME": str(self.home), "PATH": str(self.bin), "USER": "jason", "INSTALL_SYSROOT": str(self.root),
-                    "LANG": "C.UTF-8"}
+                    "LANG": "C.UTF-8", "HWPROFIL_ROOT": str(base / "hw")}
 
     def run_install(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(self.repo / "install.sh"), *args], env=self.env, capture_output=True, text=True,

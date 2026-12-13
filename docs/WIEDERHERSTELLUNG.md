@@ -83,6 +83,35 @@ Nützlich: `bootstrap.sh --ab installieren` wiederholt ab einem Schritt, `--nur-
 (`findmnt -no UUID /`) als Ziel ein. Nur wenn die Snapshots auf eine andere Platte sollen: `sudo timeshift-gtk`.
 Kontrolle: `sudo timeshift --list` zeigt das Gerät ohne Fehlermeldung.
 
+### Anderer Rechner als das ThinkPad (Ersatzgerät)
+
+Die Dotfiles richten sich nach der Hardware, die `hwprofil` erkennt (nur `/sys` und `/proc`, keine Root-Rechte):
+
+| Merkmal | erkannt an | wirkt auf |
+|---|---|---|
+| `cpu-intel` / `cpu-amd` | `/proc/cpuinfo` | Microcode (`packages/hw/cpu-*.txt`) |
+| `gpu-intel` / `gpu-amd` / `gpu-nvidia` | PCI-Klasse 0x03 (Haupt-GPU = die das Bild ausgibt) | Treiber (`packages/hw/gpu-*.txt`), VA-API/NVIDIA-Variablen in `hypr/envvars.lua` |
+| `akku`, `akku-ladegrenze` | `/sys/class/power_supply` (Maus-/Kopfhörer-Akkus zählen nicht) | Ladegrenzen in `/etc/tmpfiles.d` nur mit `akku-ladegrenze` (`system/MANIFEST`: `wenn=`) |
+| `bildschirm-intern` | `/sys/class/drm/card*-eDP-*` (auch LVDS/DSI) | Arbeitsfläche 1 und Monitorregel in Hyprland; Desktop: der linke Monitor |
+| `helligkeit` | `/sys/class/backlight` (Treiber vor `acpi_video`) | Helligkeitstasten (`brightnessctl -d`), OSD, Regler in SUPER+S |
+| `thinkpad` | DMI | feste T470-Panelauflösung, „Intern“/„Wechselakku“ |
+
+Ablauf wie oben; `install.sh --packages` installiert `pkglist.txt` und die passenden `packages/hw/`-Listen in
+**einem** pacman-Aufruf (allein würde pacman für `steam`/`vulkan-tools` `nvidia-utils` als Vulkan-Treiber wählen).
+Vorher ansehen: `hwprofil` zeigt die erkannte Hardware, `hwprofil pakete` die zusätzlichen Pakete. Falsch erkannt
+(z. B. eGPU, ältere NVIDIA-Karte mit Legacy-Treiber aus dem AUR): `~/.config/hwprofil/merkmale` mit `+merkmal` /
+`-merkmal`, dann `./install.sh --packages --system`.
+
+Nach dem ersten Login: `dotdoctor --hardware` (steht auch in `bootstrap.sh status`) meldet fehlende Treiber/Microcode
+(mit `pacman`-Befehl), Grafik ohne Kerneltreiber oder mit nouveau, fehlenden VA-API-Treiber. Microcode nachinstalliert:
+`sudo grub-mkconfig -o /boot/grub/grub.cfg`. Wird die Platte in einen anderen Rechner umgesetzt, meldet `dotdoctor`
+(auch die Wache) „Hardware hat sich seit dem letzten Hyprland-Start geändert“ → `./install.sh --packages --system`,
+neu anmelden.
+
+Nicht automatisch angepasst: Auflösung/Skalierung eines HiDPI-Panels (`hyprland.lua`, Monitorregel für
+`hw.bildschirm_intern`), Firmware-Eigenheiten anderer Laptops (z. B. der ACPI-Check in `dotdoctor` ist T470-typisch,
+schadet aber nicht).
+
 ### Von Hand (falls bootstrap.sh nicht geht)
 
 ```bash
@@ -95,7 +124,7 @@ cd ~/Workspace/Github/dotfiles
 
 `install.sh` installiert Pakete (Repos, AUR über `yay`, Flatpak), verlinkt alle stow-Pakete, aktiviert den
 Secret-Hook, kopiert die Systemdateien nach `/etc` (greetd/ReGreet, PAM, Timeshift, pacman, reflector,
-Akku-Ladegrenzen) und aktiviert die Timer (Sitzung, Hell/Dunkel, Nachtlicht, Backup, Backup-Prüfung,
+Akku-Ladegrenzen nur bei passender Hardware) und aktiviert die Timer (Sitzung, Hell/Dunkel, Nachtlicht, Backup, Backup-Prüfung,
 dotdoctor-Wache). Es darf beliebig oft laufen: Was schon stimmt, bleibt; geänderte Dateien in `/etc` werden als
 `<datei>.vor-install` gesichert, `/etc/timeshift/timeshift.json` wird nur beim ersten Mal kopiert. Dann neu
 starten, anmelden, weiter mit Abschnitt 2.
@@ -186,6 +215,10 @@ pacman-Update einen Stand an.
 - **Quickshell-IPC**: jedes `qs ipc call` (Tasten, Skripte, QML) trifft einen `IpcHandler`.
 - **Matugen-Templates** rendern zu gültigen Dateien, die Abnehmer (`Theme.qml`, `layout.lua`, `hyprlock.conf`, VS Code,
   Godot) finden ihre Farben.
+- **Andere Hardware**: `hwprofil` gegen nachgebaute `/sys`-Bäume (T470, AMD-Laptop, AMD/NVIDIA-Desktop, Hybrid),
+  die Hyprland-Config mit diesen Profilen (GPU-Variablen, Desktop ohne eingebauten Bildschirm, Profil fehlt beim ersten
+  Start), `install.sh` installiert die `hw/`-Listen in derselben Transaktion und lässt Akku-Dateien auf einem Desktop
+  aus; die Arch-Probe löst `pkglist.txt` mit jeder `hw/`-Liste mit echtem pacman auf.
 - **Programme**: jedes aufgerufene Programm (Configs, QML, Python- und Shell-Skripte, systemd-Units) steht in
   `packages/befehle.txt`, und dessen Paket wird von `install.sh --packages` installiert. Auf dem Rechner prüft
   `dotdoctor` dieselbe Liste gegen den echten `PATH`.

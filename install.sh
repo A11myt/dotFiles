@@ -125,6 +125,18 @@ put() {
     run sudo install -Dm644 -b -S .vor-install "$src" "$dst"
 }
 
+# Merkmale dieses Rechners (hwprofil, einmal ermittelt); ohne python3 (frisches Arch, Probelauf) unbekannt
+HW_MERKMALE=""
+hw_init() {
+    [[ -n $HW_MERKMALE ]] || HW_MERKMALE=" $(python3 bin/.local/bin/hwprofil merkmale 2>/dev/null | tr '\n' ' ' || true)"
+}
+# Trifft das Merkmal zu? Ohne python3 lässt sich das nicht sagen → ja (lieber eine Datei zu viel als eine zu wenig)
+hw_has() {
+    command -v python3 >/dev/null || return 0
+    hw_init
+    [[ $HW_MERKMALE == *" $1 "* ]]
+}
+
 # Aktive Repos einer pacman.conf ([options] zählt nicht)
 repos() { [[ -f $1 ]] && sed -n 's/^\[\([^]]*\)\][[:space:]]*$/\1/p' "$1" | grep -vx options; }
 
@@ -138,8 +150,24 @@ if (( PACKAGES )); then
         put system/pacman/pacman.conf /etc/pacman.conf
         run sudo pacman -Sy
     fi
-    log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
-    run sudo pacman -S --needed --noconfirm - < packages/pkglist.txt
+    # Treiber/Microcode passend zur Hardware (packages/hw/<merkmal>.txt, Merkmale von hwprofil) – in DERSELBEN
+    # Transaktion wie pkglist.txt: steam/vulkan-tools brauchen „einen“ Vulkan-Treiber, allein wählte pacman dafür
+    # nvidia-utils (gefunden: archprobe.py pakete). hwprofil braucht python, das ein frisches Arch noch nicht hat.
+    if ! command -v python3 >/dev/null; then
+        log "python für hwprofil (Hardware-Erkennung)"
+        run sudo pacman -S --needed --noconfirm python
+    fi
+    hwpkgs=() merkmale=()
+    if command -v python3 >/dev/null; then
+        hw_init
+        read -ra merkmale <<<"$HW_MERKMALE"
+        mapfile -t hwpkgs < <(python3 bin/.local/bin/hwprofil pakete || true)
+    else
+        note "[probe] Hardware erst nach python bekannt – dann kommen die Pakete aus hwprofil pakete dazu"
+    fi
+    log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge + ${#hwpkgs[@]} für diese Hardware: ${merkmale[*]:-keine Merkmale erkannt}; nur fehlende)"
+    (( ${#hwpkgs[@]} )) && note "Hardware: ${hwpkgs[*]}"
+    run sudo pacman -S --needed --noconfirm - < <(cat packages/pkglist.txt; (( ${#hwpkgs[@]} )) && printf '%s\n' "${hwpkgs[@]}")
     if ! command -v yay >/dev/null; then
         log "yay bootstrappen"
         if (( DRY )); then note "[probe] yay-bin aus dem AUR bauen (makepkg -si)"
@@ -253,9 +281,14 @@ else run git -C "$REPO" config core.hooksPath hooks; fi
 # ── Systemdateien ─────────────────────────────────────────────────
 if (( SYSTEM )); then
     log "Systemdateien nach /etc (system/MANIFEST: greetd/ReGreet, PAM, pacman, Timeshift, Firewall, Härtung …)"
-    # Quelle Ziel Optionen [Hinweis] – Optionen: einmal (Ziel gehört danach dem Rechner), vorlage (@HOME@ ersetzen)
+    command -v python3 >/dev/null || note "python3 fehlt – Hardware unbekannt, alle Dateien (auch wenn=…) werden kopiert"
+    # Quelle Ziel Optionen [Hinweis] – Optionen: einmal (Ziel gehört danach dem Rechner), vorlage (@HOME@ ersetzen),
+    # wenn=<merkmal> (nur auf passender Hardware, hwprofil)
     while read -r -u 3 src dst opts hint; do   # eigener Kanal: sudo im Schleifenrumpf darf stdin nicht leeren
         [[ -z $src || $src == \#* ]] && continue
+        if [[ ,$opts, =~ ,wenn=([a-z-]+), ]] && ! hw_has "${BASH_REMATCH[1]}"; then
+            note "übersprungen: $dst (nur mit Merkmal ${BASH_REMATCH[1]}, siehe hwprofil)"; continue
+        fi
         if [[ ,$opts, == *,einmal,* && -e $SYSROOT$dst ]]; then
             note "vorhanden, bleibt: $dst (wird auf diesem Rechner gepflegt)"; continue
         fi
@@ -269,7 +302,9 @@ if (( SYSTEM )); then
         fi
         [[ -z $hint ]] || note "$hint"
     done 3< system/MANIFEST
-    run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
+    if hw_has akku-ladegrenze; then
+        run sudo systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf   # Akku: 75–80 %
+    fi
     run sudo sysctl --quiet --system || note "sysctl: nicht alle Werte gesetzt (dotdoctor zeigt welche)"   # Kernel-Härtung
     run sudo install -d -o "$USER" -g greeter -m 755 "$SYSROOT/var/lib/greeter-theme"
     log "Dienste und Timer aktivieren (system/UNITS)"

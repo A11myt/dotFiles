@@ -1,0 +1,2 @@
+# Microcode für AMD-CPUs (GRUB bindet ihn per grub-mkconfig automatisch ein)
+amd-ucode
