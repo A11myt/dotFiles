@@ -13,97 +13,13 @@ from pathlib import Path
 import _env
 from test_dotdrift import dotdrift, inst, kinds, lists
 from test_install import InstallBase
+from hwfake import FakeSys, amd_laptop, amd_nvidia_desktop, t470
 
 TOOL = _env.ROOT / "bin/.local/bin/hwprofil"
 _loader = importlib.machinery.SourceFileLoader("hwprofil", str(TOOL))
 _spec = importlib.util.spec_from_loader("hwprofil", _loader)
 hwprofil = importlib.util.module_from_spec(_spec)
 _loader.exec_module(hwprofil)
-
-
-class FakeSys:
-    """Baut die Teile von /sys und /proc nach, die hwprofil liest."""
-
-    def __init__(self, root: Path):
-        self.root = root
-
-    def write(self, rel: str, text: str) -> None:
-        p = self.root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text + "\n")
-
-    def cpu(self, vendor: str, model: str) -> "FakeSys":
-        self.write("proc/cpuinfo", f"processor\t: 0\nvendor_id\t: {vendor}\nmodel name\t: {model}\n\n"
-                                   f"processor\t: 1\nvendor_id\t: {vendor}\nmodel name\t: {model}")
-        return self
-
-    def pci(self, slot: str, cls: str, vendor: str, driver: str = "", boot: bool = False) -> "FakeSys":
-        d = f"sys/bus/pci/devices/{slot}"
-        self.write(f"{d}/class", cls)
-        self.write(f"{d}/vendor", vendor)
-        self.write(f"{d}/device", "0x1234")
-        if boot:
-            self.write(f"{d}/boot_vga", "1")
-        if driver:
-            (self.root / f"sys/bus/pci/drivers/{driver}").mkdir(parents=True, exist_ok=True)
-            (self.root / d / "driver").symlink_to(f"../../../bus/pci/drivers/{driver}")
-        return self
-
-    def battery(self, name: str, threshold: bool = False, scope: str = "") -> "FakeSys":
-        d = f"sys/class/power_supply/{name}"
-        self.write(f"{d}/type", "Battery")
-        self.write(f"{d}/model_name", "01AV419")
-        if scope:
-            self.write(f"{d}/scope", scope)
-        if threshold:
-            self.write(f"{d}/charge_control_end_threshold", "80")
-        return self
-
-    def mains(self) -> "FakeSys":
-        self.write("sys/class/power_supply/AC/type", "Mains")
-        return self
-
-    def backlight(self, name: str) -> "FakeSys":
-        self.write(f"sys/class/backlight/{name}/max_brightness", "100")
-        return self
-
-    def connector(self, name: str) -> "FakeSys":
-        self.write(f"sys/class/drm/{name}/status", "connected")
-        return self
-
-    def dmi(self, vendor: str, product: str, version: str = "") -> "FakeSys":
-        self.write("sys/class/dmi/id/sys_vendor", vendor)
-        self.write("sys/class/dmi/id/product_name", product)
-        self.write("sys/class/dmi/id/product_version", version)
-        return self
-
-
-def t470(fs: FakeSys) -> FakeSys:
-    return (fs.cpu("GenuineIntel", "Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz")
-            .pci("0000:00:02.0", "0x030000", "0x8086", "i915", boot=True)
-            .pci("0000:00:1f.3", "0x040300", "0x8086", "snd_hda_intel")
-            .battery("BAT0", threshold=True).battery("BAT1", threshold=True).mains()
-            .backlight("intel_backlight").backlight("acpi_video0")
-            .connector("card1").connector("card1-eDP-1").connector("card1-HDMI-A-1").connector("card1-DP-1")
-            .dmi("LENOVO", "20HD000MGE", "ThinkPad T470"))
-
-
-def amd_nvidia_desktop(fs: FakeSys) -> FakeSys:
-    return (fs.cpu("AuthenticAMD", "AMD Ryzen 7 5800X 8-Core Processor")
-            .pci("0000:01:00.0", "0x030000", "0x10de", "nvidia", boot=True)
-            .pci("0000:01:00.1", "0x040300", "0x10de", "snd_hda_intel")
-            .battery("hidpp_battery_0", scope="Device")        # Funkmaus – kein Laptop-Akku
-            .connector("card0-DP-1").connector("card0-HDMI-A-1")
-            .dmi("Micro-Star International Co., Ltd.", "MS-7C91", "1.0"))
-
-
-def amd_laptop(fs: FakeSys) -> FakeSys:
-    return (fs.cpu("AuthenticAMD", "AMD Ryzen 7 7840U")
-            .pci("0000:c1:00.0", "0x030000", "0x1002", "amdgpu", boot=True)
-            .battery("BAT1").mains()
-            .backlight("acpi_video0").backlight("amdgpu_bl1")
-            .connector("card1-eDP-1")
-            .dmi("Framework", "Laptop 13 (AMD Ryzen 7040Series)", "A7"))
 
 
 class Detect(unittest.TestCase):
@@ -241,13 +157,37 @@ class DotdriftHw(unittest.TestCase):
 
 class InstallHw(InstallBase):
     def test_pakete_fuer_die_hardware(self):
-        t470(FakeSys(Path(self.root) / "hw"))
-        self.env["HWPROFIL_ROOT"] = str(self.root / "hw")
-        out = self.ok("--packages")
+        out = self.ok("--packages")      # InstallBase: T470
         self.assertIn("Pakete für diese Hardware (cpu-intel gpu-intel akku akku-ladegrenze", out)
         hw = [c for c in self.log("sudo") if c.startswith("pacman -S --needed --noconfirm intel-ucode")]
         self.assertEqual(hw, ["pacman -S --needed --noconfirm intel-ucode intel-media-driver vulkan-intel "
                               "lib32-vulkan-intel"])
+
+    def test_system_ohne_ladegrenze_ueberspringt_akkudatei(self):
+        amd_nvidia_desktop(FakeSys(Path(self.root) / "desktop"))
+        self.env["HWPROFIL_ROOT"] = str(self.root / "desktop")
+        out = self.ok("--system")
+        self.assertIn("übersprungen: /etc/tmpfiles.d/battery-thresholds.conf (nur mit Merkmal akku-ladegrenze", out)
+        self.assertFalse((self.root / "etc/tmpfiles.d/battery-thresholds.conf").exists())
+        self.assertFalse(any("tmpfiles" in c for c in self.log("sudo")))
+        self.assertTrue((self.root / "etc/nftables.conf").exists())      # alles andere wie immer
+
+    def test_system_mit_ladegrenze(self):
+        self.ok("--system")      # InstallBase: T470
+        self.assertTrue((self.root / "etc/tmpfiles.d/battery-thresholds.conf").exists())
+        self.assertIn("systemd-tmpfiles --create /etc/tmpfiles.d/battery-thresholds.conf", self.log("sudo"))
+
+    def test_dotdrift_etc_folgt_der_hardware(self):
+        self.ok("--system")
+        etc = dotdrift.etc_drift(self.repo / "system", str(self.root), str(self.home), {"cpu-amd"})
+        self.assertEqual(etc, [])
+        (self.root / "etc/tmpfiles.d/battery-thresholds.conf").unlink()
+        self.assertEqual(dotdrift.etc_drift(self.repo / "system", str(self.root), str(self.home), {"cpu-amd"}), [])
+        missing = dotdrift.etc_drift(self.repo / "system", str(self.root), str(self.home), {"akku-ladegrenze"})
+        self.assertEqual([(i["kind"], i["name"]) for i in missing],
+                         [("fehlt", "/etc/tmpfiles.d/battery-thresholds.conf")])
+        # Hardware unbekannt (hwprofil läuft nicht) → wie früher alles prüfen
+        self.assertEqual(len(dotdrift.etc_drift(self.repo / "system", str(self.root), str(self.home), None)), 1)
 
     def test_ohne_merkmale(self):
         self.env["HWPROFIL_ROOT"] = str(self.root / "leer")

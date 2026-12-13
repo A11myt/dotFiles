@@ -2,6 +2,7 @@
 # Spalten: Quelle (relativ zu system/)  Ziel  Optionen (Komma-Liste oder -)  [Hinweis nach dem ersten Kopieren]
 #   einmal   nur kopieren, wenn das Ziel fehlt; danach gehört die Datei dem Rechner (dotdrift vergleicht sie nicht)
 #   vorlage  @HOME@ wird durch das echte $HOME ersetzt, @ROOT_UUID@ durch die UUID der Root-Partition (findmnt)
+#   wenn=<merkmal>  nur auf Hardware mit diesem Merkmal (hwprofil merkmale); sonst überspringen install.sh und dotdrift
 # ./check.sh prüft, dass jede Datei unter system/ hier genau einmal steht.
 greetd/config.toml                 /etc/greetd/config.toml                  -
 greetd/regreet.toml                /etc/greetd/regreet.toml                 -
@@ -9,7 +10,7 @@ greetd/hyprland-greeter.lua        /etc/greetd/hyprland-greeter.lua         -
 pam.d/greetd                       /etc/pam.d/greetd                        -
 pacman/pacman.conf                 /etc/pacman.conf                         -
 reflector/reflector.conf           /etc/xdg/reflector/reflector.conf        -
-tmpfiles/battery-thresholds.conf   /etc/tmpfiles.d/battery-thresholds.conf  -
+tmpfiles/battery-thresholds.conf   /etc/tmpfiles.d/battery-thresholds.conf  wenn=akku-ladegrenze
 nftables/nftables.conf             /etc/nftables.conf                       -
 sysctl/99-haertung.conf            /etc/sysctl.d/99-haertung.conf           -
 ssh/10-haertung.conf               /etc/ssh/sshd_config.d/10-haertung.conf  -

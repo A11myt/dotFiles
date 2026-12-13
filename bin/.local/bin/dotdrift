@@ -234,7 +234,8 @@ def read_manifest(path: Path) -> list[dict]:
         if len(f) < 3 or f[0].startswith("#"):
             continue
         opts = set() if f[2] == "-" else set(f[2].split(","))
-        out.append({"src": f[0], "dst": f[1], "einmal": "einmal" in opts, "vorlage": "vorlage" in opts})
+        wenn = sorted(o[5:] for o in opts if o.startswith("wenn="))
+        out.append({"src": f[0], "dst": f[1], "einmal": "einmal" in opts, "vorlage": "vorlage" in opts, "wenn": wenn})
     return out
 
 
@@ -246,7 +247,7 @@ def unrender(text: str, home: str) -> str:
     return text.replace(home, "@HOME@")
 
 
-def etc_drift(system_dir: Path, sysroot: str, home: str) -> list[dict]:
+def etc_drift(system_dir: Path, sysroot: str, home: str, merkmale: set[str] | None = None) -> list[dict]:
     """Systemdateien aus dem Manifest gegen /etc.
 
     Befund-Arten:
@@ -255,10 +256,13 @@ def etc_drift(system_dir: Path, sysroot: str, home: str) -> list[dict]:
       pacnew    Paket-Update hat eine neue Fassung abgelegt (<ziel>.pacnew) → zusammenführen, dann übernehmen
       unlesbar  keine Leserechte (z. B. nur root)            → sudo dotdrift etc
     „einmal“-Dateien gehören nach dem ersten Kopieren dem Rechner: nur „fehlt“ wird gemeldet.
+    Dateien mit wenn=<merkmal> zählen nur, wenn die Hardware das Merkmal hat (merkmale None = unbekannt → alle).
     """
     import difflib
     found = []
     for e in read_manifest(system_dir / "MANIFEST"):
+        if merkmale is not None and not set(e["wenn"]) <= merkmale:
+            continue
         target = Path(sysroot + e["dst"])
         base = {"name": e["dst"], "src": e["src"]}
         if Path(str(target) + ".pacnew").exists():
@@ -301,9 +305,9 @@ def write_etc(system_dir: Path, sysroot: str, home: str, found: list[dict]) -> l
     return written
 
 
-def check_etc(write: bool = False) -> dict:
+def check_etc(write: bool = False, merkmale=None) -> dict:
     system_dir = DOTFILES / "system"
-    found = etc_drift(system_dir, SYSROOT, str(HOME))
+    found = etc_drift(system_dir, SYSROOT, str(HOME), (merkmale or hw_merkmale)())
     res = {"area": "etc", "title": "Systemdateien (system/ → /etc)", "items": found, "skipped": [],
            "drift": len(found)}
     if not (system_dir / "MANIFEST").exists():

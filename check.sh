@@ -100,14 +100,17 @@ else bad "install.sh: STOW_PKGS fehlt [${missing//$'\n'/ }] / unbekannt [${extra
 
 # ── system/MANIFEST: jede Datei unter system/ genau einmal, Quellen vorhanden, Ziele absolut; system/UNITS lesbar ──
 if out=$(python3 - <<'PYEOF' 2>&1
-import collections, subprocess, sys
+import collections, re, subprocess, sys
 files = set(subprocess.run(["git", "ls-files", "system"], capture_output=True, text=True).stdout.split()) - {"system/MANIFEST", "system/UNITS"}
 bad, seen, dsts = 0, collections.Counter(), collections.Counter()
+# wenn=<merkmal>: nur Merkmale, die hwprofil kennt
+src = open("bin/.local/bin/hwprofil", encoding="utf-8").read()
+WENN = {f"wenn={m}" for m in re.search(r"^MERKMALE = \(([^)]*)\)", src, re.M).group(1).replace('"', "").replace(",", " ").split()}
 for n, line in enumerate(open("system/MANIFEST", encoding="utf-8"), 1):
     f = line.split()
     if not f or f[0].startswith("#"):
         continue
-    if len(f) < 3 or not f[1].startswith("/") or not set(f[2].split(",")) <= {"-", "einmal", "vorlage"}:
+    if len(f) < 3 or not f[1].startswith("/") or not set(f[2].split(",")) <= {"-", "einmal", "vorlage"} | WENN:
         print(f"system/MANIFEST:{n}: erwartet 'Quelle /ziel optionen [hinweis]'"); bad = 1; continue
     seen["system/" + f[0]] += 1; dsts[f[1]] += 1
 for f in sorted(files - set(seen)): print(f"nicht im Manifest: {f}"); bad = 1
