@@ -189,7 +189,10 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
   Twitch-Kanäle ein) diese als stdout bzw. als Datei (`datei`, z. B. `health.json` – beobachtende FileViews merken es); danach wird geprüft, ob sie im QML angekommen ist
   (`pruefe`-Ausdruck oder: eine Eigenschaft hat genau den JSON-Wert) – die Auswertungen schlucken Fehler sonst per
   `try/catch`. `--zustand kaputt --ausgaben leer|unsinn|fehler` lässt dieselben Befehle falsch antworten: keine
-  Laufzeitfehler, und wo das Beispiel `kaputt` angibt, muss das Widget den Fehler zeigen. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
+  Laufzeitfehler, und wo das Beispiel `kaputt` angibt, muss das Widget den Fehler zeigen. `tests/test_qs_ausgaben.py`
+  hält die Beispiele ehrlich: `news.py`, `ical_events.py`, `mail.py`, `wallhaven.py` und `wallthemes`/`fontgen`/
+  `nightlight state` laufen ohne Netz (Feeds/Kalender als Dateien, wallhaven-Attrappe), ihre Ausgabe muss dieselben
+  Felder und Typen haben wie das Beispiel. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`

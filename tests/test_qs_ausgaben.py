@@ -1,0 +1,194 @@
+"""Vertrag zwischen den Skripten und den Beispielausgaben des Quickshell-Prüfstands (tests/qs_ausgaben.toml).
+
+Der Prüfstand füttert das QML mit festen Beispielen. Ändert ein Skript sein Ausgabeformat (Feld umbenannt,
+neues Feld, Zahl statt Text), prüfte der Prüfstand sonst gegen ein Fantasieformat. Hier laufen die Skripte
+ohne Netz in einem Wegwerf-$HOME (Feeds/Kalender als Dateien, wallhaven mit Attrappe) und ihre Ausgabe muss
+dieselbe Struktur haben wie das Beispiel: gleiche Felder (in Listen: Vereinigung über alle Einträge), gleiche
+Typen (Zahl, Text, Wahrheitswert, Liste, Objekt; null passt zu allem). Felder, die das Skript nur manchmal
+liefert und die hier nicht entstehen, stehen in OPTIONAL.
+
+Ohne Vertrag (Netz/Schlüsselbund nötig): weather.sh, forecast.sh (Open-Meteo), twitch.py, health.py
+(dotdoctor + Arch-News), checkupdates, cliphist, pactl – deren Beispiele folgen den Quellen im Kommentar.
+"""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+import _env
+
+_env.setup()
+import wallhaven  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "quickshell/.config/quickshell/scripts"
+SAMPLES = tomllib.loads((Path(__file__).parent / "qs_ausgaben.toml").read_text(encoding="utf-8"))
+
+# Felder, die im Beispiel stehen, aber beim Lauf hier nicht entstehen (Pfad → Grund)
+OPTIONAL = {
+    "termine": {"events[].path": "nur Obsidian-Termine", "events[].rel": "nur Obsidian-Termine"},
+    "nachrichten": {},
+    "farben": {"colors[]": "Quellfarben gibt es erst mit Wallpaper (matugen)"},
+    "mail": {"accounts[].mails[]": "ohne IMAP-Server keine Mails"},
+}
+
+
+def shape(v):
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, (int, float)):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if v is None:
+        return "null"
+    if isinstance(v, list):
+        el = None
+        for x in v:
+            el = merge(el, shape(x))
+        return ["list", el]
+    return {k: shape(x) for k, x in v.items()}
+
+
+def merge(a, b):
+    if a is None or a == "null":
+        return b
+    if b is None or b == "null":
+        return a
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {k: merge(a.get(k), b.get(k)) for k in {**a, **b}}
+    if isinstance(a, list) and isinstance(b, list):
+        return ["list", merge(a[1], b[1])]
+    return a if a == b else f"{a}|{b}"
+
+
+def diff(sample, real, optional: dict, path: str = "") -> list[str]:
+    """Abweichungen der Struktur; leer = passt."""
+    if sample is None or real is None or "null" in (sample, real):
+        return []
+    if isinstance(sample, dict) and isinstance(real, dict):
+        out = []
+        for k in sorted({**sample, **real}):
+            p = f"{path}.{k}" if path else k
+            if k not in sample:
+                out.append(f"{p}: liefert das Skript, fehlt im Beispiel")
+            elif k not in real:
+                if p not in optional:
+                    out.append(f"{p}: steht im Beispiel, das Skript liefert es nicht")
+            else:
+                out += diff(sample[k], real[k], optional, p)
+        return out
+    if isinstance(sample, list) and isinstance(real, list):
+        if sample[1] is None or real[1] is None:   # leere Liste passt
+            if real[1] is None and sample[1] is not None and path + "[]" not in optional:
+                return [f"{path}[]: Skript lieferte hier eine leere Liste – Vertrag nicht prüfbar"]
+            return []
+        return diff(sample[1], real[1], optional, path + "[]")
+    return [] if sample == real else [f"{path or '(oben)'}: Beispiel {sample}, Skript {real}"]
+
+
+def sample_json(name: str):
+    return json.loads(SAMPLES[name]["ausgabe"].replace("@HOME@", "/home/nutzer"))
+
+
+class ShapeTest(unittest.TestCase):
+    def test_diff(self):
+        s = shape({"a": 1, "b": [{"x": "t"}, {"x": "u", "y": True}], "c": None})
+        self.assertEqual(diff(s, shape({"a": 2.5, "b": [{"x": "v", "y": False}], "c": "z"}), {}), [])
+        got = diff(s, shape({"a": "1", "b": [{"x": "v", "z": 1}], "d": 0}), {"b[].y": ""})
+        self.assertEqual(got, ["a: Beispiel number, Skript string", "b[].z: liefert das Skript, fehlt im Beispiel",
+                               "c: steht im Beispiel, das Skript liefert es nicht",
+                               "d: liefert das Skript, fehlt im Beispiel"])
+
+
+class ContractTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="qsvertrag-"))
+        self.home = self.tmp / "home"
+        (self.home / ".config").mkdir(parents=True)
+        (self.home / ".local").mkdir()
+        (self.home / ".config/fontgen").symlink_to(ROOT / "fontgen/.config/fontgen")
+        (self.home / ".config/matugen").symlink_to(ROOT / "matugen/.config/matugen")
+        (self.home / ".local/bin").symlink_to(ROOT / "bin/.local/bin")
+        fake = self.tmp / "fakebin"
+        fake.mkdir()
+        (fake / "fc-list").write_text("#!/bin/sh\necho Inter\n")
+        (fake / "fc-list").chmod(0o755)
+        self.env = {**os.environ, "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.tmp),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CACHE_HOME": str(self.home / ".cache"),
+                    "PATH": f"{fake}:{ROOT / 'tests/fakes'}:{os.environ.get('PATH', '/usr/bin')}"}
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_script(self, *argv) -> object:
+        r = subprocess.run([sys.executable, "-I", *map(str, argv)], capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+        return json.loads(r.stdout)
+
+    def check(self, name: str, real) -> None:
+        problems = diff(shape(sample_json(name)), shape(real), OPTIONAL.get(name, {}))
+        self.assertEqual(problems, [], f"Beispiel [{name}] in tests/qs_ausgaben.toml passt nicht zum Skript:\n"
+                         + "\n".join(problems) + f"\nechte Ausgabe: {json.dumps(real, ensure_ascii=False)[:600]}")
+
+    def test_wallthemes_fontgen_nightlight_state(self):
+        for name, tool in (("farben", "wallthemes"), ("schrift", "fontgen"), ("nachtlicht", "nightlight")):
+            with self.subTest(tool=tool):
+                self.check(name, self.run_script(self.home / ".local/bin" / tool, "state"))
+
+    def test_news(self):
+        rss = self.tmp / "feed.xml"
+        rss.write_text('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>Neu</title>'
+                       '<link>https://example.org/1</link><pubDate>Sun, 13 Dec 2026 08:00:00 +0100</pubDate>'
+                       '</item></channel></rss>')
+        feeds = [{"name": "heise", "url": rss.as_uri()}, {"name": "kaputt", "url": (self.tmp / "fehlt.xml").as_uri()}]
+        self.check("nachrichten", self.run_script(SCRIPTS / "news.py", json.dumps(feeds), "--refresh"))
+
+    @unittest.skipIf(subprocess.run([sys.executable, "-c", "import dateutil"], capture_output=True).returncode,
+                     "python-dateutil fehlt")
+    def test_ical_events(self):
+        start = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+        day = (datetime.now() + timedelta(days=3)).strftime("%Y%m%d")
+        ics = self.tmp / "privat.ics"
+        ics.write_text("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Zahnarzt\r\nLOCATION:Praxis\r\n"
+                       f"DTSTART:{start:%Y%m%dT%H%M%S}\r\nDTEND:{start + timedelta(hours=1):%Y%m%dT%H%M%S}\r\n"
+                       "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:2\r\nSUMMARY:Urlaub\r\n"
+                       f"DTSTART;VALUE=DATE:{day}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+        cals = self.tmp / "calendars.json"
+        cals.write_text(json.dumps([{"name": "Privat", "url": str(ics)},
+                                    {"name": "Arbeit", "url": str(self.tmp / "fehlt.ics")}]))
+        real = self.run_script(SCRIPTS / "ical_events.py", cals)
+        self.assertEqual(len(real["events"]), 2, real)
+        self.check("termine", real)
+
+    def test_mail_without_server(self):
+        accounts = self.tmp / "mail.json"
+        accounts.write_text(json.dumps([{"name": "Privat", "user": "nutzer@example.org", "host": "imap.invalid",
+                                         "web": "https://mail.example.org"}]))
+        real = self.run_script(SCRIPTS / "mail.py", accounts, "--refresh")
+        self.assertIn("error", real["accounts"][0])
+        self.check("mail", real)
+
+    def test_wallhaven_search(self):
+        hit = {"id": "abc123", "thumbs": {"small": "https://th.wallhaven.cc/small/ab/abc123.jpg"},
+               "path": "https://w.wallhaven.cc/full/ab/wallhaven-abc123.jpg", "resolution": "2560x1440",
+               "file_size": 1234}
+        api = {"data": [hit], "meta": {"current_page": 1, "last_page": 4}}
+        buf = io.StringIO()
+        with mock.patch.object(wallhaven, "get", lambda url, timeout=15: json.dumps(api).encode()), redirect_stdout(buf):
+            wallhaven.search("wald", 1)
+        self.check("wallhaven", json.loads(buf.getvalue()))
+
+
+if __name__ == "__main__":
+    unittest.main()
