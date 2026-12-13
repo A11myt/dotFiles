@@ -1,0 +1,292 @@
+# Abnahme auf dem echten Rechner – Katalog für `abnahme` (bin/.local/bin/abnahme, Anleitung: docs/ABNAHME.md).
+#
+# Je Prüfung:
+#   id            eindeutig, a-z 0-9 -            name, bereich   Anzeige und Auswahl (abnahme lauf <bereich>)
+#   todo          Dashboard-Todo, das diese Prüfung erledigt (Bericht schreibt TODO-ERLEDIGT, wenn alle mit
+#                 derselben todo-Id bestanden sind)
+#   hinweis       was vorher zu tun/wissen ist
+#   befehl        läuft in bash im Repo-Ordner (eigene Werkzeuge aus ~/.local/bin; zsh-Funktionen per zsh -ic)
+#   exit          erwarteter Exit-Code (Standard 0)
+#   erwartet      Regexe, die alle in der Ausgabe vorkommen müssen   verboten   Regexe, die nicht vorkommen dürfen
+#   max_sekunden  Befehl darf höchstens so lange dauern
+#   frage         danach den Menschen fragen (j/n) – für alles, was man sehen muss
+#   sudo, aendert, interaktiv   fragt nach Passwort / verändert das System (nur nach Bestätigung, nie mit --ja) /
+#                 braucht das Terminal selbst (Ausgabe wird dann nicht mitgeschnitten)
+#   dateien       Repo-Pfade, deren Änderung die Prüfung wieder öffnet (↻ veraltet)
+#
+# Reihenfolge = Reihenfolge im Lauf: erst nur lesen, dann ändern.
+
+# ── Installation ────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "install-probelauf"
+name = "install.sh-Probelauf: keine Konflikte, /etc unverändert"
+bereich = "Installation"
+todo = "b40a67"
+befehl = "./install.sh --dry-run --packages --system"
+erwartet = ["keine Konflikte"]
+verboten = ['^\s*(\S+\s+)?(aktualisiert|neu): /', "stehen den Links im Weg"]
+dateien = ["install.sh", "system", "packages", "home-templates"]
+
+[[pruefung]]
+id = "install-absolute-links"
+name = "keine absoluten Links ins Repo mehr (nach PR #11)"
+bereich = "Installation"
+todo = "378e7f"
+hinweis = """stow kennt nur relative Links; absolute Links ins Repo meldet install.sh als Konflikt.
+Findet die Prüfung welche: ./install.sh --move-conflicts, danach erneut prüfen."""
+befehl = 'find "$HOME" -maxdepth 5 -path "$HOME/Workspace" -prune -o -type l -lname "$PWD/*" -print'
+verboten = ["."]
+dateien = ["install.sh"]
+
+[[pruefung]]
+id = "install-lauf"
+name = "install.sh: Qt-Configs werden echte Dateien, Qt-Apps weiter gethemt"
+bereich = "Installation"
+todo = "b1c078"
+befehl = """./install.sh
+for f in ~/.config/qt5ct/qt5ct.conf ~/.config/qt6ct/qt6ct.conf; do [[ -L $f ]] && echo "noch Link: $f"; done
+dotdoctor | grep -E 'qt[56]ct' || true"""
+aendert = true
+erwartet = ["keine Konflikte", "qt5ct: Matugen-Farbschema gefunden"]
+verboten = ["^noch Link:"]
+frage = "Haben Qt-Apps (z. B. qt6ct, Dolphin) weiter die Matugen-Farben?"
+dateien = ["install.sh", "home-templates"]
+
+[[pruefung]]
+id = "dotdrift"
+name = "dotdrift: Rechner und Repo stimmen überein"
+bereich = "Installation"
+todo = "69750f"
+hinweis = """Abweichungen klären: dotdrift pakete --write / etc --write / dienste --write, dann git diff.
+Achten auf: Werden „linked“-Units (systemctl link) richtig als aus erkannt?"""
+befehl = "dotdrift"
+frage = "Sind die gemeldeten Abweichungen erklärt (und „linked“-Units richtig erkannt)?"
+dateien = ["bin/.local/bin/dotdrift", "packages", "system"]
+
+[[pruefung]]
+id = "befehle-pakete"
+name = "packages/befehle.txt: Paketzuordnung stimmt (pacman -Qo)"
+bereich = "Installation"
+todo = "dce8c9"
+befehl = """grep -vE '^[[:space:]]*(#|$)' packages/befehle.txt | while read -r b paket _; do
+  pfad=$(command -v "$b") || { echo "fehlt: $b ($paket)"; continue; }
+  [[ $pfad == "$HOME"/* ]] && continue
+  echo "$b $paket $(pacman -Qoq "$pfad" 2>/dev/null)"
+done | awk '/^fehlt:/ {print; next} $3 != "" && $2 != $3 {print "anders: " $1 " steht bei " $2 ", gehört zu " $3}'"""
+verboten = ["^fehlt:", "^anders:"]
+dateien = ["packages/befehle.txt"]
+
+[[pruefung]]
+id = "dotdoctor-programme"
+name = "dotdoctor --programme: alle aufgerufenen Programme installiert"
+bereich = "Installation"
+todo = "d6e988"
+befehl = "dotdoctor --programme"
+erwartet = ['alle \d+ aufgerufenen Programme installiert']
+dateien = ["packages"]
+
+# ── Selbstüberwachung ───────────────────────────────────────────────
+
+[[pruefung]]
+id = "dotdoctor-dauer"
+name = "dotdoctor --json schnell genug fürs Gesundheits-Widget"
+bereich = "Selbstüberwachung"
+todo = "1f91d5"
+hinweis = "Dauert es länger als 6 s, den Abschnitt dotdrift im Widget über den Wochen-Merker cachen."
+befehl = "dotdoctor --json > /dev/null; rc=$?; [[ $rc != 127 ]]   # Befunde (Exit 1) sind hier egal, nur die Dauer"
+max_sekunden = 6
+dateien = ["bin/.local/bin/dotdoctor", "bin/.local/bin/dotdrift"]
+
+[[pruefung]]
+id = "dotdoctor-neuaufbau"
+name = "kein Abschnitt „Neuaufbau“, Schlüsselbund heißt login.keyring"
+bereich = "Selbstüberwachung"
+todo = "8da38e"
+befehl = "dotdoctor --neuaufbau; ls ~/.local/share/keyrings/"
+erwartet = ["Kein Neuaufbau offen", 'login\.keyring']
+dateien = ["bin/.local/bin/dotdoctor", "bootstrap.sh"]
+
+[[pruefung]]
+id = "kernel-neustart"
+name = "dotdoctor meldet „Neustart nötig“ nach Kernel-Update"
+bereich = "Selbstüberwachung"
+todo = "cbc8ba"
+hinweis = "Nur direkt nach einem Kernel-Update und VOR dem Neustart sinnvoll – sonst überspringen (ü)."
+befehl = "uname -r; ls /usr/lib/modules; dotdoctor | grep -iE 'neustart|kernel' || true"
+frage = "Steht dort „Neustart nötig: läuft <alt>, installiert <neu>“?"
+dateien = ["bin/.local/bin/dotdoctor"]
+
+[[pruefung]]
+id = "qml-log-sitzung"
+name = "nach qs-restart nur QML-Fehler der aktuellen Sitzung"
+bereich = "Selbstüberwachung"
+todo = "12071a"
+befehl = "zsh -ic qs-restart; sleep 5; dotdoctor | grep -iA4 'quickshell\\|qml' || true"
+frage = "Meldet dotdoctor nur Fehler seit dem Neustart (keine alten aus früheren Sitzungen)?"
+dateien = ["bin/.local/bin/dotdoctor", "zsh/.zshrc"]
+
+# ── Oberfläche ──────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "qs-check"
+name = "qs-check grün, Arbeitsflächen in der Leiste per Klick/Mausrad"
+bereich = "Oberfläche"
+todo = "8614cb"
+befehl = "qs-check"
+frage = "Wechseln Klick und Mausrad auf die Arbeitsflächen in der Leiste?"
+dateien = ["quickshell", "bin/.local/bin/qs-check"]
+
+[[pruefung]]
+id = "matugen-wallpaper"
+name = "Wallpaper über Matugen setzen"
+bereich = "Oberfläche"
+todo = "740aaf"
+hinweis = "Danach mit SUPER+W ein anderes Wallpaper wählen."
+befehl = "matugen --version && bash -n ~/.config/matugen/wallpaper.sh && echo 'wallpaper.sh: Syntax ok'"
+erwartet = ["wallpaper.sh: Syntax ok"]
+frage = "Haben Leiste, Terminal und GTK-Apps nach dem Wechsel die neuen Farben?"
+dateien = ["matugen"]
+
+# ── Sicherheit ──────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "sicherheit"
+name = "dotdoctor --sicherheit: LUKS, hypridle, Härtung, arch-audit"
+bereich = "Sicherheit"
+todo = "ab6851"
+befehl = "dotdoctor --sicherheit"
+frage = "Stimmen LUKS-Erkennung, hypridle, Kernel-Härtung und das arch-audit-Ergebnis mit dem Rechner überein?"
+dateien = ["bin/.local/bin/dotdoctor", "system/sysctl", "system/ssh"]
+
+[[pruefung]]
+id = "firewall-syntax"
+name = "Firewall-Regeln gültig (nft -c)"
+bereich = "Sicherheit"
+todo = "929a15"
+befehl = "sudo nft -c -f system/nftables/nftables.conf && echo 'Regeln gültig'"
+sudo = true
+erwartet = ["Regeln gültig"]
+dateien = ["system/nftables"]
+
+[[pruefung]]
+id = "firewall-docker"
+name = "Firewall anwenden: Docker-Tabellen bleiben, Container haben Netz"
+bereich = "Sicherheit"
+todo = "929a15"
+befehl = """./install.sh --system
+sudo nft list tables
+if command -v docker >/dev/null; then docker run --rm alpine:latest wget -q --spider https://archlinux.org && echo 'Container-Netz ok'; fi"""
+sudo = true
+aendert = true
+frage = "Sind die Docker-Tabellen (z. B. ip nat / ip filter) noch da und steht „Container-Netz ok“ (falls Docker)?"
+dateien = ["system/nftables", "system/MANIFEST"]
+
+# ── Updates ─────────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "dotupdate-check"
+name = "dotupdate --check"
+bereich = "Updates"
+todo = "3b1c44"
+befehl = "dotupdate --check; rc=$?; echo \"Exit $rc\"; [[ $rc == 0 || $rc == 10 ]]"
+dateien = ["bin/.local/bin/dotupdate"]
+
+[[pruefung]]
+id = "dotupdate-lauf"
+name = "dotupdate: fast-forward, keine Konflikte, Hinweis bei geändertem system/"
+bereich = "Updates"
+todo = "3b1c44"
+befehl = "dotupdate"
+aendert = true
+frage = "Lief es per fast-forward ohne Konflikte, und kam der Hinweis, falls system/ geändert war?"
+dateien = ["bin/.local/bin/dotupdate", "install.sh"]
+
+[[pruefung]]
+id = "sysupdate-check"
+name = "sysupdate --check: Akku, /boot, Snapshot-Hook"
+bereich = "Updates"
+todo = "7f696c"
+befehl = "sysupdate --check"
+frage = "Stimmen Akku/Netzteil, Platz auf /boot und der timeshift-autosnap-Hook?"
+dateien = ["bin/.local/bin/sysupdate"]
+
+[[pruefung]]
+id = "sysupdate-lauf"
+name = "sysupdate: echtes Systemupdate"
+bereich = "Updates"
+todo = "7f696c"
+hinweis = "Netzteil anstecken. yay/pacman fragen selbst nach."
+befehl = "sysupdate"
+interaktiv = true
+sudo = true
+aendert = true
+dateien = ["bin/.local/bin/sysupdate"]
+
+[[pruefung]]
+id = "sysupdate-nachher"
+name = "sysupdate verlauf und pacnew --liste nach dem Update"
+bereich = "Updates"
+todo = "7f696c"
+befehl = "sysupdate verlauf 1; sysupdate pacnew --liste || true"
+frage = "Zeigt der Verlauf das Update richtig (von → nach) und sind offene .pacnew-Dateien plausibel?"
+dateien = ["bin/.local/bin/sysupdate"]
+
+[[pruefung]]
+id = "sysupdate-zurueck"
+name = "sysupdate zurueck mit einem harmlosen Paket"
+bereich = "Updates"
+todo = "c38d4e"
+hinweis = """Ein kleines, zuletzt aktualisiertes Paket aus `sysupdate verlauf` wählen (kein Kernel, kein glibc):
+  sysupdate zurueck <paket>    danach    sysupdate   (holt es wieder auf den neuen Stand)"""
+frage = "Ging das Paket aus dem Cache auf die alte Version und danach wieder hoch?"
+dateien = ["bin/.local/bin/sysupdate"]
+
+# ── Backup ──────────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "backup-verify"
+name = "backup verify mit echtem restic"
+bereich = "Backup"
+todo = "b41fd5"
+befehl = "backup verify; cat ~/.local/state/backup/last-verify"
+frage = "Stimmen die Annahmen in URLAUB.md (Stichprobe, Dauer, Ergebnis in last-verify)?"
+dateien = ["backup", "URLAUB.md"]
+
+[[pruefung]]
+id = "backup-anbinden"
+name = "backup anbinden (Exit-Codes, paths im Stand)"
+bereich = "Backup"
+todo = "0fb8cc"
+befehl = "backup anbinden"
+interaktiv = true
+aendert = true
+dateien = ["backup"]
+
+[[pruefung]]
+id = "backup-probe"
+name = "backup zurueckholen --probe, restore.list passt"
+bereich = "Backup"
+todo = "0fb8cc"
+befehl = "backup zurueckholen --probe; cat ~/.config/backup/restore.list"
+frage = "Passen die Ordnernamen in restore.list zu den echten (sonst im Repo anpassen)?"
+dateien = ["backup"]
+
+# ── Neuaufbau (braucht eine VM oder Ersatzhardware) ────────────────
+
+[[pruefung]]
+id = "bootstrap-vm"
+name = "bootstrap.sh per curl | bash in einer Arch-VM"
+bereich = "Neuaufbau"
+todo = "235222"
+hinweis = "Konsole → Neustart → zweiter Aufruf mit Daten-Schritt. Abweichungen in docs/WIEDERHERSTELLUNG.md korrigieren."
+frage = "Lief der Neuaufbau in der VM durch?"
+dateien = ["bootstrap.sh"]
+
+[[pruefung]]
+id = "wiederherstellung-doku"
+name = "docs/WIEDERHERSTELLUNG.md einmal durchgespielt"
+bereich = "Neuaufbau"
+todo = "b57918"
+frage = "Stimmt die Anleitung Schritt für Schritt (VM oder Ersatzhardware)?"
+dateien = ["docs/WIEDERHERSTELLUNG.md"]

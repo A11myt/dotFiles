@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""abnahme – geführte Abnahme der Dotfiles auf dem echten Rechner.
+
+Vieles lässt sich nur auf dem echten System prüfen (Hyprland, Firewall, restic, pacman …). Statt einer losen
+Todo-Liste stehen diese Prüfungen im Katalog docs/abnahme.toml: Befehl, was in der Ausgabe stehen muss, was nicht,
+eine Frage an den Menschen. `abnahme lauf` geht sie der Reihe nach durch und merkt sich das Ergebnis samt Repo-Stand.
+Ändern sich danach die Dateien, die eine Prüfung betrifft (oder die Prüfung selbst), ist sie wieder offen.
+
+  abnahme                 Übersicht: was ist offen, fehlgeschlagen, veraltet (Exit 1 bei ✗)
+  abnahme liste [--json]  dasselbe (mit --json für dotdoctor und das Dashboard)
+  abnahme lauf [auswahl…] offene, fehlgeschlagene und veraltete Prüfungen durchgehen; auswahl = id oder Bereich
+       --alle             auch schon bestandene Prüfungen
+       --ja               nicht nachfragen: nur Prüfungen ohne Frage, ohne sudo und ohne Änderung am System
+  abnahme zeige <id>      Prüfung mit Befehl, Kriterien und letztem Ergebnis (inkl. Ausgabe)
+  abnahme kurz            eine Zeile, falls Prüfungen fehlgeschlagen oder wieder offen sind (für dotupdate), sonst nichts
+  abnahme setze <id> ok|fehler|offen [notiz]   Ergebnis von Hand setzen (z. B. nach einer Prüfung ohne Befehl)
+  abnahme bericht [--ausgabe]   Markdown-Bericht zum Einfügen in PR/Dashboard (mit TODO-ERLEDIGT-Zeilen);
+                          --ausgabe hängt die letzten Ausgabezeilen fehlgeschlagener Prüfungen an (vorher lesen:
+                          das Repo ist öffentlich)
+
+Stand: ~/.local/state/abnahme/stand.json. Prüfungen mit `aendert = true` (verändern das System, z. B. ein Update)
+laufen nur nach ausdrücklicher Bestätigung, nie mit --ja. Befehle laufen in bash im Repo-Ordner.
+"""
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+SELF_REPO = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/abnahme
+DOTFILES = SELF_REPO if (SELF_REPO / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+KATALOG = DOTFILES / "docs/abnahme.toml"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "abnahme/stand.json"
+TAIL = 40                       # gemerkte Ausgabezeilen je Prüfung
+
+FELDER = {"id": str, "name": str, "bereich": str, "todo": str, "hinweis": str, "befehl": str, "frage": str,
+          "erwartet": list, "verboten": list, "exit": int, "max_sekunden": (int, float), "sudo": bool,
+          "aendert": bool, "interaktiv": bool, "dateien": list}
+PFLICHT = ("id", "name", "bereich")
+
+C = {"ok": "\033[32m✓\033[0m", "fehler": "\033[31m✗\033[0m", "offen": "\033[2m○\033[0m",
+     "veraltet": "\033[33m↻\033[0m", "uebersprungen": "\033[33m–\033[0m"}
+TEXT = {"ok": "bestanden", "fehler": "fehlgeschlagen", "offen": "offen", "veraltet": "veraltet",
+        "uebersprungen": "übersprungen"}
+
+
+# ── Katalog ────────────────────────────────────────────────────────
+
+def katalog_fehler(data: dict, repo: Path | None = None) -> list[str]:
+    """Formfehler im Katalog (leer = gültig). repo: zusätzlich prüfen, dass `dateien` im Repo existieren."""
+    fehler = []
+    pr = data.get("pruefung")
+    if not isinstance(pr, list) or not pr:
+        return ["keine [[pruefung]]-Einträge"]
+    ids = set()
+    for i, p in enumerate(pr, 1):
+        wo = f"Prüfung {i} ({p.get('id', '?')})"
+        for k in PFLICHT:
+            if not p.get(k):
+                fehler.append(f"{wo}: Feld '{k}' fehlt")
+        for k, v in p.items():
+            if k not in FELDER:
+                fehler.append(f"{wo}: unbekanntes Feld '{k}'")
+            elif not isinstance(v, FELDER[k]) or (FELDER[k] is int and isinstance(v, bool)):
+                fehler.append(f"{wo}: Feld '{k}' hat den falschen Typ")
+            elif FELDER[k] is list and not all(isinstance(x, str) for x in v):
+                fehler.append(f"{wo}: Feld '{k}' muss eine Liste von Texten sein")
+        if p.get("id") in ids:
+            fehler.append(f"{wo}: id doppelt")
+        ids.add(p.get("id"))
+        if p.get("id") and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(p["id"])):
+            fehler.append(f"{wo}: id nur aus a-z, 0-9 und -")
+        if not p.get("befehl") and not p.get("frage"):
+            fehler.append(f"{wo}: braucht 'befehl' oder 'frage'")
+        if not p.get("befehl") and any(k in p for k in ("erwartet", "verboten", "exit", "max_sekunden")):
+            fehler.append(f"{wo}: Kriterien ohne 'befehl'")
+        if p.get("interaktiv") and any(k in p for k in ("erwartet", "verboten")):
+            fehler.append(f"{wo}: 'interaktiv' zeigt die Ausgabe direkt an – 'erwartet'/'verboten' gehen dann nicht")
+        for k in ("erwartet", "verboten"):
+            for rx in p.get(k) or []:
+                try:
+                    re.compile(rx)
+                except re.error as e:
+                    fehler.append(f"{wo}: {k} {rx!r}: {e}")
+        if repo:
+            for f in p.get("dateien") or []:
+                if not (repo / f).exists():
+                    fehler.append(f"{wo}: Datei {f} gibt es im Repo nicht")
+    return fehler
+
+
+def lade_katalog(path: Path = None) -> list[dict]:
+    path = path or KATALOG
+    with open(path, "rb") as fh:
+        data = tomllib.load(fh)
+    fehler = katalog_fehler(data)
+    if fehler:
+        raise SystemExit(f"{path}: Katalog ungültig\n  " + "\n  ".join(fehler))
+    return data["pruefung"]
+
+
+def fingerabdruck(p: dict) -> str:
+    """Ändert sich, sobald sich an der Prüfung selbst etwas ändert (nicht an Name/Hinweis)."""
+    teil = {k: p.get(k) for k in ("befehl", "frage", "erwartet", "verboten", "exit", "max_sekunden")}
+    return hashlib.sha256(json.dumps(teil, sort_keys=True).encode()).hexdigest()[:12]
+
+
+# ── Stand ──────────────────────────────────────────────────────────
+
+def lade_stand(path: Path = None) -> dict:
+    try:
+        data = json.loads((path or STATE).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def speichere_stand(stand: dict, path: Path = None) -> None:
+    path = path or STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(stand, ensure_ascii=False, indent=1))
+    tmp.replace(path)
+
+
+def git(repo: Path, *args: str) -> tuple[int, str]:
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def repo_stand(repo: Path) -> str:
+    rc, out = git(repo, "rev-parse", "HEAD")
+    return out if rc == 0 else ""
+
+
+def geaenderte_dateien(repo: Path, rev: str, dateien: list[str]) -> list[str] | None:
+    """Welche der `dateien` (Pfade/Ordner) haben sich seit `rev` geändert (Commits und Uncommittetes)?
+
+    None: unbekannt (kein git, Stand nicht im Repo) – dann gilt die Prüfung nicht als veraltet.
+    """
+    if not dateien:
+        return []
+    if not rev:
+        return None
+    rc, out = git(repo, "diff", "--name-only", rev, "--", *dateien)
+    if rc:
+        return None
+    return out.splitlines()
+
+
+def status(p: dict, eintrag: dict | None, repo: Path, aenderungen=geaenderte_dateien) -> tuple[str, str]:
+    """(status, grund): ok, fehler, offen, veraltet, uebersprungen."""
+    if not eintrag or eintrag.get("status") not in ("ok", "fehler", "uebersprungen"):
+        return "offen", ""
+    if eintrag["status"] != "ok":
+        return eintrag["status"], eintrag.get("notiz", "")
+    if eintrag.get("fingerabdruck") and eintrag["fingerabdruck"] != fingerabdruck(p):
+        return "veraltet", "Prüfung im Katalog geändert"
+    geaendert = aenderungen(repo, eintrag.get("rev", ""), p.get("dateien") or [])
+    if geaendert:
+        mehr = f" (+{len(geaendert) - 3})" if len(geaendert) > 3 else ""
+        return "veraltet", "seitdem geändert: " + ", ".join(geaendert[:3]) + mehr
+    return "ok", ""
+
+
+def uebersicht(katalog: list[dict], stand: dict, repo: Path, aenderungen=geaenderte_dateien) -> list[dict]:
+    out = []
+    for p in katalog:
+        st, grund = status(p, stand.get(p["id"]), repo, aenderungen)
+        e = stand.get(p["id"]) or {}
+        out.append({"id": p["id"], "name": p["name"], "bereich": p["bereich"], "todo": p.get("todo", ""),
+                    "status": st, "grund": grund, "zeit": e.get("zeit"), "notiz": e.get("notiz", "")})
+    return out
+
+
+# ── Prüfen ─────────────────────────────────────────────────────────
+
+def bewerte(p: dict, rc: int, ausgabe: str, dauer: float) -> list[str]:
+    """Gründe, warum der Befehl die Kriterien nicht erfüllt (leer = erfüllt)."""
+    gruende = []
+    soll = p.get("exit", 0)
+    if rc != soll:
+        gruende.append(f"Exit-Code {rc}, erwartet {soll}" + (" – Befehl nicht gefunden (installiert, verlinkt?)"
+                                                             if rc == 127 else ""))
+    for rx in p.get("erwartet") or []:
+        if not re.search(rx, ausgabe, re.M):
+            gruende.append(f"fehlt in der Ausgabe: {rx}")
+    for rx in p.get("verboten") or []:
+        m = re.search(rx, ausgabe, re.M)
+        if m:
+            zeile = ausgabe[:m.start()].count("\n")
+            gruende.append(f"steht in der Ausgabe: {ausgabe.splitlines()[zeile].strip()[:120]}")
+    if p.get("max_sekunden") is not None and dauer > p["max_sekunden"]:
+        gruende.append(f"dauerte {dauer:.1f} s, erlaubt {p['max_sekunden']} s")
+    return gruende
+
+
+def fuehre_aus(befehl: str, repo: Path, interaktiv: bool = False, echo=print) -> tuple[int, str, float]:
+    """Befehl in bash im Repo-Ordner; Ausgabe live zeigen und mitschneiden (interaktiv: nur zeigen)."""
+    start = time.monotonic()
+    if interaktiv:
+        rc = subprocess.run(["bash", "-c", befehl], cwd=repo).returncode
+        return rc, "", time.monotonic() - start
+    proc = subprocess.Popen(["bash", "-c", befehl], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, text=True, errors="replace")
+    zeilen = []
+    with proc.stdout:
+        for line in proc.stdout:
+            zeilen.append(line.rstrip("\n"))
+            echo("    │ " + line.rstrip("\n"))
+    rc = proc.wait()
+    return rc, "\n".join(zeilen), time.monotonic() - start
+
+
+def frage(text: str, ask=input, default: str = "", roh: bool = False) -> str:
+    try:
+        a = ask(text).strip()
+    except EOFError:
+        return "" if roh else "b"
+    return a if roh else (a.lower() or default)
+
+
+def pruefe(p: dict, repo: Path, ask=input, echo=print, ja: bool = False) -> dict | None:
+    """Eine Prüfung durchgehen. Ergebnis-Eintrag für den Stand oder None (beendet)."""
+    echo(f"\n\033[1m{p['name']}\033[0m  [{p['id']}{' · ' + p['todo'] if p.get('todo') else ''}]")
+    if p.get("hinweis"):
+        for line in p["hinweis"].strip().splitlines():
+            echo(f"  {line}")
+    eintrag = {"zeit": int(time.time()), "rev": repo_stand(repo), "fingerabdruck": fingerabdruck(p)}
+    if p.get("befehl"):
+        marken = [m for m, an in (("sudo", p.get("sudo")), ("ändert das System", p.get("aendert"))) if an]
+        echo(f"  $ {p['befehl']}" + (f"   ({', '.join(marken)})" if marken else ""))
+        if not ja:
+            a = frage("  [A]usführen, [ü]berspringen, [b]eenden? ", ask, "a")
+            if a.startswith("b"):
+                return None
+            if a.startswith("ü") or a.startswith("u"):
+                return {**eintrag, "status": "uebersprungen", "notiz": "übersprungen"}
+            if p.get("aendert") and frage("  Das ändert das System. Wirklich? [j/N] ", ask, "n") != "j":
+                return {**eintrag, "status": "uebersprungen", "notiz": "Änderung nicht bestätigt"}
+        rc, ausgabe, dauer = fuehre_aus(p["befehl"], repo, bool(p.get("interaktiv")), echo)
+        gruende = bewerte(p, rc, ausgabe, dauer)
+        eintrag.update(rc=rc, dauer=round(dauer, 1), ausgabe=ausgabe.splitlines()[-TAIL:])
+        if gruende:
+            for g in gruende:
+                echo(f"  {C['fehler']} {g}")
+            notiz = "" if ja else frage("  Notiz (Enter: keine)? ", ask, roh=True)
+            return {**eintrag, "status": "fehler", "notiz": "; ".join(gruende) + (f" – {notiz}" if notiz else "")}
+        echo(f"  {C['ok']} Kriterien erfüllt ({dauer:.1f} s)")
+    if p.get("frage"):
+        a = frage(f"  {p['frage']} [j/n/ü] ", ask)
+        if a.startswith("b"):
+            return None
+        if a == "j":
+            return {**eintrag, "status": "ok"}
+        if a == "n":
+            notiz = frage("  Was stimmt nicht? ", ask, roh=True)
+            return {**eintrag, "status": "fehler", "notiz": notiz or "von Hand verneint"}
+        return {**eintrag, "status": "uebersprungen", "notiz": "Frage nicht beantwortet"}
+    return {**eintrag, "status": "ok"}
+
+
+def automatisch(p: dict) -> bool:
+    """Darf mit --ja ohne Mensch laufen?"""
+    return bool(p.get("befehl")) and not (p.get("frage") or p.get("sudo") or p.get("aendert") or p.get("interaktiv"))
+
+
+def auswahl(katalog: list[dict], args: list[str], zeilen: list[dict], alle: bool, ja: bool) -> list[dict]:
+    st = {z["id"]: z["status"] for z in zeilen}
+    wahl = []
+    for p in katalog:
+        if args and p["id"] not in args and p["bereich"].lower() not in (a.lower() for a in args):
+            continue
+        if not alle and not args and st[p["id"]] == "ok":
+            continue
+        if ja and not automatisch(p):
+            continue
+        wahl.append(p)
+    unbekannt = [a for a in args if a not in st and a.lower() not in {p["bereich"].lower() for p in katalog}]
+    if unbekannt:
+        raise SystemExit("unbekannt: " + ", ".join(unbekannt) + " (abnahme liste zeigt ids und Bereiche)")
+    return wahl
+
+
+def lauf(katalog, stand, repo, args, alle=False, ja=False, ask=input, echo=print, save=speichere_stand) -> int:
+    zeilen = uebersicht(katalog, stand, repo)
+    wahl = auswahl(katalog, args, zeilen, alle, ja)
+    if not wahl:
+        echo("Nichts zu prüfen." + ("" if alle else " (--alle prüft auch Bestandenes erneut)"))
+        return 0
+    echo(f"{len(wahl)} Prüfung(en). Abbrechen jederzeit mit b – der Stand bleibt gespeichert.")
+    for p in wahl:
+        e = pruefe(p, repo, ask, echo, ja)
+        if e is None:
+            echo("Beendet.")
+            break
+        stand[p["id"]] = e
+        save(stand)
+    zeige_uebersicht(uebersicht(katalog, stand, repo), echo)
+    return 1 if any(z["status"] == "fehler" for z in uebersicht(katalog, stand, repo)) else 0
+
+
+# ── Ausgabe ────────────────────────────────────────────────────────
+
+def zaehle(zeilen: list[dict]) -> dict:
+    n = {k: 0 for k in TEXT}
+    for z in zeilen:
+        n[z["status"]] += 1
+    return n
+
+
+def zeige_uebersicht(zeilen: list[dict], echo=print) -> None:
+    bereich = None
+    for z in zeilen:
+        if z["bereich"] != bereich:
+            bereich = z["bereich"]
+            echo(f"\n\033[1m{bereich}\033[0m")
+        wann = f"  \033[2m{datetime.fromtimestamp(z['zeit']):%d.%m. %H:%M}\033[0m" if z.get("zeit") else ""
+        echo(f"  {C[z['status']]} {z['name']}  \033[2m[{z['id']}]\033[0m{wann}")
+        if z["grund"] and z["status"] != "ok":
+            echo(f"      {z['grund']}")
+    n = zaehle(zeilen)
+    echo("\n" + " · ".join(f"{n[k]} {TEXT[k]}" for k in TEXT if n[k]))
+
+
+def bericht(katalog: list[dict], stand: dict, repo: Path, mit_ausgabe: bool = False, host: str = None,
+            jetzt: float = None, aenderungen=geaenderte_dateien) -> str:
+    zeilen = uebersicht(katalog, stand, repo, aenderungen)
+    rev = repo_stand(repo)
+    host = host or socket.gethostname()
+    out = [f"## Abnahme auf {host} – {datetime.fromtimestamp(jetzt or time.time()):%Y-%m-%d %H:%M}", "",
+           f"Repo-Stand: `{rev[:10] or '?'}` · " + " · ".join(f"{v} {TEXT[k]}" for k, v in zaehle(zeilen).items() if v),
+           "", "| | Prüfung | Bereich | Ergebnis |", "|---|---|---|---|"]
+    zeichen = {"ok": "✓", "fehler": "✗", "offen": "○", "veraltet": "↻", "uebersprungen": "–"}
+    for z in zeilen:
+        text = z["grund"] or z["notiz"] or ""
+        if z["status"] == "ok" and z["zeit"]:
+            text = f"{datetime.fromtimestamp(z['zeit']):%d.%m.%Y}"
+        text = text.replace("|", "\\|").replace("\n", " ")
+        out.append(f"| {zeichen[z['status']]} | {z['name']} (`{z['id']}`) | {z['bereich']} | {text} |")
+    if mit_ausgabe:
+        for z in zeilen:
+            e = stand.get(z["id"]) or {}
+            if z["status"] == "fehler" and e.get("ausgabe"):
+                out += ["", f"<details><summary>{z['id']}: letzte Ausgabe</summary>", "", "```",
+                        *e["ausgabe"][-15:], "```", "</details>"]
+    erledigt = sorted({z["todo"] for z in zeilen if z["todo"] and z["status"] == "ok"}
+                      - {z["todo"] for z in zeilen if z["todo"] and z["status"] != "ok"})
+    if erledigt:
+        out += ["", *[f"TODO-ERLEDIGT: {t}" for t in erledigt]]
+    return "\n".join(out) + "\n"
+
+
+def kurz(zeilen: list[dict], begonnen: bool) -> str:
+    """Eine Zeile für dotupdate: was ist fehlgeschlagen/durch Änderungen wieder offen? Leer, wenn nichts."""
+    if not begonnen:
+        return ""
+    teile = []
+    for st, wort in (("veraltet", "wieder offen"), ("fehler", "fehlgeschlagen")):
+        ids = [z["id"] for z in zeilen if z["status"] == st]
+        if ids:
+            teile.append(f"{len(ids)} {wort} ({', '.join(ids[:4])}{', …' if len(ids) > 4 else ''})")
+    return ("Abnahme: " + "; ".join(teile) + " → abnahme lauf") if teile else ""
+
+
+def zeige(p: dict, eintrag: dict | None, echo=print) -> None:
+    echo(f"{p['name']}  [{p['id']}]  Bereich: {p['bereich']}" + (f"  Todo: {p['todo']}" if p.get("todo") else ""))
+    if p.get("hinweis"):
+        echo(p["hinweis"].strip())
+    for k in ("befehl", "exit", "erwartet", "verboten", "max_sekunden", "frage", "dateien"):
+        if k in p:
+            echo(f"  {k}: {p[k]}")
+    for k in ("sudo", "aendert", "interaktiv"):
+        if p.get(k):
+            echo(f"  {k}: ja")
+    if not eintrag:
+        echo("Noch nicht geprüft.")
+        return
+    echo(f"\nZuletzt: {TEXT.get(eintrag.get('status'), '?')} am {datetime.fromtimestamp(eintrag.get('zeit', 0)):%d.%m.%Y %H:%M}"
+         f", Repo-Stand {eintrag.get('rev', '?')[:10]}" + (f", Exit {eintrag['rc']}" if "rc" in eintrag else ""))
+    if eintrag.get("notiz"):
+        echo(f"Notiz: {eintrag['notiz']}")
+    for line in eintrag.get("ausgabe") or []:
+        echo(f"    │ {line}")
+
+
+# ── Hauptprogramm ──────────────────────────────────────────────────
+
+def main(argv: list[str]) -> int:
+    flags = {a for a in argv if a.startswith("--")}
+    args = [a for a in argv if not a.startswith("--")]
+    cmd = args.pop(0) if args else "liste"
+    if cmd in ("-h", "hilfe"):
+        print(__doc__)
+        return 0
+    katalog = lade_katalog()
+    stand = lade_stand()
+    if cmd == "liste":
+        zeilen = uebersicht(katalog, stand, DOTFILES)
+        if "--json" in flags:
+            print(json.dumps({"time": int(time.time()), "zaehler": zaehle(zeilen), "pruefungen": zeilen},
+                             ensure_ascii=False))
+        else:
+            zeige_uebersicht(zeilen)
+        return 1 if any(z["status"] == "fehler" for z in zeilen) else 0
+    if cmd == "lauf":
+        return lauf(katalog, stand, DOTFILES, args, "--alle" in flags, "--ja" in flags)
+    if cmd == "kurz":
+        zeile = kurz(uebersicht(katalog, stand, DOTFILES), STATE.exists())
+        if zeile:
+            print(zeile)
+        return 0
+    if cmd == "bericht":
+        sys.stdout.write(bericht(katalog, stand, DOTFILES, "--ausgabe" in flags))
+        return 0
+    if cmd in ("zeige", "setze"):
+        if not args:
+            raise SystemExit(f"abnahme {cmd} <id>")
+        p = next((p for p in katalog if p["id"] == args[0]), None)
+        if not p:
+            raise SystemExit(f"unbekannte Prüfung: {args[0]}")
+        if cmd == "zeige":
+            zeige(p, stand.get(p["id"]))
+            return 0
+        wert = args[1] if len(args) > 1 else ""
+        if wert == "offen":
+            stand.pop(p["id"], None)
+        elif wert in ("ok", "fehler"):
+            stand[p["id"]] = {"status": wert, "zeit": int(time.time()), "rev": repo_stand(DOTFILES),
+                              "fingerabdruck": fingerabdruck(p), "notiz": " ".join(args[2:]) or "von Hand gesetzt"}
+        else:
+            raise SystemExit("abnahme setze <id> ok|fehler|offen [notiz]")
+        speichere_stand(stand)
+        print(f"{p['id']}: {TEXT['offen' if wert == 'offen' else wert]}")
+        return 0
+    raise SystemExit(f"unbekannter Befehl: {cmd} (abnahme hilfe)")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        print("\nAbgebrochen – der Stand bis zur letzten fertigen Prüfung ist gespeichert.")
+        sys.exit(130)

@@ -8,9 +8,10 @@
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
                        SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
+  dotdoctor --abnahme  nur den Abschnitt Abnahme (Prüfungen aus docs/abnahme.toml: offen, fehlgeschlagen, veraltet)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
-                       Firewall aus, Sicherheitslücken mit Update (arch-audit) und (höchstens wöchentlich)
+                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift) prüfen und NEUE Probleme per
                        Benachrichtigung melden; ohne Ausgabe, Exit-Code immer 0
 
@@ -1059,6 +1060,59 @@ def check_drift(max_age: float | None = None) -> None:
         report(state, msg, detail)
 
 
+# ── Abnahme auf dem echten Rechner (abnahme, docs/abnahme.toml) ──────────────
+ABNAHME = Path(__file__).resolve().parent / "abnahme"
+
+
+def abnahme_findings(zeilen: list[dict], begonnen: bool, nur_fehler: bool = False) -> list[tuple[str, str, str]]:
+    """Übersicht aus `abnahme` (uebersicht()) → Befunde. begonnen: gibt es schon einen gespeicherten Stand?
+
+    nur_fehler (Wache): nur fehlgeschlagene Prüfungen – Offenes ist kein neues Problem.
+    """
+    if not zeilen:
+        return []
+    by = {k: [z for z in zeilen if z["status"] == k] for k in ("ok", "fehler", "veraltet", "offen", "uebersprungen")}
+    out = []
+    if by["fehler"]:
+        out.append(("warn", f"Abnahme: {len(by['fehler'])} Prüfung(en) fehlgeschlagen",
+                    "\n".join(f"{z['id']}: {(z['grund'] or z['notiz'])[:90]}" for z in by["fehler"])
+                    + "\nDetails: abnahme zeige <id> · neu prüfen: abnahme lauf <id>"))
+    if nur_fehler:
+        return out
+    if by["veraltet"]:
+        out.append(("warn", f"Abnahme: {len(by['veraltet'])} Prüfung(en) wieder offen – Repo seitdem geändert",
+                    ", ".join(z["id"] for z in by["veraltet"]) + "\n→ abnahme lauf"))
+    offen = [z for z in zeilen if z["status"] in ("offen", "uebersprungen")]     # Katalog-Reihenfolge
+    if not begonnen:
+        out.append(("warn", f"Abnahme auf diesem Rechner noch nicht begonnen ({len(zeilen)} Prüfungen) → abnahme lauf",
+                    "Anleitung: docs/ABNAHME.md"))
+    elif offen:
+        out.append(("warn", f"Abnahme: {len(offen)} von {len(zeilen)} Prüfungen offen → abnahme lauf",
+                    ", ".join(z["id"] for z in offen)))
+    if not out:
+        out.append(("ok", f"Abnahme: alle {len(zeilen)} Prüfungen bestanden", ""))
+    return out
+
+
+def check_abnahme(nur_fehler: bool = False) -> None:
+    section("Abnahme")
+    try:
+        from importlib.machinery import SourceFileLoader
+        import importlib.util
+        loader = SourceFileLoader("abnahme", str(ABNAHME))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("abnahme", loader))
+        loader.exec_module(mod)
+        katalog = mod.lade_katalog(DOTFILES / "docs/abnahme.toml")
+        zeilen = mod.uebersicht(katalog, mod.lade_stand(), DOTFILES)
+        begonnen = mod.STATE.exists()
+    except (OSError, ImportError, SystemExit, ValueError) as e:
+        if not nur_fehler:
+            report("warn", "abnahme lief nicht – Abnahme-Stand unbekannt", str(e))
+        return
+    for state, msg, detail in abnahme_findings(zeilen, begonnen, nur_fehler):
+        report(state, msg, detail)
+
+
 # ── Programme (packages/befehle.txt) ──────────────────────────────────────
 def read_befehle(path: Path) -> dict[str, tuple[str, str]]:
     """{befehl: (paket, über)} – Format wie tests/befehle.py (befehl paket [über], # Kommentare)."""
@@ -1165,6 +1219,7 @@ def watch() -> int:
     section("Sicherheit")           # nur, was sich unbemerkt ändert: Firewall aus, neue Lücken mit Update
     report(*firewall_finding(active_firewalls(lambda u: sh(f"systemctl is-active --quiet {u}")[0] == 0)))
     check_audit()
+    check_abnahme(nur_fehler=True)
     for r in new_problems(RESULTS, WATCH_STATE):
         body = "\n".join(r["detail"]) or "Details: dotdoctor"
         try:
@@ -1241,6 +1296,11 @@ def main() -> int:
         if JSON:
             print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
         return 1 if failures else 0
+    if "--abnahme" in sys.argv:
+        check_abnahme()
+        if JSON:
+            print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
+        return 0
     if "--programme" in sys.argv:
         n = check_programs()
         if JSON:
@@ -1258,6 +1318,7 @@ def main() -> int:
     check_drift()
     check_programs()
     check_desktop()
+    check_abnahme()
     if JSON:
         print(json.dumps({"time": int(time.time()), "results": RESULTS}, ensure_ascii=False))
     else:

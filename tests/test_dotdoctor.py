@@ -775,6 +775,45 @@ class Watch(unittest.TestCase):
             self.assertEqual((home / "notify.log").read_text(), notes)
 
 
+class AbnahmeFindings(unittest.TestCase):
+    @staticmethod
+    def z(id_, status, grund=""):
+        return {"id": id_, "status": status, "grund": grund, "notiz": ""}
+
+    def msgs(self, *args, **kw):
+        return [(s, m) for s, m, _ in dotdoctor.abnahme_findings(*args, **kw)]
+
+    def test_noch_nicht_begonnen(self):
+        f = self.msgs([self.z("a", "offen"), self.z("b", "offen")], False)
+        self.assertEqual(f, [("warn", "Abnahme auf diesem Rechner noch nicht begonnen (2 Prüfungen) → abnahme lauf")])
+
+    def test_gemischt(self):
+        zeilen = [self.z("a", "ok"), self.z("b", "fehler", "Exit-Code 1, erwartet 0"), self.z("c", "veraltet"),
+                  self.z("d", "uebersprungen"), self.z("e", "offen")]
+        f = dotdoctor.abnahme_findings(zeilen, True)
+        self.assertEqual([m for _, m, _ in f], ["Abnahme: 1 Prüfung(en) fehlgeschlagen",
+                                                "Abnahme: 1 Prüfung(en) wieder offen – Repo seitdem geändert",
+                                                "Abnahme: 2 von 5 Prüfungen offen → abnahme lauf"])
+        self.assertIn("b: Exit-Code 1, erwartet 0", f[0][2])
+        self.assertEqual(f[2][2], "d, e")
+        # Wache: nur Fehlschläge
+        self.assertEqual([m for _, m, _ in dotdoctor.abnahme_findings(zeilen, True, nur_fehler=True)],
+                         ["Abnahme: 1 Prüfung(en) fehlgeschlagen"])
+
+    def test_alles_bestanden_und_leer(self):
+        self.assertEqual(self.msgs([self.z("a", "ok")], True), [("ok", "Abnahme: alle 1 Prüfungen bestanden")])
+        self.assertEqual(self.msgs([], True), [])
+
+    def test_echter_katalog_ohne_stand(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "HOME": d, "XDG_STATE_HOME": d}
+            r = subprocess.run([sys.executable, str(_env.ROOT / "bin/.local/bin/dotdoctor"), "--abnahme", "--json"],
+                               env=env, capture_output=True, text=True, timeout=60)
+        res = json.loads(r.stdout)["results"]
+        self.assertEqual(len(res), 1, res)
+        self.assertIn("noch nicht begonnen", res[0]["msg"])
+
+
 class SysupdateFindings(unittest.TestCase):
     """Abschnitt „Systemupdate“: Alter aus pacman.log, letzter sysupdate-Lauf aus last.json."""
 
