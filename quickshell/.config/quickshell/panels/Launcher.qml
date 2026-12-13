@@ -73,6 +73,28 @@ PanelWindow {
         Quickshell.execDetached(["bash", "-c", `mkdir -p ~/.cache/quickshell && printf '%s' "$1" > ~/.cache/quickshell/launcher-usage.json`, "_", JSON.stringify(u)])
     }
 
+    // ── Offene dotdoctor-Aktionen (aus dem Gesundheits-Cache des Dashboards) ───────
+    // „beheben“, „reparieren“ oder Wörter aus dem Befund finden sie; Enter = dotdoctor --beheben <aktion>
+    property var fixes: []
+    FileView {
+        path: Quickshell.env("HOME") + "/.cache/quickshell/health.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const seen = {}
+                win.fixes = (JSON.parse(text()).doctor ?? []).filter(r => r.state !== "ok" && r.aktion && !seen[r.aktion.id] && (seen[r.aktion.id] = true))
+            } catch (e) { win.fixes = [] }
+        }
+    }
+    readonly property var fixActions: fixes.map(r => ({
+        title: "Beheben: " + r.aktion.titel, icon: r.aktion.art === "sicher" ? "󰖷" : "󰆍",
+        keys: "beheben reparieren fix dotdoctor " + r.aktion.titel + " " + r.section + " " + r.msg,
+        sub: r.section + ": " + r.msg + (r.aktion.art === "sicher" ? "" : " · im Terminal"),
+        run: () => Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/dotdoctor", "--beheben", r.aktion.id])
+    }))
+
     // ── Emoji (einmal laden, wenn gebraucht) ──────────────────────────────────
     property var emojis: []
     FileView {
@@ -168,7 +190,7 @@ PanelWindow {
             .sort((x, y) => (y.s + (usage[y.a.id] ?? 0) * 3) - (x.s + (usage[x.a.id] ?? 0) * 3) || x.a.name.localeCompare(y.a.name))
             .slice(0, 30)
             .map(x => ({ key: "app:" + x.a.id, icon: x.a.icon, title: x.a.name, sub: x.a.genericName || x.a.comment || "", run: () => { win.bump(x.a.id); x.a.execute() } }))
-        const acts = q ? actions.filter(x => score(x.keys, q) >= 40).map(x => ({ key: "act:" + x.title, glyph: x.icon, title: x.title, sub: "Aktion", run: x.run, keep: x.keep })) : []
+        const acts = q ? actions.concat(fixActions).filter(x => score(x.keys, q) >= 40).map(x => ({ key: "act:" + x.title, glyph: x.icon, title: x.title, sub: x.sub ?? "Aktion", run: x.run, keep: x.keep })) : []
         return out.concat(acts, appRes)
     }
 

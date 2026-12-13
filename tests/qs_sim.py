@@ -474,7 +474,7 @@ STATE_IMPORTS = ["Quickshell.Services.UPower", "Quickshell.Services.Mpris", "Qui
                  "Quickshell.Networking", "Quickshell.Services.Notifications"]
 
 # Argumente für IpcHandler-Funktionen, die keine festen Werte aus dem QML haben
-EXTRA_ARGS = {("calendar", "month"): [(2026, 2)], ("launcher", "find"): [("fire",)],
+EXTRA_ARGS = {("calendar", "month"): [(2026, 2)], ("launcher", "find"): [("fire",), ("beheben",)],
               ("launcher", "onlineFind"): [("katze",)]}
 LAST = {"lock"}   # sperrt den Bildschirm – zum Schluss
 
