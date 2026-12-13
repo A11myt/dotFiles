@@ -1161,3 +1161,100 @@ class Neuaufbau(unittest.TestCase):
 def datetime_ts(iso: str) -> float:
     from datetime import datetime
     return datetime.fromisoformat(iso).timestamp()
+
+
+class Abschnitte(unittest.TestCase):
+    """Registry ABSCHNITTE: --nur, Exit-Regeln, Laufzeiten, abgestürzte Prüfung, Zeitlimit für Befehle."""
+
+    def setUp(self):
+        dotdoctor.RESULTS.clear()
+        dotdoctor.ZEITEN.clear()
+        self.addCleanup(dotdoctor.RESULTS.clear)
+        self.addCleanup(dotdoctor.ZEITEN.clear)
+        for name in ("failures", "JSON", "ABSCHNITTE"):
+            self.addCleanup(setattr, dotdoctor, name, getattr(dotdoctor, name))
+        dotdoctor.failures, dotdoctor.JSON = 0, True
+
+    def fake(self, **checks):
+        """Abschnitte durch Attrappen ersetzen: name → (Liste von (state, msg), Exit-Regel)."""
+        def make(name, found):
+            def fn(_opts):
+                dotdoctor.section(name.title())
+                for state, msg in found:
+                    dotdoctor.report(state, msg)
+            return fn
+        dotdoctor.ABSCHNITTE = {n: (make(n, f), regel) for n, (f, regel) in checks.items()}
+
+    def test_parse_nur(self):
+        self.assertEqual(dotdoctor.parse_nur("sicherheit,backup"), ["sicherheit", "backup"])
+        self.assertEqual(dotdoctor.parse_nur("sich, back,sich"), ["sicherheit", "backup"])   # Präfix, doppelt
+        self.assertEqual(dotdoctor.parse_nur("system"), ["system"])      # exakter Name schlägt Präfix (sysupdate)
+        for bad in ("s", "gibtsnicht", "", None):
+            with self.assertRaises(ValueError):
+                dotdoctor.parse_nur(bad)
+
+    def test_einzelflags_sind_abschnitte(self):
+        self.assertLessEqual(set(dotdoctor.EINZELFLAGS), set(dotdoctor.ABSCHNITTE))
+
+    def test_nur_laeuft_in_fester_reihenfolge_mit_zeiten(self):
+        self.fake(a=([("ok", "a1")], "fail"), b=([("warn", "b1"), ("ok", "b2")], "fail"), c=([], "fail"))
+        n = dotdoctor.run_all(False, ["c", "a"])
+        self.assertEqual(n, 0)
+        self.assertEqual([z["id"] for z in dotdoctor.ZEITEN], ["a", "c"])
+        self.assertTrue(all(isinstance(z["dauer_ms"], int) for z in dotdoctor.ZEITEN))
+        self.assertEqual([(r["abschnitt"], r["msg"]) for r in dotdoctor.RESULTS], [("a", "a1")])
+
+    def test_exit_regeln(self):
+        self.fake(streng=([("warn", "w")], "befund"), normal=([("warn", "w")], "fail"), still=([("fail", "f")], "nie"))
+        for nur, rc in ((["normal"], 0), (["streng"], 1), (["still"], 0), (["normal", "streng"], 1)):
+            with self.subTest(nur=nur):
+                dotdoctor.RESULTS.clear(), dotdoctor.ZEITEN.clear()
+                dotdoctor.failures = 0
+                dotdoctor.run_all(False, nur)
+                self.assertEqual(dotdoctor.exit_code(nur), rc)
+        dotdoctor.failures = 1                       # Gesamtlauf: nur ✗ zählt, egal in welchem Abschnitt
+        self.assertEqual(dotdoctor.exit_code(None), 1)
+
+    def test_abgestuerzte_pruefung_wird_befund(self):
+        def kaputt(_opts):
+            raise KeyError("x")
+        self.fake(davor=([("ok", "läuft")], "fail"), danach=([("ok", "läuft auch")], "fail"))
+        dotdoctor.ABSCHNITTE = {"davor": dotdoctor.ABSCHNITTE["davor"], "kaputt": (kaputt, "fail"),
+                                "danach": dotdoctor.ABSCHNITTE["danach"]}
+        dotdoctor.run_all(False)
+        self.assertEqual([(r["section"], r["state"]) for r in dotdoctor.RESULTS],
+                         [("Davor", "ok"), ("kaputt", "fail"), ("Danach", "ok")])
+        self.assertIn("KeyError", dotdoctor.RESULTS[1]["msg"])
+        self.assertEqual(dotdoctor.failures, 1)
+
+    def test_haengender_befehl_bricht_ab(self):
+        dotdoctor.section("Test")
+        with mock.patch.object(dotdoctor, "SH_TIMEOUT", 0.3):
+            t = time.monotonic()
+            rc, out = dotdoctor.sh("sleep 5")
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertEqual((rc, out), (dotdoctor.TIMEOUT_RC, ""))
+        self.assertEqual(dotdoctor.RESULTS[-1]["state"], "warn")
+        self.assertIn("Befehl hängt", dotdoctor.RESULTS[-1]["msg"])
+
+    def test_zeiten_text(self):
+        text = dotdoctor.zeiten_text([{"id": "a", "dauer_ms": 100, "befunde": 0},
+                                      {"id": "b", "dauer_ms": 2500, "befunde": 1}])
+        zeilen = text.splitlines()
+        self.assertIn("b", zeilen[1])                  # langsamster zuerst
+        self.assertIn("2.60 s  gesamt", zeilen[-1])
+
+    def test_cli_nur_und_liste(self):
+        dd = str(_env.ROOT / "bin/.local/bin/dotdoctor")
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "HOME": d, "XDG_STATE_HOME": d}
+            r = subprocess.run([sys.executable, dd, "--nur", "backup,matugen", "--json"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            data = json.loads(r.stdout)
+            self.assertEqual([z["id"] for z in data["abschnitte"]], ["matugen", "backup"])
+            self.assertEqual({r["abschnitt"] for r in data["results"]}, {"matugen", "backup"})
+            r = subprocess.run([sys.executable, dd, "--nur", "quatsch"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--liste", r.stderr)
+            r = subprocess.run([sys.executable, dd, "--liste"], env=env, capture_output=True, text=True)
+            self.assertEqual([l.split()[0] for l in r.stdout.splitlines()], list(dotdoctor.ABSCHNITTE))
