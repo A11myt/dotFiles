@@ -12,6 +12,12 @@ Dort laufen echtes pacman mit dem Schlüsselbund von Arch und der pacman.conf au
   archprobe.py home               install.sh als Benutzer in leerem $HOME (zweimal: ändert nichts?), Sammelordner
                                   (~/.local …) bleiben echte Ordner, systemd-analyze verify der User-Units,
                                   dotdoctor/dotdrift/abnahme/… auf dem frischen System ohne Absturz
+  archprobe.py bootstrap [--voll] bootstrap.sh als frischer Benutzer per Pipe (wie curl | bash) mit Klon von einer
+                                  file://-URL: echtes pacman für git/base-devel, wartet auf Neustart; zweiter Aufruf
+                                  (--ohne-daten) schließt ab, status zeigt alles erledigt. Ohne --voll mit
+                                  --nur-links; --voll installiert die ganze pkglist.txt (~3 GB, Paket-Cache bleibt),
+                                  AUR/Flatpak nur als Attrappe
+  archprobe.py alles [--voll] [--bericht DATEI]   alle Proben nacheinander, optional als Markdown-Bericht
   archprobe.py shell [befehl …]   im Container eine Shell bzw. einen Befehl starten
   archprobe.py pakete [--json]    packages/pkglist.txt mit echtem pacman auflösen (fehlende Namen, Konflikte),
                                   packages/aur.txt gegen das AUR (fehlt, verwaist, inzwischen in den Repos),
@@ -491,6 +497,7 @@ SYSTEM_TOOLS = ["nftables", "openssh", "stow", "git", "python", "greetd", "greet
 # uid nicht – die Optionen werden protokolliert und weggelassen, alles andere läuft echt.
 SUDO_SHIM = """#!/bin/bash
 printf '%s\\n' "$*" >> /var/log/archprobe-sudo.log
+[[ $1 == -v ]] && exit 0
 if [[ $1 == install ]]; then
     args=(); skip=0
     for a in "${@:2}"; do
@@ -508,14 +515,14 @@ def _rm_tree(p: Path) -> None:
         subprocess.run(["unshare", "-Ur", "rm", "-rf", str(p)], check=False)
 
 
-def fresh_work() -> Path:
+def fresh_work(repo_in: str = REPO_IN) -> Path:
     """Wegwerf-Kopie des Rootfs (das Rootfs selbst bleibt sauber), Arbeitsstand des Repos darin als frischer Klon."""
     _rm_tree(WORK)
     r = subprocess.run(["unshare", "-Ur", "cp", "-a", str(RFS), str(WORK)], capture_output=True, text=True)
     if r.returncode:
         raise ProbeUnmoeglich(f"Kopie des Rootfs fehlgeschlagen: {r.stderr[-300:]}")
     PKG_CACHE.mkdir(parents=True, exist_ok=True)
-    dst = WORK / REPO_IN.lstrip("/")
+    dst = WORK / repo_in.lstrip("/")
     dst.mkdir(parents=True)
     files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
                            capture_output=True, text=True, check=True).stdout.split("\0")
@@ -730,6 +737,117 @@ def cmd_home() -> int:
     return print_befunde(befunde)
 
 
+# ── bootstrap.sh wie per curl | bash ─────────────────────────────
+SRC_IN = "/srv/dotfiles"   # „GitHub“: Arbeitsstand als Git-Repo, bootstrap.sh klont per file://
+# --voll: AUR (makepkg läuft nicht als root) und Flatpak (GB-Downloads) nur protokollieren
+LOG_SHIM = """#!/bin/bash
+printf '%s\\n' "$*" >> /var/log/archprobe-{name}.log
+"""
+ENV_BOOT = (f"{ENV_J} DOTFILES_URL=file://{SRC_IN} BOOTSTRAP_ALS_ROOT=1 "
+            "PATH=/home/jason/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin")
+
+
+def cmd_bootstrap(voll: bool) -> int:
+    build_rootfs()
+    log("Wegwerf-Kopie des Rootfs, Repo als „GitHub“ unter " + SRC_IN)
+    fresh_work(SRC_IN)
+    if voll:
+        for name in ("yay", "flatpak"):
+            f = WORK / "usr/local/bin" / name
+            f.write_text(LOG_SHIM.replace("{name}", name))
+            f.chmod(0o755)
+    r = wenter("useradd -U jason && mkdir -p /home/jason")
+    if r.returncode:
+        raise ProbeUnmoeglich("Benutzer im Container ließ sich nicht anlegen: " + r.stdout[-300:])
+    befunde: list[tuple[str, str]] = []
+    add = lambda kind, text: befunde.append((kind, text))  # noqa: E731
+    args = "--ja" + ("" if voll else " --nur-links")
+    log(f"1. Aufruf: cat bootstrap.sh | bash -s -- {args}" + (" (ganze pkglist.txt, dauert)" if voll else ""))
+    r1 = wenter(f"cd /home/jason && cat {SRC_IN}/bootstrap.sh | {ENV_BOOT} bash -s -- {args} 2>&1")
+    out1 = r1.stdout
+    if r1.returncode:
+        add("bad", f"1. Aufruf bricht ab (Exit {r1.returncode}):\n" + out1[-2000:])
+    elif "Schlüsselbund" not in out1:
+        add("bad", "1. Aufruf endet nicht mit dem Hinweis auf Neustart/Login vor dem Schritt daten:\n" + out1[-800:])
+    else:
+        add("ok", "1. Aufruf (per Pipe wie curl | bash): pruefen → grundpakete → repo → installieren, "
+                  "wartet dann auf Neustart/Login")
+    for c in crash_lines(out1):
+        add("bad", f"1. Aufruf: {c}")
+    have = wenter("pacman -Q git base-devel").returncode == 0
+    add("ok" if have else "bad", "grundpakete: git und base-devel mit echtem pacman installiert" if have
+        else "grundpakete: git/base-devel fehlen danach")
+    if voll:
+        missing = wenter(f"pacman -T $(grep -v '^\\s*#' {SRC_IN}/packages/pkglist.txt)").stdout.split()
+        add("bad" if missing else "ok", "pkglist.txt mit echtem pacman installiert" +
+            (f" – fehlt: {missing}" if missing else " (ohne Datei-Konflikte, alle Hooks liefen)"))
+        aur = wenter("cat /var/log/archprobe-yay.log 2>/dev/null").stdout.strip()
+        add("ok" if aur else "bad", "AUR-Teil aufgerufen (Attrappe): yay " + (aur.splitlines()[0] if aur else "fehlt"))
+
+    log("2. Aufruf nach „Neustart“ (ohne Sitzung: --ohne-daten), dann status")
+    r2 = wenter(f"cd /home/jason && {ENV_BOOT} bash {REPO_IN}/bootstrap.sh --ja --ohne-daten 2>&1")
+    if r2.returncode:
+        add("bad", f"2. Aufruf bricht ab (Exit {r2.returncode}):\n" + r2.stdout[-1500:])
+    else:
+        add("ok", "2. Aufruf macht beim Schritt daten weiter und schließt ab (dotdoctor läuft)")
+    for c in crash_lines(r2.stdout):
+        add("bad", f"2. Aufruf: {c}")
+    st = wenter(f"cd /home/jason && {ENV_BOOT} bash {REPO_IN}/bootstrap.sh status 2>&1").stdout
+    open_steps = re.findall(r"·\x1b\[0m (\w+)\s+offen|· (\w+)\s+offen", st)
+    if open_steps:
+        add("bad", f"bootstrap.sh status zeigt offene Schritte: {open_steps}")
+    else:
+        add("ok", "bootstrap.sh status: alle Schritte erledigt")
+    for c in crash_lines(st):
+        add("bad", f"status: {c}")
+    links = [d for d in XDG_DIRS if wenter(f"test -L /home/jason/{d}").returncode == 0]
+    if links:
+        add("bad", f"Sammelordner sind Links ins Repo: {links}")
+    _rm_tree(WORK)
+    return print_befunde(befunde)
+
+
+# ── alles + Bericht ───────────────────────────────────────────────
+PROBEN = ["pakete", "befehle", "system", "home", "bootstrap"]
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def bericht(results: list[tuple[str, int, str]], stand: str) -> str:
+    """Markdown-Bericht (für PR-Kommentare/Issues): je Probe Status und Befundzeilen (✓/⚠/✗)."""
+    sym = {0: "✓", 1: "✗", 2: "–"}
+    lines = [f"## Arch-Probe – {stand}", "", "| Probe | Ergebnis |", "|---|---|"]
+    for name, rc, _ in results:
+        lines.append(f"| `{name}` | {sym.get(rc, '✗')} {('grün', 'Befund', 'nicht möglich')[min(rc, 2)]} |")
+    for name, rc, out in results:
+        lines += ["", f"### {name}", ""]
+        body = [l for l in ANSI.sub("", out).splitlines() if l[:1] in "✓⚠✗" or l.startswith("archprobe:")]
+        extra = [l for l in ANSI.sub("", out).splitlines() if l.startswith(("   ", "/", "nftables", "dotdoctor"))]
+        lines += [f"- {l}" for l in body] or ["- (keine Ausgabe)"]
+        if rc == 1 and extra:
+            lines += ["", "```", *extra[:40], "```"]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_alles(voll: bool, md: str | None) -> int:
+    results = []
+    for p in PROBEN:
+        log(f"── {p} ──")
+        args = [p] + (["--voll"] if voll and p == "bootstrap" else [])
+        r = subprocess.run([sys.executable, __file__, *args], capture_output=True, text=True)
+        sys.stdout.write(r.stdout)
+        if r.returncode == 2:
+            sys.stdout.write(r.stderr)
+        results.append((p, r.returncode, r.stdout + (r.stderr if r.returncode == 2 else "")))
+    stand = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True,
+                           text=True).stdout.strip() or "?"
+    text = bericht(results, f"Repo-Stand {stand}")
+    if md:
+        Path(md).write_text(text, encoding="utf-8")
+        log(f"Bericht: {md}")
+    rcs = {rc for _, rc, _ in results}
+    return 1 if rcs - {0, 2} else (2 if 2 in rcs else 0)
+
+
 def print_befunde(befunde: list[tuple[str, str]]) -> int:
     fail = 0
     for kind, text in befunde:
@@ -748,6 +866,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("befehle"); p.add_argument("--json", action="store_true")
     sub.add_parser("system")
     sub.add_parser("home")
+    p = sub.add_parser("bootstrap"); p.add_argument("--voll", action="store_true")
+    p = sub.add_parser("alles"); p.add_argument("--voll", action="store_true")
+    p.add_argument("--bericht", metavar="DATEI", help="Markdown-Bericht schreiben")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "rootfs":
@@ -764,6 +885,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_system()
         if a.cmd == "home":
             return cmd_home()
+        if a.cmd == "bootstrap":
+            return cmd_bootstrap(a.voll)
+        if a.cmd == "alles":
+            return cmd_alles(a.voll, a.bericht)
     except ProbeUnmoeglich as e:
         print(f"archprobe: Probe nicht möglich: {e}", file=sys.stderr)
         return 2

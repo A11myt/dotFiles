@@ -181,6 +181,12 @@ der `pacman.conf` aus `system/`:
   `install.sh` legt diese Ordner jetzt vorher an und warnt bei einem gefalteten Link. Außerdem zeigte `dotdoctor` ohne
   `xdg-utils` „✓ Links öffnen mit … command not found“ und ohne erreichbares systemd dessen Fehlermeldungen als
   „fehlgeschlagene Dienste“.
+- `archprobe.py bootstrap [--voll]` spielt den Neuaufbau als frischer Benutzer durch: `bootstrap.sh` per Pipe wie
+  bei `curl | bash`, Klon von einer `file://`-URL mit dem Arbeitsstand, `git`/`base-devel` mit echtem pacman; der
+  erste Aufruf muss auf Neustart/Login warten, der zweite (`--ohne-daten`) abschließen, `bootstrap.sh status` alles
+  erledigt zeigen. Ohne `--voll` mit `--nur-links` (läuft in `./check.sh --arch`); `--voll` installiert die ganze
+  `pkglist.txt` mit echtem pacman (~3 GB, Paket-Cache bleibt; findet Datei-Konflikte und scheiternde Hooks), AUR und
+  Flatpak nur als Attrappe (makepkg läuft nicht als root, Flatpaks wären mehrere GB).
 - `archprobe.py shell [befehl]` – Shell im Container (zum Nachsehen: `pacman -Si …`).
 
 **Prüfstand für die Desktop-Config** (läuft in den Unit-Tests, ohne Hyprland/Quickshell):

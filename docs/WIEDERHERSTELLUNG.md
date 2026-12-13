@@ -1,9 +1,12 @@
 # Wiederherstellung – vom leeren Rechner zum fertigen Setup
 
-> Stand: aus dem Repo abgeleitet und als Test durchgespielt (`tests/test_generalprobe.py`: frisches `$HOME` →
-> `bootstrap.sh` → `install.sh` → Backup anbinden und zurückholen → alles grün, mit Attrappen für pacman, restic und
-> den Schlüsselbund). **Noch nicht auf echter Hardware durchgespielt.** Wer es durchspielt: Abweichungen hier
-> korrigieren.
+> Stand: aus dem Repo abgeleitet und zweifach durchgespielt: `tests/test_generalprobe.py` (frisches `$HOME` →
+> `bootstrap.sh` → `install.sh` → Backup anbinden und zurückholen, mit Attrappen für pacman, restic und den
+> Schlüsselbund) und die **Arch-Probe** `tests/archprobe.py bootstrap [--voll]` (echtes Arch-Grundsystem im Container:
+> `bootstrap.sh` per Pipe wie bei `curl | bash`, echtes pacman für git/base-devel und – mit `--voll` – die ganze
+> `pkglist.txt`, echtes stow, `/etc` mit echtem nft/sshd/PAM/systemd geprüft; nur AUR/Flatpak, Neustart, grafischer
+> Login und restic bleiben außen vor). **Noch nicht auf echter Hardware durchgespielt.** Wer es durchspielt:
+> Abweichungen hier korrigieren.
 
 Drei Fälle, vom harmlosesten zum schlimmsten:
 
@@ -37,7 +40,9 @@ Der Weg ist ein Befehl, zweimal aufgerufen: `bootstrap.sh` (im Repo-Wurzelordner
 (`~/.local/state/bootstrap/erledigt`), ein erneuter Aufruf macht beim ersten offenen Schritt weiter; `--probe`
 zeigt nur, was passieren würde.
 
-1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal*,
+1. **Arch installieren**, z. B. mit `archinstall`: Benutzer anlegen (sudo), NetworkManager, Profil *minimal*
+   (das Zusatz-Repo *multilib* muss nicht an sein: `install.sh --packages` übernimmt vorher die `pacman.conf` aus dem
+   Repo, wenn ihr Repos fehlen – `steam`/`lib32-*` brauchen es),
    *Disk encryption* (LUKS – nachträglich nicht mehr möglich, dotdoctor warnt sonst; siehe [SICHERHEIT.md](SICHERHEIT.md)) –
    Desktop und Login-Manager kommen aus dem Repo. Neu starten, auf der Konsole einloggen. Das Login-Passwort ist das,
    das später den Schlüsselbund entsperrt (gleiches wie früher → der alte Schlüsselbund passt, Abschnitt 2, Punkt 5).

@@ -88,7 +88,8 @@ run() {
 
 # ── Schritte ──────────────────────────────────────────────────────
 s_pruefen() {
-    (( EUID != 0 )) || die "nicht als root starten – als normaler Benutzer (mit sudo-Recht)"
+    # BOOTSTRAP_ALS_ROOT=1 nur für tests/archprobe.py (Container im User-Namespace kennt nur uid 0)
+    (( EUID != 0 )) || [[ ${BOOTSTRAP_ALS_ROOT:-} == 1 ]] || die "nicht als root starten – als normaler Benutzer (mit sudo-Recht)"
     command -v pacman >/dev/null || die "kein pacman gefunden – das ist kein Arch Linux"
     command -v sudo >/dev/null || die "sudo fehlt: als root 'pacman -S sudo' und den Benutzer in die Gruppe wheel"
     note "Arch, Benutzer $USER, Repo: $DIR"

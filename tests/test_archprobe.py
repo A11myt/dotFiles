@@ -110,6 +110,18 @@ class ArchprobeAuswertung(unittest.TestCase):
         self.assertEqual(len(ap.crash_lines(out)), 3)
         self.assertEqual(ap.crash_lines("  ⚠ kein Backup von ~ eingerichtet\n"), [])
 
+    def test_bericht(self):
+        res = [("pakete", 0, "\x1b[32m✓\x1b[0m pkglist.txt löst sich auf\n\x1b[33m⚠\x1b[0m aur.txt: x verwaist\n"),
+               ("system", 1, "\x1b[31m✗\x1b[0m nft -c -f /etc/nftables.conf:\n/etc/nftables.conf:39: Error\n"),
+               ("home", 2, "archprobe: Probe nicht möglich: kein Netz\n")]
+        md = ap.bericht(res, "Repo-Stand abc")
+        self.assertIn("| `pakete` | ✓ grün |", md)
+        self.assertIn("| `system` | ✗ Befund |", md)
+        self.assertIn("| `home` | – nicht möglich |", md)
+        self.assertIn("- ⚠ aur.txt: x verwaist", md)
+        self.assertIn("/etc/nftables.conf:39: Error", md)   # Details zum Befund im Codeblock
+        self.assertNotIn("\x1b", md)
+
     def test_pacman_conf_fuer_container(self):
         conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
         out = ap.pacman_conf_for_probe(conf)
@@ -142,6 +154,9 @@ class ArchprobeEcht(unittest.TestCase):
 
     def test_home(self):
         self.assertEqual(ap.main(["home"]), 0)
+
+    def test_bootstrap(self):
+        self.assertEqual(ap.main(["bootstrap"]), 0)
 
 
 if __name__ == "__main__":
