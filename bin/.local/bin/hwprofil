@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""hwprofil – auf welcher Hardware laufen die Dotfiles? Merkmale für Pakete, /etc und die Oberfläche.
+
+Die Dotfiles stammen vom ThinkPad T470 (Intel-CPU/-Grafik, zwei Akkus mit Ladegrenze). Auf einem Ersatzgerät
+(AMD, NVIDIA, Desktop ohne Akku) sollen install.sh, Hyprland und Quickshell nicht still das Falsche tun.
+hwprofil liest dafür nur /sys und /proc (keine Root-Rechte, keine Zusatzprogramme).
+
+  hwprofil                 erkannte Hardware und Merkmale anzeigen
+  hwprofil --json          dasselbe als JSON
+  hwprofil merkmale        nur die Merkmale, eins pro Zeile (für install.sh)
+  hwprofil hat <merkmal>   Exit 0, wenn das Merkmal zutrifft, sonst 1
+  hwprofil pakete          Pakete aus packages/hw/<merkmal>.txt für die zutreffenden Merkmale
+  hwprofil speichern       Profil nach ~/.local/state/hwprofil/profil.json schreiben (liest die Oberfläche)
+
+Merkmale:
+  cpu-intel, cpu-amd                 Prozessor (→ Microcode)
+  gpu-intel, gpu-amd, gpu-nvidia     Grafik (→ Treiber, Video-Beschleunigung, Hyprland-Umgebung)
+  akku                               mindestens ein Akku (Laptop)
+  akku-ladegrenze                    Akku mit einstellbarer Ladegrenze (ThinkPad u. a. → system/tmpfiles)
+  bildschirm-intern                  eingebauter Bildschirm (eDP/LVDS/DSI)
+  helligkeit                         regelbare Hintergrundbeleuchtung (/sys/class/backlight)
+  thinkpad                           Lenovo ThinkPad
+
+Von Hand ändern (z. B. Grafikkarte, die hwprofil nicht erkennt): ~/.config/hwprofil/merkmale,
+eine Zeile pro Merkmal, „+merkmal“ setzt, „-merkmal“ entfernt, # leitet Kommentare ein.
+
+Exit-Code: 0 = in Ordnung, 1 = „hat“ trifft nicht zu, 2 = Aufruf falsch.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+# Nur für Tests: Wurzel für /sys und /proc (wie INSTALL_SYSROOT bei install.sh)
+ROOT = os.environ.get("HWPROFIL_ROOT", "")
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "hwprofil/merkmale"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "hwprofil/profil.json"
+
+MERKMALE = ("cpu-intel", "cpu-amd", "gpu-intel", "gpu-amd", "gpu-nvidia", "akku", "akku-ladegrenze",
+            "bildschirm-intern", "helligkeit", "thinkpad")
+PCI_VENDORS = {"0x8086": "intel", "0x1002": "amd", "0x1022": "amd", "0x10de": "nvidia"}
+CPU_VENDORS = {"GenuineIntel": "intel", "AuthenticAMD": "amd"}
+INTERNAL_CONNECTORS = ("eDP", "LVDS", "DSI")
+# Firmware-Schnittstellen nur nehmen, wenn es nichts Besseres gibt (die echte steuert meist der Grafiktreiber)
+BACKLIGHT_LAST = ("acpi_video", "acpi_video0", "acpi_video1")
+
+
+def _find_dotfiles() -> Path:
+    """Repo, aus dem hwprofil verlinkt ist (stow-Symlink auflösen); sonst der dokumentierte Standardpfad."""
+    if os.environ.get("DOTFILES_REPO"):
+        return Path(os.environ["DOTFILES_REPO"])
+    repo = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/hwprofil
+    return repo if (repo / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+
+
+def p(path: str) -> Path:
+    return Path(ROOT + path)
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def read_list(path: Path) -> list[str]:
+    """Einträge einer Liste (eine pro Zeile; Leerzeilen und #-Kommentare zählen nicht)."""
+    out = []
+    for line in read(path).splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+# ── Erkennung ──────────────────────────────────────────────────────────────
+def cpu() -> dict:
+    vendor = model = ""
+    for line in read(p("/proc/cpuinfo")).splitlines():
+        key, _, val = line.partition(":")
+        key, val = key.strip(), val.strip()
+        if key == "vendor_id" and not vendor:
+            vendor = val
+        elif key == "model name" and not model:
+            model = val
+    return {"hersteller": CPU_VENDORS.get(vendor, vendor.lower() or "?"), "modell": model}
+
+
+def gpus() -> list[dict]:
+    """Grafik-Geräte (PCI-Klasse 0x03xxxx), die eingebaute zuerst (Boot-VGA)."""
+    out = []
+    base = p("/sys/bus/pci/devices")
+    for dev in sorted(base.iterdir()) if base.is_dir() else []:
+        if not read(dev / "class").startswith("0x03"):
+            continue
+        vendor = read(dev / "vendor")
+        driver = (dev / "driver")
+        out.append({"pci": dev.name, "hersteller": PCI_VENDORS.get(vendor, vendor or "?"),
+                    "geraet": read(dev / "device"),
+                    "treiber": os.path.basename(os.readlink(driver)) if driver.is_symlink() else "",
+                    "boot": read(dev / "boot_vga") == "1"})
+    return sorted(out, key=lambda g: not g["boot"])
+
+
+def batteries() -> list[dict]:
+    """Akkus des Rechners (keine Mäuse/Kopfhörer: die haben scope=Device)."""
+    out = []
+    base = p("/sys/class/power_supply")
+    for d in sorted(base.iterdir()) if base.is_dir() else []:
+        if read(d / "type") != "Battery" or read(d / "scope") == "Device":
+            continue
+        out.append({"name": d.name, "modell": read(d / "model_name"),
+                    "ladegrenze": (d / "charge_control_end_threshold").exists()})
+    return out
+
+
+def backlight() -> str:
+    base = p("/sys/class/backlight")
+    names = sorted(d.name for d in base.iterdir()) if base.is_dir() else []
+    names.sort(key=lambda n: n in BACKLIGHT_LAST)
+    return names[0] if names else ""
+
+
+def internal_display() -> str:
+    """Name des eingebauten Bildschirms, wie Hyprland ihn nennt (z. B. eDP-1); leer, wenn keiner da ist."""
+    base = p("/sys/class/drm")
+    for d in sorted(base.iterdir()) if base.is_dir() else []:
+        card, _, conn = d.name.partition("-")       # card1-eDP-1 → eDP-1
+        if card.startswith("card") and conn.split("-")[0] in INTERNAL_CONNECTORS:
+            return conn
+    return ""
+
+
+def dmi() -> dict:
+    d = p("/sys/class/dmi/id")
+    return {"hersteller": read(d / "sys_vendor"), "produkt": read(d / "product_name"),
+            "version": read(d / "product_version")}
+
+
+def overrides(path: Path = None) -> tuple[set[str], set[str], list[str]]:
+    """(+gesetzt, -entfernt, Fehler) aus ~/.config/hwprofil/merkmale."""
+    plus, minus, bad = set(), set(), []
+    for entry in read_list(path or CONFIG):
+        sign, name = entry[0], entry[1:].strip()
+        if sign not in "+-" or name not in MERKMALE:
+            bad.append(entry)
+        else:
+            (plus if sign == "+" else minus).add(name)
+    return plus, minus, bad
+
+
+def detect() -> dict:
+    c, g, b, m = cpu(), gpus(), batteries(), dmi()
+    light, display = backlight(), internal_display()
+    found = set()
+    if c["hersteller"] in ("intel", "amd"):
+        found.add(f"cpu-{c['hersteller']}")
+    found |= {f"gpu-{x['hersteller']}" for x in g if x["hersteller"] in ("intel", "amd", "nvidia")}
+    if b:
+        found.add("akku")
+    if any(x["ladegrenze"] for x in b):
+        found.add("akku-ladegrenze")
+    if display:
+        found.add("bildschirm-intern")
+    if light:
+        found.add("helligkeit")
+    if "thinkpad" in f"{m['version']} {m['produkt']}".lower():
+        found.add("thinkpad")
+    plus, minus, bad = overrides()
+    merkmale = (found | plus) - minus
+    modell = " ".join(x for x in (m["hersteller"], m["version"] or m["produkt"]) if x) or "?"
+    return {
+        "modell": modell, "cpu": c, "gpus": g, "akkus": b, "helligkeit": light, "bildschirm_intern": display,
+        # Merkmale in fester Reihenfolge, damit Ausgaben vergleichbar bleiben
+        "merkmale": [x for x in MERKMALE if x in merkmale],
+        "erkannt": [x for x in MERKMALE if x in found],
+        "von_hand": {"plus": sorted(plus - found), "minus": sorted(minus & found), "unbekannt": bad},
+    }
+
+
+# ── Pakete ─────────────────────────────────────────────────────────────────
+def hw_lists(repo: Path) -> dict[str, list[str]]:
+    """{merkmal: Pakete} aus packages/hw/<merkmal>.txt."""
+    d = repo / "packages/hw"
+    return {f.stem: read_list(f) for f in sorted(d.glob("*.txt"))} if d.is_dir() else {}
+
+
+def packages_for(merkmale: list[str], lists: dict[str, list[str]]) -> list[str]:
+    out: list[str] = []
+    for m in merkmale:
+        out += [x for x in lists.get(m, []) if x not in out]
+    return out
+
+
+# ── Ausgabe ────────────────────────────────────────────────────────────────
+def show(prof: dict) -> None:
+    print(f"Rechner:     {prof['modell']}")
+    print(f"Prozessor:   {prof['cpu']['modell'] or prof['cpu']['hersteller']}")
+    for g in prof["gpus"] or [{"hersteller": "keine erkannt", "pci": "", "treiber": "", "boot": False}]:
+        extra = ", ".join(x for x in (g["pci"], f"Treiber {g['treiber']}" if g["treiber"] else "",
+                                      "Haupt-GPU" if g["boot"] and len(prof["gpus"]) > 1 else "") if x)
+        print(f"Grafik:      {g['hersteller']}" + (f" ({extra})" if extra else ""))
+    for b in prof["akkus"]:
+        print(f"Akku:        {b['name']}" + (f" {b['modell']}" if b["modell"] else "")
+              + (" – Ladegrenze einstellbar" if b["ladegrenze"] else ""))
+    if prof["bildschirm_intern"]:
+        print(f"Bildschirm:  {prof['bildschirm_intern']} (eingebaut)")
+    if prof["helligkeit"]:
+        print(f"Helligkeit:  /sys/class/backlight/{prof['helligkeit']}")
+    print(f"Merkmale:    {' '.join(prof['merkmale']) or '–'}")
+    hand = prof["von_hand"]
+    if hand["plus"] or hand["minus"]:
+        print(f"  von Hand ({CONFIG}): " + " ".join([f"+{x}" for x in hand["plus"]] + [f"-{x}" for x in hand["minus"]]))
+    if hand["unbekannt"]:
+        print(f"  ⚠ unbekannt in {CONFIG}: {', '.join(hand['unbekannt'])} (bekannt: {', '.join(MERKMALE)})")
+
+
+def save(prof: dict, path: Path = None) -> Path:
+    path = path or STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prof, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def main(argv: list[str]) -> int:
+    args = [a for a in argv if a != "--json"]
+    as_json = "--json" in argv
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__.strip())
+        return 0
+    cmd = args[0] if args else "zeige"
+    prof = detect()
+    if cmd == "zeige" and len(args) <= 1:
+        if as_json:
+            print(json.dumps(prof, ensure_ascii=False, indent=1))
+        else:
+            show(prof)
+        return 0
+    if cmd == "merkmale" and len(args) == 1:
+        print("\n".join(prof["merkmale"]))
+        return 0
+    if cmd == "hat" and len(args) == 2:
+        if args[1] not in MERKMALE:
+            print(f"hwprofil: unbekanntes Merkmal „{args[1]}“ (bekannt: {', '.join(MERKMALE)})", file=sys.stderr)
+            return 2
+        return 0 if args[1] in prof["merkmale"] else 1
+    if cmd == "pakete" and len(args) == 1:
+        pkgs = packages_for(prof["merkmale"], hw_lists(_find_dotfiles()))
+        if as_json:
+            print(json.dumps(pkgs))
+        elif pkgs:
+            print("\n".join(pkgs))
+        return 0
+    if cmd == "speichern" and len(args) == 1:
+        print(save(prof))
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

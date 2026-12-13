@@ -53,13 +53,11 @@ hyprpicker
 hyprsunset
 hyprutils
 imagemagick
-intel-media-driver
 jdk21-openjdk
 jq
 jupyterlab
 lazygit
 less
-lib32-vulkan-intel
 libnotify
 libpulse
 libsecret
@@ -128,7 +126,6 @@ unzip
 upower
 virtualbox
 virtualbox-host-dkms
-vulkan-intel
 vulkan-tools
 vulkan-validation-layers
 wf-recorder

@@ -140,6 +140,17 @@ if (( PACKAGES )); then
     fi
     log "Pakete aus offiziellen Repos ($(grep -cv '^\s*\(#\|$\)' packages/pkglist.txt) Einträge, nur fehlende)"
     run sudo pacman -S --needed --noconfirm - < packages/pkglist.txt
+    # Treiber/Microcode passend zur Hardware (packages/hw/<merkmal>.txt, Merkmale von hwprofil)
+    if command -v python3 >/dev/null; then
+        mapfile -t merkmale < <(python3 bin/.local/bin/hwprofil merkmale)
+        mapfile -t hwpkgs < <(python3 bin/.local/bin/hwprofil pakete)
+        log "Pakete für diese Hardware (${merkmale[*]:-keine Merkmale erkannt})"
+        if (( ${#hwpkgs[@]} )); then run sudo pacman -S --needed --noconfirm "${hwpkgs[@]}"
+        else note "keine"; fi
+    else   # nur im Probelauf auf frischem Arch: python kommt erst mit pkglist.txt
+        log "Pakete für diese Hardware"
+        note "[probe] python3 fehlt noch (kommt mit pkglist.txt) – danach: hwprofil pakete"
+    fi
     if ! command -v yay >/dev/null; then
         log "yay bootstrappen"
         if (( DRY )); then note "[probe] yay-bin aus dem AUR bauen (makepkg -si)"

@@ -1,0 +1,4 @@
+# Intel-Grafik: Video-Beschleunigung (VA-API iHD, Broadwell und neuer) und Vulkan (auch 32 Bit für Steam)
+intel-media-driver
+vulkan-intel
+lib32-vulkan-intel

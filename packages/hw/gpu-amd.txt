@@ -1,0 +1,3 @@
+# AMD-Grafik: Vulkan (RADV, auch 32 Bit für Steam); VA-API steckt in mesa
+vulkan-radeon
+lib32-vulkan-radeon
