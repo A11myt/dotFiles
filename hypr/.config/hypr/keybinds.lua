@@ -2,6 +2,9 @@ local mainMod     = "SUPER"
 local terminal    = "alacritty"
 local fileManager = "nautilus"
 local menu        = "qs ipc call launcher apps"          -- Launcher (Quickshell)
+-- Helligkeitsregler aus hwprofil: ohne -d nähme brightnessctl den ersten, auf AMD oft das wirkungslose acpi_video0
+local backlight   = require("hw").helligkeit
+local brightness  = "brightnessctl -q" .. (backlight ~= "" and (" -d " .. backlight) or "")
 
 -- ── Fenster ──
 hl.bind(mainMod .. " + C", hl.dsp.window.close())   -- Fenster schließen
@@ -78,8 +81,8 @@ hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),      { locked = true, repeating = true })   -- leiser
 hl.bind("XF86AudioMute",        hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),     { locked = true, repeating = true })   -- stumm
 hl.bind("XF86AudioMicMute",     hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"),   { locked = true, repeating = true })   -- Mikrofon stumm
-hl.bind("XF86MonBrightnessUp",  hl.dsp.exec_cmd("brightnessctl -q set +5% && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- heller
-hl.bind("XF86MonBrightnessDown",hl.dsp.exec_cmd("brightnessctl -q set 5%- && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- dunkler
+hl.bind("XF86MonBrightnessUp",  hl.dsp.exec_cmd(brightness .. " set +5% && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- heller
+hl.bind("XF86MonBrightnessDown",hl.dsp.exec_cmd(brightness .. " set 5%- && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- dunkler
 
 -- ── Medien ──
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = true })   -- nächster Titel

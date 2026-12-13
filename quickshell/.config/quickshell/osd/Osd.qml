@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import Quickshell.Bluetooth
 import Quickshell.Services.Pipewire
 import qs
+import qs.services
 
 // Bildschirmanzeige unten mittig:
 // - Lautstärke und Mikrofon (PipeWire, automatisch), Helligkeit (`qs ipc call osd brightness`)
@@ -92,11 +93,13 @@ PanelWindow {
     }
 
     // ── Helligkeit ──
-    FileView { id: bri; path: "/sys/class/backlight/intel_backlight/brightness"; blockLoading: true }
-    FileView { id: briMax; path: "/sys/class/backlight/intel_backlight/max_brightness"; blockLoading: true }
+    // Gerät aus hwprofil (intel_backlight, amdgpu_bl1 …); ohne Regler (Desktop) kein OSD
+    FileView { id: bri; path: Hardware.backlightDir ? Hardware.backlightDir + "/brightness" : ""; blockLoading: true; printErrors: false }
+    FileView { id: briMax; path: Hardware.backlightDir ? Hardware.backlightDir + "/max_brightness" : ""; blockLoading: true; printErrors: false }
     IpcHandler {
         target: "osd"
         function brightness(): void {
+            if (!Hardware.backlight) return
             bri.reload()
             const v = Number(bri.text()) / Math.max(1, Number(briMax.text()))
             win.show(v > 0.66 ? "󰃠" : v > 0.33 ? "󰃟" : "󰃞", v, false)
