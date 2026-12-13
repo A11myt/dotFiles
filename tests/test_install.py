@@ -17,7 +17,7 @@ import _env
 
 FAKES = _env.ROOT / "tests/fakes"
 TOOLS = ["bash", "env", "realpath", "dirname", "find", "sort", "grep", "xargs", "cat", "date", "mkdir", "mv", "cmp",
-         "install", "rm", "mktemp", "python3", "basename", "head", "tr", "readlink"]
+         "install", "rm", "mktemp", "python3", "basename", "head", "tr", "readlink", "sed", "comm"]
 
 
 class InstallBase(unittest.TestCase):
@@ -358,6 +358,25 @@ class InstallTest(InstallBase):
         self.assertTrue(any(c.startswith("pacman -S --needed --noconfirm -") for c in self.log("sudo")))
         self.assertEqual(self.log("yay"), ["-S --needed --noconfirm -"])
         self.assertTrue(self.log("flatpak")[0].startswith("install -y flathub"))
+
+    def test_pakete_schalten_fehlende_repos_vorher_ein(self):
+        # frisches archinstall: multilib aus – steam/lib32-* aus pkglist.txt gäbe es sonst nicht (archprobe pakete)
+        conf = self.root / "etc/pacman.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text("[options]\nArchitecture = auto\n\n[core]\nInclude = x\n\n[extra]\nInclude = x\n"
+                        "\n#[multilib]\n#Include = x\n")
+        out = self.ok("--packages")
+        self.assertIn("fehlende Repos: multilib", out)
+        self.assertEqual(conf.read_text(), (self.repo / "system/pacman/pacman.conf").read_text())
+        sudo = self.log("sudo")
+        i_sy = sudo.index("pacman -Sy")
+        i_s = next(i for i, c in enumerate(sudo) if c.startswith("pacman -S --needed"))
+        self.assertLess(i_sy, i_s)
+        # zweiter Lauf: Repos stimmen, pacman.conf bleibt unangetastet
+        (self.home / "sudo.log").unlink()
+        out = self.ok("--packages")
+        self.assertNotIn("fehlende Repos", out)
+        self.assertNotIn("pacman -Sy", self.log("sudo"))
 
 
 if __name__ == "__main__":

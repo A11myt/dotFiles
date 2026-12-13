@@ -1,0 +1,103 @@
+"""Auswertung der Arch-Probe (tests/archprobe.py) ohne Netz und Container: pacman-Ausgaben, Konflikte, AUR.
+
+Der echte Lauf gegen ein Arch-Rootfs (Download ~130 MB) läuft nur mit ARCHPROBE=1 bzw. `./check.sh --arch`.
+"""
+import os
+import unittest
+
+import _env
+import archprobe as ap
+
+SI = """Repository      : extra
+Name            : pipewire-pulse
+Version         : 1:1.4.0-1
+Provides        : pulse-native-provider
+Conflicts With  : pulseaudio
+Replaces        : None
+
+Name            : pulseaudio
+Version         : 17.0-3
+Provides        : pulse-native-provider
+Conflicts With  : None
+
+Name            : mkinitcpio
+Version         : 40-1
+Provides        : initramfs
+Conflicts With  : mdadm<4.3-2  systemd<255
+                  extra-alt
+
+Name            : mdadm
+Version         : 4.3-2
+Provides        : None
+Conflicts With  : None
+
+Name            : iptables
+Version         : 1:1.8.11-2
+Provides        : iptables-nft
+Conflicts With  : iptables-nft
+"""
+
+
+def fake_vercmp(pairs):
+    # nur die Fälle aus SI: 4.3-2 gegen 4.3-2 → gleich
+    return [0 if a == b else (-1 if a < b else 1) for a, b in pairs]
+
+
+class ArchprobeAuswertung(unittest.TestCase):
+    def test_fehlende_namen_und_sonstige_fehler(self):
+        out = ("error: failed to reopen stdin for reading: (No such device or address)\n"
+               "error: target not found: steam\nerror: target not found: lib32-vulkan-intel\n"
+               "error: failed to prepare transaction (could not satisfy dependencies)\n"
+               "error: database 'multilib' is not valid\n")
+        r = ap.parse_pacman_errors(out)
+        self.assertEqual(r["fehlt"], ["steam", "lib32-vulkan-intel"])
+        self.assertEqual(r["sonst"], ["database 'multilib' is not valid"])
+
+    def test_konflikte_auch_ueber_provides_und_mit_version(self):
+        pkgs = ap.parse_si(SI)
+        self.assertEqual(pkgs["mkinitcpio"]["conflicts"],
+                         [("mdadm", "<", "4.3-2"), ("systemd", "<", "255"), ("extra-alt", None, None)])
+        c = ap.find_conflicts(pkgs, vercmp=fake_vercmp)
+        # pipewire-pulse schließt pulseaudio aus; mdadm 4.3-2 ist nicht < 4.3-2; iptables ↔ sich selbst zählt nicht
+        self.assertEqual(c, ["pipewire-pulse ↔ pulseaudio"])
+        pkgs["mdadm"]["version"] = "4.2-1"
+        self.assertIn("mdadm ↔ mkinitcpio", ap.find_conflicts(pkgs, vercmp=fake_vercmp))
+
+    def test_aur(self):
+        info = {"a": {"Name": "a", "Maintainer": "x", "OutOfDate": None},
+                "b": {"Name": "b", "Maintainer": None, "OutOfDate": 1700000000},
+                "yay": {"Name": "yay", "Maintainer": "x"}}
+        r = ap.check_aur(["a", "b", "weg", "yay"], info, in_repos={"a", "yay"})
+        self.assertEqual(r["fehlt"], ["weg"])
+        self.assertEqual(r["verwaist"], ["b"])
+        self.assertEqual(r["veraltet"], ["b"])
+        self.assertEqual(r["in_repos"], ["a"])   # yay selbst ist die Ausnahme (bootstrappt install.sh)
+        self.assertFalse(r["ok"])
+
+    def test_pacman_conf_fuer_container(self):
+        conf = (_env.ROOT / "system/pacman/pacman.conf").read_text()
+        out = ap.pacman_conf_for_probe(conf)
+        self.assertNotRegex(out, r"(?m)^DownloadUser")
+        self.assertIn("[options]\nDisableSandboxFilesystem\nDisableSandboxSyscalls\n", out)
+        self.assertRegex(out, r"(?m)^\[multilib\]$")   # Repos bleiben wie auf dem Rechner
+
+    def test_paketlisten_lesen(self):
+        names = ap.listed(_env.ROOT / "packages/pkglist.txt")
+        self.assertIn("base", names)
+        self.assertFalse([n for n in names if " " in n or n.startswith("#")])
+
+    def test_pruefsumme_aus_liste(self):
+        sums = "abc  archlinux-x86_64.iso\nDEF  archlinux-bootstrap-x86_64.tar.zst\n"
+        self.assertEqual(ap.expected_sha(sums), "def")
+        with self.assertRaises(ap.ProbeUnmoeglich):
+            ap.expected_sha("abc  andere.iso\n")
+
+
+@unittest.skipUnless(os.environ.get("ARCHPROBE") == "1", "echter Arch-Lauf nur mit ARCHPROBE=1 (./check.sh --arch)")
+class ArchprobeEcht(unittest.TestCase):
+    def test_pakete(self):
+        self.assertEqual(ap.main(["pakete"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
