@@ -7,6 +7,9 @@
   dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
                        SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
+  dotdoctor --aktionen  offene Befunde mit hinterlegter Aktion (Befehl, der sie behebt); --json fürs Dashboard
+  dotdoctor --beheben <aktion>  Aktion ausführen (z. B. backup-run, dotdrift:pakete); Aktionen mit Rückfrage/sudo
+                       öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --hardware  nur den Abschnitt Hardware (hwprofil: Treiber/Microcode aus packages/hw/ installiert, Grafik
                        ohne Treiber, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert)
@@ -65,15 +68,133 @@ RESULTS: list[dict] = []
 SECTION = ""
 
 
+# ── Aktionen: welcher Befehl behebt welchen Befund? ─────────────────────────
+# art "sicher": läuft ohne Rückfrage und ohne sudo, darf beliebig oft laufen (Knopf im Dashboard führt sie direkt aus);
+# art "terminal": fragt nach, braucht sudo oder zeigt erst etwas an → läuft im Terminal.
+# "{arg}" im Befehl wird durch das Argument ersetzt (id:arg), das zu "arg" (Regex) passen muss.
+AKTIONEN: dict[str, dict] = {
+    "backup-run":      {"titel": "Jetzt sichern", "cmd": ["backup", "run"], "art": "sicher"},
+    "backup-verify":   {"titel": "Backup probeweise wiederherstellen", "cmd": ["backup", "verify"], "art": "sicher"},
+    "backup-timer":    {"titel": "Backup-Timer einschalten", "art": "sicher",
+                        "cmd": ["systemctl", "--user", "enable", "--now", "backup.timer", "backup-verify.timer"]},
+    "sysupdate":       {"titel": "Systemupdate", "cmd": ["sysupdate"], "art": "terminal"},
+    "sysupdate-check": {"titel": "Was spricht gegen ein Update?", "cmd": ["sysupdate", "--check"], "art": "terminal"},
+    "pacnew":          {"titel": ".pacnew-Dateien abgleichen", "cmd": ["sysupdate", "pacnew"], "art": "terminal"},
+    "rechte":          {"titel": "Rechte schließen", "cmd": ["dotdoctor", "--rechte"], "art": "sicher"},
+    "qs-restart":      {"titel": "Oberfläche neu starten", "cmd": ["qs-restart"], "art": "sicher"},
+    "qs-check":        {"titel": "QML im Repo prüfen", "cmd": ["qs-check"], "art": "terminal"},
+    "wallthemes-build": {"titel": "Farb-Cache rendern", "cmd": ["wallthemes", "build"], "art": "sicher"},
+    "wallthemes-clean": {"titel": "Verwaiste Farb-Caches löschen", "cmd": ["wallthemes", "clean"], "art": "sicher"},
+    "install":         {"titel": "Dotfiles neu verlinken (Probelauf zuerst)", "art": "terminal",
+                        "cmd": ["bash", "-c", '"$1" --dry-run && read -rp "Jetzt installieren? [j/N] " a '
+                                '&& [ "$a" = j ] && "$1"', "install", "@REPO@/install.sh"]},
+    "install-system":  {"titel": "Pakete und Systemdateien installieren", "art": "terminal",
+                        "cmd": ["@REPO@/install.sh", "--packages", "--system"]},
+    "git-hook":        {"titel": "Secret-Check einschalten", "art": "sicher",
+                        "cmd": ["git", "-C", "@REPO@", "config", "core.hooksPath", "hooks"]},
+    "dotdrift":        {"titel": "Abweichungen ansehen", "cmd": ["dotdrift", "{arg}"], "art": "terminal",
+                        "arg": r"pakete|etc|dienste|home"},
+    "abnahme":         {"titel": "Abnahme durchgehen", "cmd": ["abnahme", "lauf"], "art": "terminal"},
+    "bootstrap":       {"titel": "Neuaufbau fortsetzen", "cmd": ["@REPO@/bootstrap.sh"], "art": "terminal"},
+    "fern-einrichten": {"titel": "Fernmeldung einrichten", "cmd": ["fernmeldung", "einrichten"], "art": "terminal"},
+    "fern-nachsenden": {"titel": "Meldungen nachsenden", "cmd": ["fernmeldung", "nachsenden"], "art": "sicher"},
+    "fern-test":       {"titel": "Testmeldung senden", "cmd": ["fernmeldung", "test"], "art": "sicher"},
+    "hwprofil":        {"titel": "Hardware-Profil speichern", "cmd": ["hwprofil", "speichern"], "art": "sicher"},
+    "hypridle":        {"titel": "Automatische Sperre starten", "cmd": ["hyprctl", "dispatch", "exec", "hypridle"],
+                        "art": "sicher"},
+    "dienst-neustart": {"titel": "Dienst neu starten", "art": "sicher", "arg": r"[\w@.:-]+\.(service|timer)",
+                        "cmd": ["systemctl", "--user", "restart", "{arg}"]},
+}
+
+# (Abschnitt, Regex auf die Meldung, Aktion) – die erste passende Regel gewinnt; benannte Gruppe "arg" → Argument.
+# tests/test_aktionen.py prüft, dass jede Regel zu einer echten Meldung aus diesem Skript passt.
+REGELN: list[tuple[str, str, str]] = [
+    ("Matugen / Theming", r"kein wallthemes-Cache|Ausgaben weichen vom aktuellen Wallpaper ab", "wallthemes-build"),
+    ("Matugen / Theming", r"Caches ohne Bild", "wallthemes-clean"),
+    ("Hyprland", r"Quickshell läuft nicht", "qs-restart"),
+    ("Hyprland", r"Quickshell meldet \d+ Fehler", "qs-check"),
+    ("Hyprland", r"themes/matugen\.lua fehlt", "wallthemes-build"),
+    ("Dotfiles", r"stow meldet Konflikte|kaputte Symlinks", "install"),
+    ("System", r"\.pacnew-Dateien abgleichen", "pacnew"),
+    ("Backup", r"letztes Backup vor|noch nie erfolgreich", "backup-run"),
+    ("Backup", r"backup verify|Backup-Prüfung vor .* fehlgeschlagen|letzte Backup-Prüfung vor", "backup-verify"),
+    ("Backup", r"Timer nicht aktiv", "backup-timer"),
+    ("Systemupdate", r"letztes Systemupdate vor|kein Systemupdate in pacman\.log", "sysupdate"),
+    ("Systemupdate", r"sysupdate-Lauf .*fehlgeschlagen|trotz Blocker", "sysupdate-check"),
+    ("Sicherheit", r"für andere zugänglich", "rechte"),
+    ("Sicherheit", r"Secret-Check vor Commits nicht aktiv", "git-hook"),
+    ("Sicherheit", r"hypridle läuft nicht", "hypridle"),
+    ("Sicherheit", r"mit bekannter Sicherheitslücke, Update verfügbar", "sysupdate"),
+    ("Neuaufbau", r"bootstrap\.sh nicht fertig", "bootstrap"),
+    ("Neuaufbau", r"Fernmeldung noch nicht eingerichtet", "fern-einrichten"),
+    ("Neuaufbau", r"noch kein Backup von diesem Rechner", "backup-run"),
+    ("Neuaufbau", r"noch nicht geprüft → nach backup run", "backup-verify"),
+    ("Abweichungen Rechner ↔ Repo", r"→ dotdrift (?P<arg>\w+)$", "dotdrift"),
+    ("Abnahme", r"^Abnahme", "abnahme"),
+    ("Hardware", r"kein gespeichertes Hardware-Profil", "hwprofil"),
+    ("Hardware", r"Hardware hat sich .* geändert|Pakete für diese Hardware fehlen", "install-system"),
+    ("Fernmeldung", r"nicht eingerichtet", "fern-einrichten"),
+    ("Fernmeldung", r"hängen seit .* in der Warteschlange", "fern-nachsenden"),
+    ("Fernmeldung", r"letzte Meldung abgelehnt", "fern-test"),
+    ("System", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
+    ("Dienste", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
+]
+
+
+def _resolve(word: str) -> str:
+    """Befehlsteil ausführbar machen: @REPO@ → Repo-Pfad, eigene Werkzeuge aus ~/.local/bin auch ohne PATH."""
+    word = word.replace("@REPO@", str(DOTFILES))
+    own = HOME / ".local/bin" / word
+    return str(own) if "/" not in word and own.exists() and not shutil.which(word) else word
+
+
+def aktion(aid: str) -> dict | None:
+    """Aktion "id" oder "id:arg" → {id, titel, art, befehl (Liste), text} oder None (unbekannt/Argument ungültig)."""
+    name, _, arg = aid.partition(":")
+    a = AKTIONEN.get(name)
+    if a is None or bool(arg) != ("arg" in a) or (arg and not re.fullmatch(a["arg"], arg)):
+        return None
+    cmd = [w.replace("{arg}", arg) for w in a["cmd"]]
+    text = " ".join(shlex.quote(w.replace("@REPO@", str(DOTFILES))) for w in cmd)
+    if name == "install":
+        text = f"{DOTFILES}/install.sh --dry-run, dann {DOTFILES}/install.sh"
+    return {"id": aid, "titel": a["titel"], "art": a["art"], "befehl": [_resolve(w) for w in cmd], "text": text}
+
+
+def aktion_fuer(section_name: str, msg: str, detail: str = "") -> str | None:
+    """Passende Aktion zu einem Befund (Abschnitt + Meldung), z. B. "backup-run" oder "dotdrift:pakete"."""
+    for sec, pattern, aid in REGELN:
+        if sec != section_name:
+            continue
+        m = re.search(pattern, msg)
+        if not m:
+            continue
+        arg = m.groupdict().get("arg")
+        if aid == "dienst-neustart":          # nur ein einzelner fehlgeschlagener Benutzer-Dienst ist eindeutig
+            lines = detail.strip().splitlines()
+            if len(lines) != 1 or not lines[0].endswith("(Benutzer)"):
+                return None
+            arg = lines[0].split()[0]
+        full = f"{aid}:{arg}" if arg else aid
+        return full if aktion(full) else None
+    return None
+
+
 def report(state: str, msg: str, detail: str = "") -> None:
     global failures
     failures += state == "fail"
-    RESULTS.append({"section": SECTION, "state": state, "msg": msg, "detail": detail.strip().splitlines()[:8]})
+    r = {"section": SECTION, "state": state, "msg": msg, "detail": detail.strip().splitlines()[:8]}
+    aid = aktion_fuer(SECTION, msg, detail) if state != "ok" else None
+    if aid:
+        r["aktion"] = {k: v for k, v in aktion(aid).items() if k != "befehl"}
+    RESULTS.append(r)
     if JSON:
         return
     print(f"  {C[state]} {msg}")
     for line in detail.strip().splitlines()[:8]:
         print(f"      {line}")
+    if aid:
+        print(f"      \033[2m↳ beheben: dotdoctor --beheben {aid}\033[0m")
 
 
 def section(name: str) -> None:
@@ -561,7 +682,7 @@ def check_failed_units() -> None:
         if r.returncode:
             unreachable.append("user" if scope else "system")
         else:
-            failed += [l for l in r.stdout.splitlines() if l.strip()]
+            failed += [l + (" (Benutzer)" if scope else "") for l in r.stdout.splitlines() if l.strip()]
     if failed:
         report("warn", "fehlgeschlagene Dienste", "\n".join(failed))
     elif not unreachable:
@@ -1573,7 +1694,116 @@ def weekly_report() -> int:
     return 0
 
 
+AKTIONEN_LOG = HOME / ".local/state/dotdoctor/aktionen.jsonl"
+
+
+def _log_aktion(aid: str, rc: int | None, how: str) -> None:
+    """Jede ausgeführte Aktion merken (Dashboard zeigt den letzten Lauf, Wache erkennt Dauerschleifen)."""
+    try:
+        AKTIONEN_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with AKTIONEN_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": int(time.time()), "id": aid, "rc": rc, "wie": how}) + "\n")
+    except OSError:
+        pass
+
+
+def terminal_cmd(a: dict) -> list[str]:
+    """Befehl in einem neuen Terminal, das nach dem Ende offen bleibt (Ergebnis lesen, sudo-Passwort eingeben)."""
+    term = os.environ.get("TERMINAL") or "alacritty"
+    script = (f"printf '\\033[1m%s\\033[0m\\n\\n' {shlex.quote(a['titel'] + ': ' + a['text'])}; "
+              f"{shlex.join(a['befehl'])}; rc=$?; echo; read -rp \"Fertig (Exit $rc) – Enter schließt \" _")
+    return [term, "-e", "bash", "-c", script]
+
+
+def run_aktion(aid: str, popen=subprocess.Popen, run=subprocess.run, tty: bool | None = None) -> int:
+    """Aktion ausführen. Terminal-Aktionen ohne eigenes Terminal (Dashboard, Benachrichtigung) öffnen eins."""
+    a = aktion(aid)
+    if a is None:
+        print(f"dotdoctor: unbekannte Aktion „{aid}“ (dotdoctor --aktionen zeigt die möglichen)", file=sys.stderr)
+        return 2
+    tty = sys.stdin.isatty() if tty is None else tty
+    if a["art"] == "terminal" and not tty:
+        try:
+            popen(terminal_cmd(a), start_new_session=True, stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            print(f"dotdoctor: kein Terminal ({e}) – von Hand: {a['text']}", file=sys.stderr)
+            _log_aktion(aid, 127, "terminal")
+            return 1
+        _log_aktion(aid, None, "terminal")
+        return 0
+    if tty:
+        print(f"\033[1m{a['titel']}\033[0m: {a['text']}")
+    try:
+        rc = run(a["befehl"]).returncode
+    except OSError as e:
+        print(f"dotdoctor: {a['text']}: {e}", file=sys.stderr)
+        rc = 127
+    _log_aktion(aid, rc, "direkt")
+    return rc
+
+
+def offene_aktionen(results: list[dict]) -> list[dict]:
+    """Befunde mit Aktion, jede Aktion nur einmal (erster Befund gewinnt), ✗ vor ⚠."""
+    seen, out = set(), []
+    for r in sorted((r for r in results if r.get("aktion")), key=lambda r: r["state"] != "fail"):
+        if r["aktion"]["id"] not in seen:
+            seen.add(r["aktion"]["id"])
+            out.append(r)
+    return out
+
+
+def _quiet_run_all() -> list[dict]:
+    global JSON
+    JSON, before = True, JSON
+    try:
+        run_all(False)
+    finally:
+        JSON = before
+    return RESULTS
+
+
+def cmd_aktionen() -> int:
+    offen = offene_aktionen(_quiet_run_all())
+    if JSON:
+        print(json.dumps({"time": int(time.time()), "aktionen": offen}, ensure_ascii=False))
+        return 0
+    if not offen:
+        print("Nichts zu beheben – keine Befunde mit hinterlegter Aktion.")
+        return 0
+    for r in offen:
+        a = r["aktion"]
+        print(f"{C[r['state']]} {r['section']}: {r['msg']}")
+        print(f"    {a['titel']} ({'läuft direkt' if a['art'] == 'sicher' else 'im Terminal'}): {a['text']}")
+        print(f"    \033[2mdotdoctor --beheben {a['id']}\033[0m")
+    n = sum(r["aktion"]["art"] == "sicher" for r in offen)
+    if n:
+        print(f"\nAlle {n} ohne Rückfrage auf einmal: dotdoctor --beheben sicher")
+    return 0
+
+
+def cmd_beheben(arg: str | None) -> int:
+    if not arg:
+        print("Aufruf: dotdoctor --beheben <aktion>|sicher   (dotdoctor --aktionen zeigt, was ansteht)", file=sys.stderr)
+        return 2
+    if arg != "sicher":
+        return run_aktion(arg)
+    todo = [r["aktion"]["id"] for r in offene_aktionen(_quiet_run_all()) if r["aktion"]["art"] == "sicher"]
+    if not todo:
+        print("Keine Aktion ohne Rückfrage offen.")
+        return 0
+    bad = [aid for aid in todo if run_aktion(aid) != 0]
+    print(f"\n{len(todo) - len(bad)} von {len(todo)} Aktionen erfolgreich" + (f", fehlgeschlagen: {', '.join(bad)}"
+                                                                              if bad else ""))
+    return 1 if bad else 0
+
+
 def main() -> int:
+    if "--beheben" in sys.argv:
+        i = sys.argv.index("--beheben")
+        return cmd_beheben(sys.argv[i + 1] if i + 1 < len(sys.argv) else None)
+    if "--aktionen" in sys.argv:
+        return cmd_aktionen()
     if "--notify" in sys.argv:
         return watch()
     if "--neuaufbau" in sys.argv:
