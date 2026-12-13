@@ -1813,6 +1813,7 @@ ABSCHNITTE: dict[str, tuple] = {
 }
 # Frühere Einzelflags (--sicherheit …) = --nur <abschnitt>
 EINZELFLAGS = ("neuaufbau", "sicherheit", "abnahme", "hardware", "programme")
+JSON_FORMAT = 2                # Version der JSON-Ausgaben, Vertrag in docs/DOTDOCTOR.md (1 = ohne "format"-Feld)
 ZEITEN: list[dict] = []        # je gelaufenem Abschnitt {"id", "dauer_ms", "befunde"} (JSON: "abschnitte")
 DAUER_MS = 0                   # Wanduhr des letzten run_all (parallel: ≈ langsamster Abschnitt)
 
@@ -1904,7 +1905,8 @@ def zeiten_text(zeiten: list[dict], wanduhr_ms: int) -> str:
 
 
 def json_out(**extra) -> None:
-    print(json.dumps({"time": int(time.time()), "dauer_ms": DAUER_MS, "results": RESULTS, "abschnitte": ZEITEN,
+    print(json.dumps({"format": JSON_FORMAT, "time": int(time.time()), "dauer_ms": DAUER_MS, "results": RESULTS,
+                      "abschnitte": ZEITEN,
                       **extra}, ensure_ascii=False))
 
 
@@ -2088,7 +2090,7 @@ def _quiet_run_all() -> list[dict]:
 def cmd_aktionen() -> int:
     offen = offene_aktionen(_quiet_run_all())
     if JSON:
-        print(json.dumps({"time": int(time.time()), "aktionen": offen}, ensure_ascii=False))
+        print(json.dumps({"format": JSON_FORMAT, "time": int(time.time()), "aktionen": offen}, ensure_ascii=False))
         return 0
     if not offen:
         print("Nichts zu beheben – keine Befunde mit hinterlegter Aktion.")
@@ -2161,7 +2163,7 @@ def main() -> int:
     if "--verlauf" in sys.argv:
         v = verlauf_laden(VERLAUF)
         if JSON:
-            print(json.dumps(v, ensure_ascii=False))
+            print(json.dumps({"format": JSON_FORMAT, **v}, ensure_ascii=False))
         else:
             print(verlauf_text(v, time.time()))
         return 0
