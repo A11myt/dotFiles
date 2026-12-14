@@ -7,6 +7,8 @@
 #
 # Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
 # lokal Commits hat, die origin nicht kennt, oder install.sh im Probelauf Konflikte meldet.
+# Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts geändert), 2 = Aufruf falsch,
+#            10 = mit --check: Update da.
 # Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 # Hyprland-/Quickshell-Config; hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
 # zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.

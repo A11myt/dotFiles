@@ -36,8 +36,10 @@
                        Benachrichtigung melden – und per fernmeldung aufs Handy ([melden] wache in
                        ~/.config/fernmeldung/config.toml: nur ✗, auch ⚠ oder aus); ohne Ausgabe, Exit-Code immer 0
 
-Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht – außer mit --nur für Abschnitte mit
-Exit-Regel „befund“ (neuaufbau, programme, hardware). Jeder Befehl bricht nach SH_TIMEOUT Sekunden ab (⚠ „Befehl hängt“),
+Exit-Code: 0 = kein ✗ (Warnungen ⚠ zählen nicht – außer mit --nur für Abschnitte mit Exit-Regel „befund“:
+           neuaufbau, programme, hardware), 1 = mindestens ein ✗, 2 = Aufruf falsch (unbekannte Option/Abschnitt);
+           --notify immer 0.
+Jeder Befehl bricht nach SH_TIMEOUT Sekunden ab (⚠ „Befehl hängt“),
 eine abstürzende Prüfung wird zum ✗ ihres Abschnitts, statt die übrigen zu verhindern.
 """
 import os
@@ -55,6 +57,8 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+
+sys.dont_write_bytecode = True   # lädt abnahme/zugaenge/hwprofil als Module – kein __pycache__ in ~/.local/bin
 
 HOME = Path.home()
 

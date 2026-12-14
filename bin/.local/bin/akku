@@ -5,6 +5,8 @@
 #   akku status   dasselbe
 #   akku voll     einmalig bis 100 % laden (z. B. vor einer Reise) – gilt bis zum nächsten Boot
 #   akku schonen  zurück auf 75–80 % (wie /etc/tmpfiles.d/battery-thresholds.conf)
+#
+# Exit-Code: 0 = in Ordnung, 1 = Ladegrenze ließ sich nicht setzen, 2 = Aufruf falsch.
 set -euo pipefail
 set_all() {   # $1 = Start, $2 = Ende; Ende zuerst anheben bzw. Start zuerst senken, damit Start < Ende bleibt
     for b in /sys/class/power_supply/BAT*; do

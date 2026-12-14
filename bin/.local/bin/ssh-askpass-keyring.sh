@@ -10,6 +10,8 @@
 # Schutz gegen Endlosschleife: ssh-add fragt bei falscher Passphrase immer wieder.
 # Zweiter Aufruf für denselben Key innerhalb von 30 s → Keyring-Wert war falsch → Zenity.
 # Leere Eingabe/Abbruch in Zenity beendet ssh-add.
+#
+# Exit-Code: immer 0 (leere Ausgabe = Abbruch, dann gibt ssh-add auf).
 case ${1:-} in
     -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
 esac

@@ -19,6 +19,8 @@ eine Frage an den Menschen. `abnahme lauf` geht sie der Reihe nach durch und mer
                           --ausgabe hängt die letzten Ausgabezeilen fehlgeschlagener Prüfungen an (vorher lesen:
                           das Repo ist öffentlich)
 
+Exit-Code: 0 = in Ordnung, 1 = Prüfung fehlgeschlagen (liste/lauf) bzw. Fehler, 2 = Aufruf falsch.
+
 Stand: ~/.local/state/abnahme/stand.json. Prüfungen mit `aendert = true` (verändern das System, z. B. ein Update)
 laufen nur nach ausdrücklicher Bestätigung, nie mit --ja. Befehle laufen in bash im Repo-Ordner.
 abnahme-auto.timer lässt die unbedenklichen Prüfungen (--ja) wöchentlich neu laufen; neue Fehlschläge meldet die

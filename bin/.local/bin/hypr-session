@@ -3,6 +3,8 @@
 #
 #   hypr-session   Hyprland starten, Log nach ~/.logs/hypr-session/
 #
+# Exit-Code: der von start-hyprland (steht auch im Log); 2 = Aufruf falsch.
+#
 # Startet Hyprland über start-hyprland und schreibt alles mit, was sonst verloren geht
 # (Konsolenausgabe von Hyprland, Meldungen des Watchdogs, Exit-Code).
 # Wird von greetd als Session-Befehl aufgerufen: agreety --cmd ~/.local/bin/hypr-session (absolut eintragen)

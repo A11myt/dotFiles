@@ -9,7 +9,8 @@ Daraus entstehen hier die Übersicht, die zsh-Vervollständigung und das Handbuc
   werkzeuge woerter <befehl> [wort …]
                              mögliche nächste Wörter (Unterbefehle, Optionen, Werte) als „wort:beschreibung“;
                              so fragt die zsh-Vervollständigung (zsh/.config/zsh/completions/_werkzeuge)
-  werkzeuge --json           alle Befehle mit Aufrufzeilen als JSON
+  werkzeuge --json           alle Befehle als JSON: {"format": 1, "befehle": [{"name", "kurz", "aufrufe": [{"syntax",
+                             "text", "pfad", "optionen", "werte", "optionstexte"}], "exit": {"0": "…"}, "exit_text"}]}
   werkzeuge handbuch [--pruefen]
                              docs/WERKZEUGE.md im Repo aus den Hilfetexten neu schreiben; --pruefen ändert nichts
                              und meldet nur, ob es veraltet ist (Exit 1, so prüft es ./check.sh)
@@ -126,6 +127,23 @@ def aufrufe(name: str, text: str) -> list[dict]:
                 aufruf["optionstexte"][o] = o_text.strip()
         ergebnis.append(aufruf)
     return ergebnis
+
+
+def exitcodes(text: str) -> tuple[str, dict[str, str]]:
+    """Zeile „Exit-Code: 0 = …, 1 = …“ (samt eingerückter Folgezeilen) → (Rohtext, {"0": "…", "1": "…"})."""
+    zeilen = text.splitlines()
+    for i, z in enumerate(zeilen):
+        if z.startswith("Exit-Code:"):
+            teile = [z[len("Exit-Code:"):].strip()]
+            for f in zeilen[i + 1:]:
+                if not f.startswith(" ") or not f.strip():
+                    break
+                teile.append(f.strip())
+            roh = " ".join(teile)
+            codes = {m.group(1): m.group(2).strip()
+                     for m in re.finditer(r"(?<![\w-])(\d+) = (.*?)(?=[,;]\s*(?:[\w-]+: )?\d+ = |\.?$)", roh)}
+            return roh, codes
+    return "", {}
 
 
 def knapp(text: str, laenge: int = 90) -> str:
@@ -262,6 +280,7 @@ def woerter(name: str, getippt: list[str], text: str) -> list[tuple[str, str]]:
     return sorted(vorschlaege.items(), key=lambda kv: (kv[0].startswith("-"), kv[0]))
 
 
+JSON_FORMAT = 1   # Vertrag von werkzeuge --json: docs/WERKZEUGE.md, Abschnitt werkzeuge
 HANDBUCH = BIN.parent.parent.parent / "docs/WERKZEUGE.md"
 
 
@@ -275,7 +294,8 @@ def handbuch(cache: Path | None = None) -> str:
         "     ändern, sondern die Hilfe im Befehl; ./check.sh meldet, wenn diese Datei veraltet ist. -->",
         "",
         "Alle Befehle liegen nach `install.sh` in `~/.local/bin`. Jeder zeigt mit `--help` genau diesen Text, in der zsh",
-        "vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet sie im Terminal.",
+        "vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet sie im Terminal,",
+        "`werkzeuge --json` liefert alles samt Exit-Codes maschinenlesbar (Format im Abschnitt [werkzeuge](#werkzeuge)).",
         "",
         "| Befehl | Wofür |",
         "|---|---|",
@@ -307,8 +327,10 @@ def main(argv: list[str]) -> int:
             daten = []
             for n in alle:
                 t = hilfe(n)
-                daten.append({"name": n, "kurz": kurz(n, t), "aufrufe": aufrufe(n, t)})
-            print(json.dumps(daten, ensure_ascii=False, indent=1))
+                roh, codes = exitcodes(t)
+                daten.append({"name": n, "kurz": kurz(n, t), "aufrufe": aufrufe(n, t),
+                              "exit": codes, "exit_text": roh})
+            print(json.dumps({"format": JSON_FORMAT, "befehle": daten}, ensure_ascii=False, indent=1))
             return 0
         breite = max(map(len, alle))
         for n in alle:

@@ -5,6 +5,8 @@
 #
 # Beim ersten Aufruf wird es gestartet; darin läuft die tmux-Sitzung "dropdown",
 # die auch ein versehentlich geschlossenes Fenster überlebt.
+#
+# Exit-Code: 0 = umgeschaltet, 2 = Aufruf falsch; sonst der von hyprctl.
 case ${1:-} in
     -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
     "") ;;

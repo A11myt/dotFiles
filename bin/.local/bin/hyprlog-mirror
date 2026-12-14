@@ -6,6 +6,8 @@
 # Hyprland schreibt nach /run/user/…/hypr/<instanz>/hyprland.log – das ist nach einem Neustart weg.
 # Hier landet jede Hyprland-Sitzung in einer eigenen Datei (die letzten 5 bleiben), current.log zeigt auf die laufende.
 # Läuft als systemd-Benutzerdienst (hyprlog-mirror.service) – unabhängig von Hyprland, übersteht also dessen Absturz.
+#
+# Exit-Code: läuft dauerhaft; 2 = Aufruf falsch.
 set -u
 case ${1:-} in
     -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;

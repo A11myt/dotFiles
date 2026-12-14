@@ -4,7 +4,8 @@
      ändern, sondern die Hilfe im Befehl; ./check.sh meldet, wenn diese Datei veraltet ist. -->
 
 Alle Befehle liegen nach `install.sh` in `~/.local/bin`. Jeder zeigt mit `--help` genau diesen Text, in der zsh
-vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet sie im Terminal.
+vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet sie im Terminal,
+`werkzeuge --json` liefert alles samt Exit-Codes maschinenlesbar (Format im Abschnitt [werkzeuge](#werkzeuge)).
 
 | Befehl | Wofür |
 |---|---|
@@ -56,6 +57,8 @@ eine Frage an den Menschen. `abnahme lauf` geht sie der Reihe nach durch und mer
                           --ausgabe hängt die letzten Ausgabezeilen fehlgeschlagener Prüfungen an (vorher lesen:
                           das Repo ist öffentlich)
 
+Exit-Code: 0 = in Ordnung, 1 = Prüfung fehlgeschlagen (liste/lauf) bzw. Fehler, 2 = Aufruf falsch.
+
 Stand: ~/.local/state/abnahme/stand.json. Prüfungen mit `aendert = true` (verändern das System, z. B. ein Update)
 laufen nur nach ausdrücklicher Bestätigung, nie mit --ja. Befehle laufen in bash im Repo-Ordner.
 abnahme-auto.timer lässt die unbedenklichen Prüfungen (--ja) wöchentlich neu laufen; neue Fehlschläge meldet die
@@ -71,6 +74,8 @@ akku – Akku-Ladegrenzen (ThinkPad)
   akku status   dasselbe
   akku voll     einmalig bis 100 % laden (z. B. vor einer Reise) – gilt bis zum nächsten Boot
   akku schonen  zurück auf 75–80 % (wie /etc/tmpfiles.d/battery-thresholds.conf)
+
+Exit-Code: 0 = in Ordnung, 1 = Ladegrenze ließ sich nicht setzen, 2 = Aufruf falsch.
 ```
 
 ## backup
@@ -94,6 +99,9 @@ Konfiguration: ~/.config/backup/config   (RESTIC_REPOSITORY=…, SECRET_VARS=(�
 Ausschlüsse:   ~/.config/backup/excludes
 Neuaufbau:     ~/.config/backup/restore.list (was `backup zurueckholen` nach ~ holt)
 Geheimnisse:   im GNOME-Schlüsselbund (secret-tool), nie in Dateien
+
+Exit-Code: 0 = in Ordnung (auch „noch nicht eingerichtet“), 1 = Fehler (Meldung auf stderr; unter systemd per
+           Benachrichtigung/fernmeldung), 2 = Aufruf falsch.
 ```
 
 ## dotdoctor
@@ -136,8 +144,10 @@ dotdoctor – findet stille Brüche im Setup (nach Updates oder Config-Umbauten)
                        Benachrichtigung melden – und per fernmeldung aufs Handy ([melden] wache in
                        ~/.config/fernmeldung/config.toml: nur ✗, auch ⚠ oder aus); ohne Ausgabe, Exit-Code immer 0
 
-Exit-Code 1, sobald ein ✗ auftaucht. Warnungen (⚠) ändern den Exit-Code nicht – außer mit --nur für Abschnitte mit
-Exit-Regel „befund“ (neuaufbau, programme, hardware). Jeder Befehl bricht nach SH_TIMEOUT Sekunden ab (⚠ „Befehl hängt“),
+Exit-Code: 0 = kein ✗ (Warnungen ⚠ zählen nicht – außer mit --nur für Abschnitte mit Exit-Regel „befund“:
+           neuaufbau, programme, hardware), 1 = mindestens ein ✗, 2 = Aufruf falsch (unbekannte Option/Abschnitt);
+           --notify immer 0.
+Jeder Befehl bricht nach SH_TIMEOUT Sekunden ab (⚠ „Befehl hängt“),
 eine abstürzende Prüfung wird zum ✗ ihres Abschnitts, statt die übrigen zu verhindern.
 ```
 
@@ -179,6 +189,8 @@ dotupdate – Dotfiles-Repo sicher auf den Stand von origin bringen und neu verl
 
 Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
 lokal Commits hat, die origin nicht kennt, oder install.sh im Probelauf Konflikte meldet.
+Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts geändert), 2 = Aufruf falsch,
+           10 = mit --check: Update da.
 Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 Hyprland-/Quickshell-Config; hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
 zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
@@ -193,6 +205,8 @@ dropdown – Drop-down-Terminal (SUPER+`) ein-/ausblenden
 
 Beim ersten Aufruf wird es gestartet; darin läuft die tmux-Sitzung "dropdown",
 die auch ein versehentlich geschlossenes Fenster überlebt.
+
+Exit-Code: 0 = umgeschaltet, 2 = Aufruf falsch; sonst der von hyprctl.
 ```
 
 ## fernmeldung
@@ -217,7 +231,8 @@ Einstellungen (ohne Geheimnisse): ~/.config/fernmeldung/config.toml
 Geheimnisse im Schlüsselbund:     secret-tool lookup service fernmeldung key url|token|puls-url
 Zustand:                          ~/.local/state/fernmeldung/ (status.json, warteschlange.json, gesendet.json)
 
-Exit-Codes: 0 gesendet/unterdrückt/ok, 1 Fehler, 2 Aufruffehler, 3 nicht eingerichtet, 4 offline (in der Warteschlange)
+Exit-Code: 0 = gesendet/unterdrückt/ok, 1 = Fehler, 2 = Aufruf falsch, 3 = nicht eingerichtet,
+           4 = offline (in der Warteschlange)
 ```
 
 ## fontgen
@@ -242,6 +257,8 @@ Konfiguration: ~/.config/fontgen/config.toml
 
 Platzhalter in Templates, INI-Werten und Hooks: {{fonts.ui}}, {{fonts.mono}}, {{fonts.accent}},
 {{fonts.ui_size}}, {{fonts.mono_size}}, {{fonts.ui_px}}, {{fonts.mono_px}}
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler (Profil/Schrift fehlt, Datei nicht schreibbar), 2 = Aufruf falsch.
 ```
 
 ## godot-nvim
@@ -250,6 +267,8 @@ Platzhalter in Templates, INI-Werten und Hooks: {{fonts.ui}}, {{fonts.mono}}, {{
 godot-nvim – externer Editor für Godot: Datei in nvim (eigenes Alacritty-Fenster) öffnen
 
   godot-nvim <datei> [zeile]   in Godot unter Editor → Externer Editor eintragen: {file} {line}
+
+Exit-Code: der von alacritty; 2 = keine Datei angegeben.
 ```
 
 ## hwprofil
@@ -295,6 +314,8 @@ hypr-session – Hyprland-Sitzung mit Protokoll starten (Session-Befehl für gre
 
   hypr-session   Hyprland starten, Log nach ~/.logs/hypr-session/
 
+Exit-Code: der von start-hyprland (steht auch im Log); 2 = Aufruf falsch.
+
 Startet Hyprland über start-hyprland und schreibt alles mit, was sonst verloren geht
 (Konsolenausgabe von Hyprland, Meldungen des Watchdogs, Exit-Code).
 Wird von greetd als Session-Befehl aufgerufen: agreety --cmd ~/.local/bin/hypr-session (absolut eintragen)
@@ -310,6 +331,8 @@ hyprlog-mirror – Hyprland-Protokoll laufend nach ~/.logs/hyprland/ spiegeln.
 Hyprland schreibt nach /run/user/…/hypr/<instanz>/hyprland.log – das ist nach einem Neustart weg.
 Hier landet jede Hyprland-Sitzung in einer eigenen Datei (die letzten 5 bleiben), current.log zeigt auf die laufende.
 Läuft als systemd-Benutzerdienst (hyprlog-mirror.service) – unabhängig von Hyprland, übersteht also dessen Absturz.
+
+Exit-Code: läuft dauerhaft; 2 = Aufruf falsch.
 ```
 
 ## lock
@@ -321,6 +344,8 @@ lock – Bildschirm sperren (hypridle lock_cmd, SUPER+L über loginctl lock-sess
 
 Quickshell-Sperrbildschirm, wenn er bereitsteht – sonst hyprlock.
 Wichtig: `qs ipc call` meldet auch bei unbekanntem Ziel Erfolg, daher vorher prüfen.
+
+Exit-Code: 0 = gesperrt (Quickshell) bzw. der von hyprlock; 2 = Aufruf falsch.
 ```
 
 ## logrun
@@ -332,6 +357,8 @@ logrun – Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen
 
 Ist das Log größer als 1 MB, wird es vorher zu <name>.log.1 (eine alte Kopie bleibt, mehr nicht).
 Jeder Start beginnt mit einer Zeile „── <datum> logrun: <befehl> ──“.
+
+Exit-Code: der des Befehls (exec); 2 = Aufruf falsch.
 ```
 
 ## nightlight
@@ -349,6 +376,8 @@ nightlight – Blaulichtfilter (hyprsunset) nach Sonnenstand.
 Automatisch: ab 30 min vor Sonnenuntergang über 90 min wärmer, morgens ab 60 min vor
 Sonnenaufgang zurück. Sonnenzeiten und Standort wie bei `wallthemes` ([auto] in
 ~/.config/matugen/wallthemes.toml), Einstellungen in [nightlight] derselben Datei.
+
+Exit-Code: 0 = in Ordnung, 2 = Aufruf falsch; sonst der von hyprctl hyprsunset.
 ```
 
 ## qs-check
@@ -363,7 +392,7 @@ qs-check – Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geh
                        hat – dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
 
-Exit 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt).
+Exit-Code: 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt) oder Aufruf falsch.
 Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.
 ```
 
@@ -384,6 +413,8 @@ Firefox würde sonst z. B. die URL wieder öffnen, mit der es gestartet wurde) u
 ihre Fenster/Tabs selbst wieder her; session schiebt sie danach auf ihre Arbeitsflächen.
 
 Ignorieren: Fensterklassen zeilenweise in ~/.config/session/ignore
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler beim Speichern/Wiederherstellen, 2 = Aufruf falsch.
 ```
 
 ## ssh-askpass-keyring.sh
@@ -400,6 +431,8 @@ ssh selbst "Enter passphrase for key '/home/…/id_ed25519': " (zugaenge erneuer
 Schutz gegen Endlosschleife: ssh-add fragt bei falscher Passphrase immer wieder.
 Zweiter Aufruf für denselben Key innerhalb von 30 s → Keyring-Wert war falsch → Zenity.
 Leere Eingabe/Abbruch in Zenity beendet ssh-add.
+
+Exit-Code: immer 0 (leere Ausgabe = Abbruch, dann gibt ssh-add auf).
 ```
 
 ## sysupdate
@@ -427,6 +460,9 @@ Neustart. Danach: neue .pacnew/.pacsave-Dateien, Neustart nötig, fehlgeschlagen
 Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json. dotdoctor zeigt im Abschnitt „Systemupdate“ das
 Alter des letzten Updates (⚠ ab 30 Tagen) und einen fehlgeschlagenen Lauf (✗, bis ein späteres Update durchläuft);
 die Wache meldet ihn. Klick auf die Update-Anzeige in der Leiste startet sysupdate im Terminal.
+
+Exit-Code: 0 = in Ordnung, 1 = Update blockiert (--check) oder gescheitert, pacnew --liste: Dateien offen,
+           2 = Aufruf falsch.
 ```
 
 ## unit-failed
@@ -435,6 +471,8 @@ die Wache meldet ihn. Klick auf die Update-Anzeige in der Leiste startet sysupda
 unit-failed – meldet einen fehlgeschlagenen systemd-User-Dienst per Benachrichtigung (mit den letzten Log-Zeilen).
 Wird über OnFailure=notify-failure@%n.service von allen eigenen Diensten aufgerufen:
   unit-failed <unit>      z. B. unit-failed backup.service
+
+Exit-Code: 0 (Benachrichtigung und Fernmeldung sind best effort); 1 = keine Unit angegeben.
 ```
 
 ## wallthemes
@@ -470,6 +508,8 @@ config.toml laufen parallel. config.toml bleibt die einzige Quelle für Template
 
 Hooks für Apps, die gerade nicht laufen, werden still im Hintergrund nachgeholt
 (Regeln in ~/.config/matugen/wallthemes.toml).
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler (Bild fehlt, Matugen/Hook gescheitert), 2 = Aufruf oder Wert falsch.
 ```
 
 ## werkzeuge
@@ -485,7 +525,8 @@ Daraus entstehen hier die Übersicht, die zsh-Vervollständigung und das Handbuc
   werkzeuge woerter <befehl> [wort …]
                              mögliche nächste Wörter (Unterbefehle, Optionen, Werte) als „wort:beschreibung“;
                              so fragt die zsh-Vervollständigung (zsh/.config/zsh/completions/_werkzeuge)
-  werkzeuge --json           alle Befehle mit Aufrufzeilen als JSON
+  werkzeuge --json           alle Befehle als JSON: {"format": 1, "befehle": [{"name", "kurz", "aufrufe": [{"syntax",
+                             "text", "pfad", "optionen", "werte", "optionstexte"}], "exit": {"0": "…"}, "exit_text"}]}
   werkzeuge handbuch [--pruefen]
                              docs/WERKZEUGE.md im Repo aus den Hilfetexten neu schreiben; --pruefen ändert nichts
                              und meldet nur, ob es veraltet ist (Exit 1, so prüft es ./check.sh)

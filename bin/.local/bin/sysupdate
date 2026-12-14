@@ -21,6 +21,9 @@ Neustart. Danach: neue .pacnew/.pacsave-Dateien, Neustart nötig, fehlgeschlagen
 Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json. dotdoctor zeigt im Abschnitt „Systemupdate“ das
 Alter des letzten Updates (⚠ ab 30 Tagen) und einen fehlgeschlagenen Lauf (✗, bis ein späteres Update durchläuft);
 die Wache meldet ihn. Klick auf die Update-Anzeige in der Leiste startet sysupdate im Terminal.
+
+Exit-Code: 0 = in Ordnung, 1 = Update blockiert (--check) oder gescheitert, pacnew --liste: Dateien offen,
+           2 = Aufruf falsch.
 """
 import difflib
 import importlib.util

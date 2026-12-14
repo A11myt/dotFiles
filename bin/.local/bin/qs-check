@@ -8,7 +8,7 @@
                        hat – dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
 
-Exit 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt).
+Exit-Code: 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt) oder Aufruf falsch.
 Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.
 """
 import importlib.util

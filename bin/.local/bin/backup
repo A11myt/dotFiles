@@ -17,6 +17,9 @@
 # Ausschlüsse:   ~/.config/backup/excludes
 # Neuaufbau:     ~/.config/backup/restore.list (was `backup zurueckholen` nach ~ holt)
 # Geheimnisse:   im GNOME-Schlüsselbund (secret-tool), nie in Dateien
+#
+# Exit-Code: 0 = in Ordnung (auch „noch nicht eingerichtet“), 1 = Fehler (Meldung auf stderr; unter systemd per
+#            Benachrichtigung/fernmeldung), 2 = Aufruf falsch.
 set -euo pipefail
 case ${1:-status} in
     -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;

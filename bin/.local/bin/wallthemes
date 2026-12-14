@@ -29,6 +29,8 @@ config.toml laufen parallel. config.toml bleibt die einzige Quelle für Template
 
 Hooks für Apps, die gerade nicht laufen, werden still im Hintergrund nachgeholt
 (Regeln in ~/.config/matugen/wallthemes.toml).
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler (Bild fehlt, Matugen/Hook gescheitert), 2 = Aufruf oder Wert falsch.
 """
 import fcntl
 import math

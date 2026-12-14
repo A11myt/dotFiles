@@ -11,6 +11,8 @@
 Automatisch: ab 30 min vor Sonnenuntergang über 90 min wärmer, morgens ab 60 min vor
 Sonnenaufgang zurück. Sonnenzeiten und Standort wie bei `wallthemes` ([auto] in
 ~/.config/matugen/wallthemes.toml), Einstellungen in [nightlight] derselben Datei.
+
+Exit-Code: 0 = in Ordnung, 2 = Aufruf falsch; sonst der von hyprctl hyprsunset.
 """
 import sys
 sys.dont_write_bytecode = True   # wallthemes wird als Modul geladen – kein __pycache__ in ~/.local/bin

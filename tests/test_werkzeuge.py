@@ -72,6 +72,12 @@ class ParserTest(unittest.TestCase):
         # schon getippte Optionen nicht noch einmal anbieten
         self.assertEqual(namen(W.woerter("beispiel", ["bild", "x.png", "--mode", "dark"], HILFE)), ["--stufe"])
 
+    def test_exitcodes(self):
+        roh, codes = W.exitcodes("x\n\nExit-Code: 0 = gut, 1 = schlecht; sonst x,\n           10 = mit --check: neu.\nDanach\n")
+        self.assertEqual(codes, {"0": "gut", "1": "schlecht; sonst x", "10": "mit --check: neu"})
+        self.assertTrue(roh.startswith("0 = gut") and roh.endswith("neu."))
+        self.assertEqual(W.exitcodes("ohne"), ("", {}))
+
     def test_knapp(self):
         self.assertEqual(W.knapp("nur prüfen. Danach mehr Text"), "nur prüfen")
         self.assertEqual(W.knapp("Ergebnis setzen (z. B. von Hand); sonst nichts"), "Ergebnis setzen (z. B. von Hand)")
@@ -97,6 +103,16 @@ class EchteWerkzeugeTest(unittest.TestCase):
         for name in W.befehle():
             with self.subTest(werkzeug=name):
                 self.assertTrue(W.aufrufe(name, W.hilfe(name, self.cache)), "keine Zeile „  name …“ in --help")
+
+    def test_exitcodes_in_jeder_hilfe(self):
+        """Jede Hilfe nennt ihre Exit-Codes; wer Optionen prüft (tests/test_werkzeuge_cli.py), nennt 2 = Aufruf falsch."""
+        import test_werkzeuge_cli
+        for name in W.befehle():
+            with self.subTest(werkzeug=name):
+                roh, codes = W.exitcodes(W.hilfe(name, self.cache))
+                self.assertTrue(roh, "keine Zeile „Exit-Code: …“")
+                if name not in test_werkzeuge_cli.FREIE_ARGUMENTE:
+                    self.assertIn("2", codes)
 
     def test_beispiele(self):
         self.assertIn("--sicherheit", self.woerter("dotdoctor"))

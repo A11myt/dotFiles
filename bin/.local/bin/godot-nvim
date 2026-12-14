@@ -2,6 +2,8 @@
 # godot-nvim – externer Editor für Godot: Datei in nvim (eigenes Alacritty-Fenster) öffnen
 #
 #   godot-nvim <datei> [zeile]   in Godot unter Editor → Externer Editor eintragen: {file} {line}
+#
+# Exit-Code: der von alacritty; 2 = keine Datei angegeben.
 case ${1:-} in
     -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
     "") echo "godot-nvim <datei> [zeile]" >&2; exit 2 ;;

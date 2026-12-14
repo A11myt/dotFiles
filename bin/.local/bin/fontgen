@@ -18,6 +18,8 @@ Konfiguration: ~/.config/fontgen/config.toml
 
 Platzhalter in Templates, INI-Werten und Hooks: {{fonts.ui}}, {{fonts.mono}}, {{fonts.accent}},
 {{fonts.ui_size}}, {{fonts.mono_size}}, {{fonts.ui_px}}, {{fonts.mono_px}}
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler (Profil/Schrift fehlt, Datei nicht schreibbar), 2 = Aufruf falsch.
 """
 import json
 import os

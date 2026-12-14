@@ -18,7 +18,8 @@ Einstellungen (ohne Geheimnisse): ~/.config/fernmeldung/config.toml
 Geheimnisse im Schlüsselbund:     secret-tool lookup service fernmeldung key url|token|puls-url
 Zustand:                          ~/.local/state/fernmeldung/ (status.json, warteschlange.json, gesendet.json)
 
-Exit-Codes: 0 gesendet/unterdrückt/ok, 1 Fehler, 2 Aufruffehler, 3 nicht eingerichtet, 4 offline (in der Warteschlange)
+Exit-Code: 0 = gesendet/unterdrückt/ok, 1 = Fehler, 2 = Aufruf falsch, 3 = nicht eingerichtet,
+           4 = offline (in der Warteschlange)
 """
 import argparse
 import contextlib
