@@ -23,6 +23,8 @@ regreet                 greetd-regreet
 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1   polkit-gnome
 gnome-keyring-daemon    gnome-keyring
 ssh-add                 openssh
+ssh-keygen              openssh
+gpg                     gnupg           pacman
 secret-tool             libsecret
 notify-send             libnotify
 
@@ -59,6 +61,7 @@ magick                  imagemagick
 
 # ── Werkzeuge ──
 git                     git
+gh                      github-cli
 jq                      jq
 curl                    curl
 less                    less

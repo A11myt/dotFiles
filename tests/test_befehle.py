@@ -35,7 +35,7 @@ def list_problems(entries: dict, pkgs: set) -> list:
         if not pkg:
             bad.append(f"{cmd}: kein Paket angegeben")
         elif via:
-            if via not in pkgs:
+            if via not in pkgs and via not in BASE:
                 bad.append(f"{cmd}: {pkg} soll über {via} kommen, {via} steht aber in keiner Paketliste")
         elif pkg not in pkgs and pkg not in BASE:
             bad.append(f"{cmd}: Paket {pkg} steht in keiner Paketliste (packages/*.txt) und gehört nicht zu base")

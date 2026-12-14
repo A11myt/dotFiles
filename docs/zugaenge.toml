@@ -1,0 +1,132 @@
+# Katalog der Zugänge, die dieses Setup kennt – gelesen von `zugaenge` (bin/.local/bin/zugaenge).
+#
+# Hier stehen nur NAMEN und Attribute, nie Werte: das Repo ist öffentlich. Die Geheimnisse selbst liegen im
+# GNOME-Schlüsselbund (secret-tool), in ~/.ssh, ~/.gnupg oder in privaten Dateien unter ~/.local/share.
+#
+# Felder je [[zugang]]:
+#   id          eindeutig, a-z0-9-
+#   name        Anzeige
+#   art         schluesselbund | datei | ssh | gpg | gh
+#   attribute   (schluesselbund) Attribut-Paare für `secret-tool lookup`; {konto} wird je Konto ersetzt
+#   konten_json, konten_feld   (optional) Konten aus einer JSON-Liste lesen, z. B. Postfächer aus mail.json
+#   konten_bash, konten_var    (optional) Konten aus einem Bash-Array, z. B. SECRET_VARS aus ~/.config/backup/config
+#   datei       (datei) Pfad mit ~; `zaehlen = true` zählt Einträge einer JSON-Liste statt sie zu zeigen
+#   wofuer      was damit geht – und was ohne es nicht mehr geht
+#   pflicht     true = gehört zum Setup; fehlt es, ist das ⚠ (sonst nur Info)
+#   aussen      true = muss zusätzlich außerhalb des Geräts liegen (Passwortmanager/Papier), sonst ist bei
+#               Verlust des Geräts auch das Backup weg
+#   verboten    true = soll es gar nicht geben (Klartext-Zugangsdaten) → ⚠, wenn vorhanden
+#   widerrufen  was tun, wenn das Gerät weg ist (URL oder Handgriff)
+#   erneuern    wie man den Zugang austauscht
+
+[[zugang]]
+id = "restic"
+name = "restic-Backup-Passwort"
+art = "schluesselbund"
+attribute = ["backup", "restic-password"]
+wofuer = "entschlüsselt das Backup – ohne es sind alle gesicherten Daten verloren"
+pflicht = true
+aussen = true
+widerrufen = "Nicht widerrufen (es schützt nur das Backup). Wer Gerät UND Speicherziel-Zugang hat, kann lesen: Speicherziel-Zugang zuerst sperren, dann neues Passwort mit `restic key add` und altes mit `restic key remove`."
+erneuern = "restic key add (neues Passwort) → restic key list → restic key remove <alte-id>; danach secret-tool store --label=\"restic Backup-Passwort\" backup restic-password"
+
+[[zugang]]
+id = "backup-ziel"
+name = "Zugangsdaten Backup-Speicherziel"
+art = "schluesselbund"
+attribute = ["backup", "{konto}"]
+konten_bash = "~/.config/backup/config"
+konten_var = "SECRET_VARS"
+wofuer = "Schreib-/Lesezugang zum Speicherziel (z. B. Backblaze B2)"
+pflicht = true
+aussen = true
+widerrufen = "Beim Anbieter den Anwendungsschlüssel löschen (Backblaze: https://secure.backblaze.com/app_keys.htm) und einen neuen anlegen."
+erneuern = "Neuen Schlüssel beim Anbieter anlegen, dann `secret-tool clear backup <VAR>` und `backup init` fragt ihn neu ab"
+
+[[zugang]]
+id = "mail"
+name = "Postfach-Passwort"
+art = "schluesselbund"
+attribute = ["service", "qs-mail", "account", "{konto}"]
+konten_json = "~/.local/share/quickshell/mail.json"
+konten_feld = "user"
+wofuer = "IMAP-Lesezugang für die Mail-Anzeige in der Leiste (bei Gmail ein App-Passwort)"
+pflicht = true
+widerrufen = "App-Passwort beim Anbieter löschen (Google: https://myaccount.google.com/apppasswords) – das Konto-Passwort bleibt gültig."
+erneuern = "Neues App-Passwort anlegen, dann secret-tool store --label=\"Quickshell Mail <konto>\" service qs-mail account <konto>"
+
+[[zugang]]
+id = "kalender"
+name = "Geheime Kalender-Adressen"
+art = "datei"
+datei = "~/.local/share/quickshell/calendars.json"
+zaehlen = true
+wofuer = "iCal-Privatadressen: wer sie kennt, liest alle Termine mit"
+widerrufen = "Privatadresse beim Anbieter zurücksetzen (Google Kalender: Einstellungen → Kalender → „Geheime Adresse im iCal-Format“ → Zurücksetzen)."
+erneuern = "Neue Adresse in ~/.local/share/quickshell/calendars.json eintragen (oder SUPER+I)"
+
+[[zugang]]
+id = "twitch"
+name = "Twitch-App-Zugang"
+art = "schluesselbund"
+attribute = ["service", "qs-twitch", "key", "{konto}"]
+konten = ["client_id", "client_secret"]
+wofuer = "Live-Anzeige gefolgter Kanäle im Dashboard"
+widerrufen = "App-Secret neu erzeugen: https://dev.twitch.tv/console/apps"
+erneuern = "secret-tool store --label=\"Quickshell Twitch Secret\" service qs-twitch key client_secret"
+
+[[zugang]]
+id = "fernmeldung"
+name = "Fernmeldung (ntfy/Gotify, Totmannschalter)"
+art = "schluesselbund"
+attribute = ["service", "fernmeldung", "key", "{konto}"]
+konten = ["url", "token", "puls-url"]
+wofuer = "Meldungen aufs Handy und Lebenszeichen an healthchecks – wer die Adresse kennt, kann Meldungen fälschen oder mitlesen"
+widerrufen = "ntfy: Thema wechseln bzw. Token löschen; healthchecks: Ping-Key in den Projekteinstellungen neu erzeugen."
+erneuern = "fernmeldung einrichten"
+
+[[zugang]]
+id = "ssh"
+name = "SSH-Schlüssel"
+art = "ssh"
+wofuer = "Anmeldung bei GitHub und Servern (Backup-Ziel per SFTP)"
+pflicht = true
+widerrufen = "Öffentlichen Schlüssel überall entfernen: https://github.com/settings/keys und authorized_keys auf Servern."
+erneuern = "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 (mit Passphrase), Passphrase in den Schlüsselbund, neuen Schlüssel bei GitHub hinterlegen, alten entfernen"
+
+[[zugang]]
+id = "gpg"
+name = "GPG-Schlüssel"
+art = "gpg"
+wofuer = "Signieren/Entschlüsseln (z. B. Commits, pass)"
+widerrufen = "Widerrufszertifikat aus ~/.gnupg/openpgp-revocs.d/ (vorher außerhalb sichern!) importieren und hochladen; bei GitHub: https://github.com/settings/keys"
+erneuern = "gpg --quick-set-expire <fingerprint> 1y (verlängern) oder neuen Schlüssel erzeugen"
+
+[[zugang]]
+id = "gh"
+name = "GitHub-CLI-Anmeldung"
+art = "gh"
+wofuer = "gh und git push über HTTPS (gh auth git-credential)"
+pflicht = true
+widerrufen = "Sitzung beenden: https://github.com/settings/applications (GitHub CLI → Revoke) – meldet gh auf allen Geräten ab."
+erneuern = "gh auth login --secure-storage"
+
+[[zugang]]
+id = "git-credentials"
+name = "Git-Zugangsdaten im Klartext"
+art = "datei"
+datei = "~/.git-credentials"
+verboten = true
+wofuer = "Token im Klartext – gh auth git-credential nutzt stattdessen den Schlüsselbund"
+widerrufen = "Token unter https://github.com/settings/tokens löschen."
+erneuern = "Datei löschen; gh auth setup-git"
+
+[[zugang]]
+id = "netrc"
+name = ".netrc (Passwörter im Klartext)"
+art = "datei"
+datei = "~/.netrc"
+verboten = true
+wofuer = "Klartext-Passwörter für curl/ftp"
+widerrufen = "Alle dort genannten Passwörter ändern."
+erneuern = "Datei löschen, Zugänge in den Schlüsselbund"
