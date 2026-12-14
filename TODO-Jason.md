@@ -1,5 +1,16 @@
 # TODO für Jason
 
+## Zugänge: Notfallkarte ablegen und restic-Passwort bestätigen (PRs „Zugänge“)
+
+Nur du kannst bestätigen, dass etwas außerhalb des Laptops liegt. Einmal auf dem ThinkPad:
+
+- `zugaenge` ansehen (fehlt ein Zugang? → `docs/zugaenge.toml`), `zugaenge github --frisch` (fremde Schlüssel bekannt?).
+- restic-Passwort (und B2-/Storage-Box-Zugang) in den Passwortmanager legen, dann `zugaenge bestaetigt restic`
+  und `zugaenge bestaetigt backup-ziel`.
+- `zugaenge notfall` ausdrucken oder in den Passwortmanager legen, dann `zugaenge bestaetigt notfallkarte`.
+- Optional: `gh auth refresh -s read:ssh_signing_key,read:gpg_key`, damit auch Signier-/GPG-Schlüssel abgeglichen werden.
+- Danach `abnahme lauf Sicherheit`.
+
 ## Fernmeldung: Ziel wählen und einrichten (PR „Fernmeldung“)
 
 Kein Konto wurde angelegt. Entscheiden und einmal auf dem ThinkPad `fernmeldung einrichten`:
