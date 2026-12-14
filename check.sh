@@ -92,6 +92,14 @@ case $rc in
     *) grep '"t": "error"' <<<"$out"; bad "QML-Prüfstand (Details: python3 tests/qs_sim.py)" ;;
 esac
 
+# ── Neovim-Probe: Config wie auf einem frischen Rechner starten (Plugins aus lazy-lock.json, Netz beim 1. Lauf) ──
+out=$(python3 tests/nvim_probe.py 2>&1); rc=$?
+case $rc in
+    0) ok "Neovim: ${out##*$'\n'}"; grep '⚠' <<<"$out" ;;
+    2) skip "Neovim-Probe: ${out##*$'\n'}" ;;
+    *) grep -E '✗|⚠' <<<"$out"; bad "Neovim-Probe (Details: python3 tests/nvim_probe.py)" ;;
+esac
+
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
 NOT_STOWED=" system packages hooks docs tests home-templates "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
