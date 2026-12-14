@@ -5,12 +5,15 @@ seinen Stand in eine kleine JSON-Datei. `quellen` (bin/.local/bin) und dotdoctor
 Widget leer ist oder seit wann es alte Daten zeigt.
 
   Datei:  ${XDG_STATE_HOME:-~/.local/state}/quickshell/quellen/<name>.json
-  Felder: quelle, stand ("ok" | "teilweise" | "fehler"), zeit (Unix-Zeit des Abrufs),
+  Felder: quelle, stand ("ok" | "teilweise" | "fehler" | "offline"), zeit (Unix-Zeit des Abrufs),
           letzter_erfolg (Unix-Zeit des letzten Abrufs mit Stand ok/teilweise, sonst null), meldung, aus_cache
 
 Aus Python:  sys.path.append(str(Path(__file__).resolve().parent)); import quelle; quelle.setze("wetter", "ok")
              (die Skripte laufen mit `python3 -I`, das den Skript-Ordner nicht in sys.path legt)
 Aus Bash:    python3 -I "$(dirname "$0")/quelle.py" setze <name> <stand> [meldung] [--aus-cache]
+
+Ohne Netz (keine Default-Route) wird aus „fehler“ automatisch „offline“: Das ist keine Störung der Quelle,
+`quellen` und dotdoctor mahnen es nicht an.
 
 Fehler beim Schreiben werden verschluckt: Der Stand ist Beiwerk, das Widget soll deswegen nie leer bleiben.
 """
@@ -21,7 +24,30 @@ import sys
 import time
 from pathlib import Path
 
-STAENDE = ("ok", "teilweise", "fehler")
+STAENDE = ("ok", "teilweise", "fehler", "offline")
+
+
+def online(net: Path = Path("/proc/net")) -> bool:
+    """Gibt es eine Default-Route (IPv4 oder IPv6) über ein echtes Interface? Ohne: sicher offline.
+    QS_NETZ=online|offline legt es fest (Tests). Lässt sich /proc nicht lesen, gilt „online“ (lieber melden)."""
+    fest = os.environ.get("QS_NETZ")
+    if fest in ("online", "offline"):
+        return fest == "online"
+    try:
+        for line in (net / "route").read_text().splitlines()[1:]:
+            f = line.split()
+            if len(f) > 7 and f[1] == "00000000" and f[7] == "00000000" and f[0] != "lo" and int(f[3], 16) & 1:
+                return True
+    except (OSError, ValueError):
+        return True
+    try:
+        for line in (net / "ipv6_route").read_text().splitlines():
+            f = line.split()
+            if len(f) > 9 and f[0] == "0" * 32 and f[1] == "00" and f[9] != "lo" and not int(f[8], 16) & 0x200:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 def ordner() -> Path:
@@ -43,9 +69,11 @@ def setze(name: str, stand: str, meldung: str = "", aus_cache: bool = False, jet
     if not re.fullmatch(r"[a-z0-9-]+", name) or stand not in STAENDE:
         raise ValueError(f"ungültig: {name!r} {stand!r}")
     jetzt = int(time.time() if jetzt is None else jetzt)
+    if stand == "fehler" and not online():
+        stand = "offline"
     alt = lies(name) or {}
     d = {"quelle": name, "stand": stand, "zeit": jetzt,
-         "letzter_erfolg": jetzt if stand != "fehler" else alt.get("letzter_erfolg"),
+         "letzter_erfolg": jetzt if stand in ("ok", "teilweise") else alt.get("letzter_erfolg"),
          "meldung": " ".join(str(meldung).split())[:300], "aus_cache": bool(aus_cache)}
     try:
         o = ordner()
@@ -70,7 +98,7 @@ def aus_fehlern(teile: list[tuple[str, str | None]]) -> tuple[str, str]:
 def main(argv: list[str]) -> int:
     args = [a for a in argv if a != "--aus-cache"]
     if len(args) < 3 or args[0] != "setze" or args[2] not in STAENDE:
-        print("Aufruf: quelle.py setze <name> ok|teilweise|fehler [meldung] [--aus-cache]", file=sys.stderr)
+        print("Aufruf: quelle.py setze <name> ok|teilweise|fehler|offline [meldung] [--aus-cache]", file=sys.stderr)
         return 2
     try:
         setze(args[1], args[2], " ".join(args[3:]), "--aus-cache" in argv)

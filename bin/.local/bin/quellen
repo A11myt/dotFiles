@@ -6,7 +6,7 @@ Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (sc
 ~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf) –
 außer `pruefe`, das das Skript der Quelle startet.
 
-  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), ruht
+  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), offline, ruht
   quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
   quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
   quellen pruefe <quelle>  Quelle jetzt abrufen (ohne Cache, wie das Widget mit ~/.config/quickshell/config.json),
@@ -14,7 +14,8 @@ außer `pruefe`, das das Skript der Quelle startet.
                            Zeitüberschreitung, Passwort fehlt im Schlüsselbund, Anmeldung abgelehnt …)
 
 Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
-länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt.
+länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt. Scheiterte der
+letzte Abruf ohne Netz (keine Default-Route), heißt sie „offline“ – ebenfalls keine Störung.
 
 Exit-Code: 0 = alle Quellen in Ordnung oder ruhend, 1 = mindestens eine gestört oder teilweise gestört, 2 = Aufruf falsch.
 """
@@ -81,7 +82,7 @@ def lies(name: str) -> dict | None:
         d = json.loads((ordner() / f"{name}.json").read_text())
     except (OSError, ValueError):
         return None
-    return d if isinstance(d, dict) and d.get("stand") in ("ok", "teilweise", "fehler") else None
+    return d if isinstance(d, dict) and d.get("stand") in ("ok", "teilweise", "fehler", "offline") else None
 
 
 def bewerte(name: str, d: dict | None, jetzt: float) -> dict:
@@ -94,6 +95,10 @@ def bewerte(name: str, d: dict | None, jetzt: float) -> dict:
     r.update(zeit=zeit, letzter_erfolg=erfolg, meldung=d.get("meldung") or "", aus_cache=bool(d.get("aus_cache")))
     if jetzt - zeit > RUHT_NACH_S:
         r.update(bewertung="ruht", text=f"ruht (letzter Abruf vor {dauer(jetzt - zeit)})")
+    elif d["stand"] == "offline":
+        erfolg_txt = f"letzter Erfolg vor {dauer(jetzt - erfolg)}" if erfolg else "noch nie erfolgreich"
+        r.update(bewertung="offline", text=f"offline (kein Netz) · {erfolg_txt}"
+                                            + (" · zeigt alte Daten" if r["aus_cache"] else ""))
     elif d["stand"] == "ok":
         r.update(bewertung="ok", text=f"ok · vor {dauer(jetzt - zeit)}")
     elif d["stand"] == "teilweise":
@@ -186,6 +191,9 @@ def pruefe(name: str, run=subprocess.run, probe=netzprobe) -> int:
         return 1
     q = bewerte(name, d, jetzt)
     print(f"{ZEICHEN[q['bewertung']]} {q['text']}  ({sek:.1f} s)")
+    if q["bewertung"] == "offline":
+        print("  Abhilfe: Netz verbinden (keine Default-Route), dann erneut prüfen")
+        return 1
     if not q["problem"]:
         return 0
     u = ursache(q["meldung"])
@@ -199,7 +207,7 @@ def pruefe(name: str, run=subprocess.run, probe=netzprobe) -> int:
     return 1
 
 
-ZEICHEN = {"ok": "✓", "teilweise": "!", "fehler": "✗", "ruht": "·", "nie": "·"}
+ZEICHEN = {"ok": "✓", "teilweise": "!", "fehler": "✗", "offline": "○", "ruht": "·", "nie": "·"}
 
 
 def zeige_alle(liste: list[dict]) -> None:

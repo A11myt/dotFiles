@@ -1501,7 +1501,7 @@ QUELLE_GNADE_S = 3600     # einzelne Aussetzer (WLAN kurz weg, Server hakt) nich
 
 def quellen_findings(liste: list[dict], jetzt: float) -> list[tuple[str, str, str]]:
     """Bewertete Quellen aus `quellen` → Befunde. Gestört erst ab QUELLE_GNADE_S ohne Erfolg (⚠, nie ✗: das Netz
-    liegt nicht in der Hand der Dotfiles); teilweise gestört und ruhende Quellen nur in der Zusammenfassung."""
+    liegt nicht in der Hand der Dotfiles); teilweise gestörte, offline und ruhende Quellen nur in der Zusammenfassung."""
     out = []
     for q in liste:
         if q["bewertung"] != "fehler":
@@ -1513,9 +1513,10 @@ def quellen_findings(liste: list[dict], jetzt: float) -> list[tuple[str, str, st
         out.append(("warn", f"{q['titel']}: {q['text'].split(' · ')[0]}" + (" (zeigt alte Daten)" if q["aus_cache"] else ""),
                     detail))
     if not out:
-        n = {b: sum(1 for q in liste if q["bewertung"] == b) for b in ("ok", "teilweise", "fehler", "ruht")}
+        n = {b: sum(1 for q in liste if q["bewertung"] == b) for b in ("ok", "teilweise", "fehler", "offline", "ruht")}
         teile = [f"{n['ok']} ok"] + [f"{n[b]} {t}" for b, t in (("teilweise", "teilweise gestört"),
-                                                                    ("fehler", "kurz gestört"), ("ruht", "ruhen")) if n[b]]
+                                                                    ("fehler", "kurz gestört"), ("offline", "offline"),
+                                                                    ("ruht", "ruhen")) if n[b]]
         out.append(("ok", "Datenquellen: " + ", ".join(teile), ""))
     return out
 

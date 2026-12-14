@@ -43,6 +43,31 @@ class QuelleTest(unittest.TestCase):
         self.assertEqual(quelle.lies("wetter"), d)
         self.assertEqual(quelle.setze("wetter", "teilweise", jetzt=T + 900)["letzter_erfolg"], T + 900)
 
+    def test_offline(self):
+        net = Path(self.state) / "net"
+        net.mkdir()
+        kopf = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        (net / "route").write_text(kopf + "wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n")
+        (net / "ipv6_route").write_text("")
+        with mock.patch.dict(os.environ, {"QS_NETZ": ""}):
+            self.assertTrue(quelle.online(net))
+            (net / "route").write_text(kopf + "wlan0\t0002A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n")
+            self.assertFalse(quelle.online(net))                           # nur lokales Netz, kein Gateway
+            (net / "ipv6_route").write_text("0" * 32 + " 00 " + "0" * 32 + " 00 " + "0" * 32
+                                            + " ffffffff 00000001 00000000 00200200 lo\n")
+            self.assertFalse(quelle.online(net))                           # „unreachable“-Route über lo
+            (net / "ipv6_route").write_text("0" * 32 + " 00 " + "0" * 32 + " 00 fe80" + "0" * 28
+                                            + " 00000400 00000001 00000000 00000003 wlan0\n")
+            self.assertTrue(quelle.online(net))
+        quelle.setze("wetter", "ok", jetzt=T - 7200)
+        with mock.patch.dict(os.environ, {"QS_NETZ": "offline"}):
+            d = quelle.setze("wetter", "fehler", "Open-Meteo nicht erreichbar", aus_cache=True, jetzt=T)
+            self.assertEqual(quelle.setze("mail", "ok", jetzt=T)["stand"], "ok")
+        self.assertEqual((d["stand"], d["letzter_erfolg"]), ("offline", T - 7200))
+        q = quellen.bewerte("wetter", d, T)
+        self.assertEqual(q["text"], "offline (kein Netz) · letzter Erfolg vor 2 h · zeigt alte Daten")
+        self.assertFalse(q["problem"])
+
     def test_aus_fehlern(self):
         self.assertEqual(quelle.aus_fehlern([("a", None), ("b", None)]), ("ok", ""))
         self.assertEqual(quelle.aus_fehlern([("a", None), ("b", "weg")]), ("teilweise", "1 von 2 gestört – b: weg"))

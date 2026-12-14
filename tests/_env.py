@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 # Skripte der Oberfläche melden ihren Stand nach ~/.local/state/quickshell/quellen (scripts/quelle.py) –
 # Tests sollen den echten Stand nie überschreiben (eigene Variable: XDG_STATE_HOME erben sonst andere Tests)
 os.environ["QS_QUELLEN_DIR"] = tempfile.mkdtemp(prefix="dotfiles-test-quellen-")
+os.environ["QS_NETZ"] = "online"      # Fehler bleiben Fehler, auch wenn der Testrechner kein Netz hat
 
 
 def setup() -> None:

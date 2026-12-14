@@ -407,7 +407,7 @@ Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (sc
 ~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf) –
 außer `pruefe`, das das Skript der Quelle startet.
 
-  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), ruht
+  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), offline, ruht
   quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
   quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
   quellen pruefe <quelle>  Quelle jetzt abrufen (ohne Cache, wie das Widget mit ~/.config/quickshell/config.json),
@@ -415,7 +415,8 @@ außer `pruefe`, das das Skript der Quelle startet.
                            Zeitüberschreitung, Passwort fehlt im Schlüsselbund, Anmeldung abgelehnt …)
 
 Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
-länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt.
+länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt. Scheiterte der
+letzte Abruf ohne Netz (keine Default-Route), heißt sie „offline“ – ebenfalls keine Störung.
 
 Exit-Code: 0 = alle Quellen in Ordnung oder ruhend, 1 = mindestens eine gestört oder teilweise gestört, 2 = Aufruf falsch.
 ```
