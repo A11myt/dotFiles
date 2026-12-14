@@ -35,7 +35,7 @@ keine Dauerprüfung (dafür gibt es `dotdoctor`).
 ## Eine neue Nacharbeit schreiben
 
 ```bash
-bin/.local/bin/nacharbeit neu alte-qt-links    # legt nacharbeiten/NNNN-alte-qt-links.sh aus der Vorlage an
+bin/.local/bin/nacharbeit neu alte-mako-config  # legt nacharbeiten/NNNN-alte-mako-config.sh aus der Vorlage an
 ```
 
 - **Kopf:** `# titel:` (Pflicht), `# pr:` (Nummer, optional), `# sudo: ja` (dann nie ohne Rückfrage), danach die

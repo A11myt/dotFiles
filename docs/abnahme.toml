@@ -44,14 +44,14 @@ id = "install-lauf"
 name = "install.sh: Qt-Configs werden echte Dateien, Qt-Apps weiter gethemt"
 bereich = "Installation"
 todo = "b1c078"
-befehl = """./install.sh
+befehl = """./install.sh && nacharbeit lauf --ja 3
 for f in ~/.config/qt5ct/qt5ct.conf ~/.config/qt6ct/qt6ct.conf; do [[ -L $f ]] && echo "noch Link: $f"; done
 dotdoctor | grep -E 'qt[56]ct' || true"""
 aendert = true
 erwartet = ["keine Konflikte", "qt5ct: Matugen-Farbschema gefunden"]
 verboten = ["^noch Link:"]
 frage = "Haben Qt-Apps (z. B. qt6ct, Dolphin) weiter die Matugen-Farben?"
-dateien = ["install.sh", "home-templates"]
+dateien = ["install.sh", "home-templates", "nacharbeiten/0003-alte-qt-links.sh"]
 
 [[pruefung]]
 id = "dotdrift"

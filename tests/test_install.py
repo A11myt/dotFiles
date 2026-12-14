@@ -284,6 +284,12 @@ class InstallTest(InstallBase):
         self.assertIn(f"vorhanden, bleibt: ~/{self.QT5}", out)
         self.assertEqual(conf.read_text(), changed)
 
+    def nacharbeit_qt(self, was: str) -> subprocess.CompletedProcess:
+        """Nacharbeit 0003 (alte qt-Links) gegen die Repo-Kopie – install.sh überspringt solche Links nur."""
+        env = {**self.env, "PATH": os.environ["PATH"], "DOTFILES_REPO": str(self.repo)}
+        return subprocess.run(["bash", str(self.repo / "nacharbeiten/0003-alte-qt-links.sh"), was], env=env,
+                              capture_output=True, text=True, timeout=60)
+
     def test_alter_gefalteter_qt_link_wird_echter_ordner(self):
         old = self.repo / "qt/.config/qt5ct"            # Stand vor home-templates: Paket „qt“, Farben von Matugen
         (old / "colors").mkdir(parents=True)
@@ -292,11 +298,16 @@ class InstallTest(InstallBase):
         (self.home / ".config/qt5ct").symlink_to(old)
         (self.home / ".config/qt6ct").symlink_to(self.repo / "qt/.config/qt6ct")   # Ziel gibt es nicht mehr
         out = self.ok()
-        self.assertIn("alter Link ins Repo wird echter Ordner: ~/.config/qt5ct", out)
+        self.assertIn("~/.config/qt5ct ist ein alter Link ins Repo – ~/.config/qt5ct/qt5ct.conf übersprungen", out)
+        self.assertEqual(list(old.iterdir()), [old / "colors"], "install.sh schreibt nicht ins Repo")
+        self.assertEqual(self.nacharbeit_qt("noetig").returncode, 0)
+        r = self.nacharbeit_qt("ausfuehren")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.nacharbeit_qt("noetig").returncode, 1)
         for n in ("qt5ct", "qt6ct"):
             d = self.home / f".config/{n}"
             self.assertTrue(d.is_dir() and not d.is_symlink(), n)
-            self.assertIn(str(self.home), (d / f"{n}.conf").read_text())
+            self.assertIn(f"color_scheme_path={self.home}/.config/{n}/colors/matugen.conf\n", (d / f"{n}.conf").read_text())
         self.assertEqual((self.home / ".config/qt5ct/colors/matugen.conf").read_text(), "farben")
         self.assertEqual(list(old.iterdir()), [])
         self.assertIn("vorhanden, bleibt", self.ok())
@@ -315,9 +326,12 @@ class InstallTest(InstallBase):
         (self.home / ".config/qt5ct").mkdir(parents=True)
         (self.home / self.QT5).symlink_to(self.repo / "qt" / self.QT5)   # nach git pull ins Leere
         out = self.ok()
-        self.assertIn(f"alter Link ins Repo wird Datei: ~/{self.QT5}", out)
+        self.assertIn(f"~/{self.QT5} ist ein alter Link ins Repo", out)
+        self.assertTrue((self.home / self.QT5).is_symlink())
+        self.assertEqual(self.nacharbeit_qt("ausfuehren").returncode, 0)
         self.assertFalse((self.home / self.QT5).is_symlink())
         self.assertIn(str(self.home), (self.home / self.QT5).read_text())
+        self.assertEqual(self.nacharbeit_qt("noetig").returncode, 1)
 
     def test_fremde_datei_bleibt(self):
         (self.home / ".config/qt5ct").mkdir(parents=True)
@@ -332,7 +346,7 @@ class InstallTest(InstallBase):
         (self.home / ".config/qt5ct").symlink_to(old.parent)
         out = self.ok("-n")
         self.assertIn("neu: ~/.config/qt6ct/qt6ct.conf", out)
-        self.assertIn("[probe] rm -- ", out)
+        self.assertIn("~/.config/qt5ct ist ein alter Link ins Repo", out)
         self.assertIn("[probe] install -Dm644", out)
         self.assertTrue((self.home / ".config/qt5ct").is_symlink(), "Probelauf darf nichts ändern")
 
