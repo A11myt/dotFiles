@@ -292,7 +292,8 @@ der `pacman.conf` aus `system/`:
   Fenster außerhalb des Bildschirms und der Kontrast jedes unverdeckten Textes gegen seinen gerenderten Hintergrund
   (WCAG: unter 3:1 Fehler, unter 4.5:1 Hinweis). Farben aus echten Material-3-Paletten (`tests/paletten.json`, erzeugt
   wie Matugen mit `python3 tests/paletten.py erzeugen`), Standard `monochrome-dunkel`. `./check.sh` prüft 1920×1080
-  mit der Standardpalette; `qs-check --bilder` zusätzlich 1366×768 (T470 HD), 2560×1440 und alle Paletten und
+  mit der Standardpalette; `qs-check --bilder` zusätzlich 1366×768 (T470 HD), 2560×1440, alle Paletten und
+  13-pt-Schrift (`--schrift`, wie `fontgen size 13 12`; nicht blockierend, wie die anderen Paletten) und
   schreibt eine Übersicht `~/.cache/qs-bilder/index.html` (Ansicht × Kombination). Bewusste Ausnahmen mit Grund in
   `qs_bild.LAYOUT_OK`. Grenzen: Schriften/Symbole sind die des Rechners (auf der claude-box ohne Nerd Font →
   Symbol-Texte werden nicht auf Kontrast geprüft), Unschärfe/Schatten von Hyprland fehlen, Uhr der Attrappe steht auf 0 Uhr.

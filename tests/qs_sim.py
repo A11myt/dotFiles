@@ -8,7 +8,7 @@ handgeschriebene Typen mit Verhalten liegen in tests/qs_sim/. Angehängte Eigens
 Eigenschaften umgeschrieben (der Ausdruck wird trotzdem ausgewertet).
 
 Aufruf:  python3 tests/qs_sim.py [--klicken] [--ms 1500] [--src <quickshell-ordner>]
-         [--zustand leer|belebt] [--bilder <ordner> [--nur <regex>] [--groesse 1920x1080] [--palette <name>]]
+         [--zustand leer|belebt] [--bilder <ordner> [--nur <regex>] [--groesse 1920x1080] [--palette <name>] [--schrift <pt>]]
          --klicken: danach jede IpcHandler-Funktion aufrufen (alle Panels/Seiten auf und zu)
          --zustand: vorher Akku/Medien/Bluetooth/Audio/Fenster/Netz/Benachrichtigung setzen (STATES);
                     „belebt“ liefert außerdem Befehlen die Beispielausgaben aus tests/qs_ausgaben.toml
@@ -16,7 +16,8 @@ Aufruf:  python3 tests/qs_sim.py [--klicken] [--ms 1500] [--src <quickshell-ordn
                     falsch (--ausgaben leer|unsinn|fehler, Standard unsinn) – nur Laufzeitfehler zählen
          --bilder: Bild-Prüfstand – nach jedem Schritt den Bildschirm als PNG in <ordner> (tests/qs_bild.py),
                    dazu index.html; --nur: nur Schritte, deren Name passt; prüft Layout und Kontrast (Fehler);
-                   --palette: Farbschema aus tests/paletten.json (Standard monochrome-dunkel)
+                   --palette: Farbschema aus tests/paletten.json (Standard monochrome-dunkel);
+                   --schrift: Schriftgröße der Oberfläche in pt (wie fontgen size, Standard aus config.toml)
 Ergebnis: eine JSON-Zeile je Meldung, Exit 1 bei Fehlern,
          2 wenn PySide6 oder die Quickshell-Typen fehlen.
 Ausgabe: {"t": "error"|"warning"|"info", "file": "quickshell/…", "line": n, "msg": "…"}
@@ -169,7 +170,7 @@ def make_runner(tmp: Path, samples: dict | None = None):
     return runner
 
 
-def write_theme(dst: Path, palette: str | None = None) -> None:
+def write_theme(dst: Path, palette: str | None = None, ui_size: float | None = None) -> None:
     """colors.json (Matugen-Vorlage mit der Test-Palette aus tests/matugen_render.py) und fonts.json
     (fontgen-Vorlage mit dem Standardprofil) – wie nach install.sh, damit Theme.qml echte Werte hat."""
     import tomllib
@@ -184,7 +185,10 @@ def write_theme(dst: Path, palette: str | None = None) -> None:
     (dst / "colors.json").write_text(matugen_render.render(tpl.read_text(), mode="dark" if not pal or p["dark"] else "light",
                                                            palette=pal))
     cfg = tomllib.loads((ROOT / "fontgen/.config/fontgen/config.toml").read_text())
-    prof = cfg["profiles"][cfg["profile"]]
+    prof = dict(cfg["profiles"][cfg["profile"]])
+    if ui_size:   # größere Schrift (fontgen size …) – prüft, ob die Oberfläche mitwächst
+        prof["mono_size"] = round(prof["mono_size"] * ui_size / prof["ui_size"], 1)
+        prof["ui_size"] = ui_size
     fonts = {"ui": prof["ui"], "mono": prof["mono"], "accent": prof.get("accent", prof["ui"]),
              "ui_px": round(prof["ui_size"] * 4 / 3), "mono_px": round(prof["mono_size"] * 4 / 3)}
     text = (ROOT / "fontgen/.config/fontgen/templates/quickshell.json").read_text()
@@ -225,7 +229,7 @@ def write_quellen(state: Path) -> None:
 
 
 def prepare(tmp: Path, src: Path = QS, palette: str | None = None,
-            screen_size: tuple[int, int] = (1920, 1080)) -> tuple[Path, dict]:
+            screen_size: tuple[int, int] = (1920, 1080), ui_size: float | None = None) -> tuple[Path, dict]:
     """Attrappen + qs-Modulbaum nach tmp; Rückgabe (Pfad der shell.qml-Kopie, {Kopie: Original})."""
     types, _ = qs_lint.quickshell_types()
     home = tmp / "home"
@@ -235,7 +239,7 @@ def prepare(tmp: Path, src: Path = QS, palette: str | None = None,
            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
            "XDG_STATE_HOME": str(home / ".local/state"), "XDG_CACHE_HOME": str(home / ".cache"),
            "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"}
-    write_theme(home / ".config/quickshell", palette)
+    write_theme(home / ".config/quickshell", palette, ui_size)
     write_hwprofil(tmp / "sys", home / ".local/state")
     write_quellen(home / ".local/state")
     (home / ".config/hypr").symlink_to(ROOT / "hypr/.config/hypr")   # keybinds.py liest die echte Config
@@ -338,7 +342,8 @@ def with_shots(steps: list[tuple[str, str]], only: str | None = None) -> list[tu
 
 def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = None, step_ms: int = 60,
         samples: dict | None = None, shots_dir: Path | None = None,
-        screen_size: tuple[int, int] = (1920, 1080), palette: str | None = None) -> list[dict]:
+        screen_size: tuple[int, int] = (1920, 1080), palette: str | None = None,
+        ui_size: float | None = None) -> list[dict]:
     """shots_dir: Bild-Prüfstand – Bildschirm in Schritten „📷 …“ (with_shots) fotografieren."""
     """steps: [(Name, JS-Anweisungen)] – laufen nach dem Start nacheinander (QsSim.handlers[ziel].fn(…),
     Singletons aus Quickshell/qs.services sind importiert). Jede Meldung bekommt den laufenden Schritt.
@@ -353,7 +358,7 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
     out: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="qssim-") as t:
         tmp = Path(t)
-        shell, mapping = prepare(tmp, src, palette, screen_size)
+        shell, mapping = prepare(tmp, src, palette, screen_size, ui_size)
 
         def where(url: str) -> str:
             p = url.removeprefix("file://")
@@ -731,7 +736,9 @@ def main(argv: list[str]) -> int:
             if palette not in paletten.load():
                 print(f"unbekannte Palette {palette} (python3 tests/paletten.py)", file=sys.stderr)
                 return 2
-        found = run(ms, src, steps, samples=samples, shots_dir=shots_dir, screen_size=size, palette=palette)
+        ui_size = float(argv[argv.index("--schrift") + 1]) if "--schrift" in argv else None
+        found = run(ms, src, steps, samples=samples, shots_dir=shots_dir, screen_size=size, palette=palette,
+                    ui_size=ui_size)
         if shots_dir is not None:
             import qs_bild
             taken = [f["data"] for f in found if f["t"] == "shot"]

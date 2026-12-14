@@ -5,13 +5,13 @@ tests/qs_sim.py --zustand belebt --klicken --bilder), mit einer gemeinsamen Übe
 Aufruf:  python3 tests/qs_bilder.py <ordner> [--schnell] [--nur <regex>]
          python3 tests/qs_bilder.py <ordner> --vergleich <git-ref> [--nur <regex>]
          --schnell   nur Standard (1920×1080, monochrome-dunkel) – so läuft es in ./check.sh
-         ohne        alle GROESSEN × alle Paletten aus tests/paletten.json (dauert einige Minuten)
+         ohne        alle GROESSEN, alle Paletten aus tests/paletten.json und größere Schrift (einige Minuten)
          --vergleich die Oberfläche (quickshell/) aus <git-ref> und die aktuelle mit Standardgröße/-palette
                      fotografieren und nur die Ansichten zeigen, die sich unterscheiden (alt | neu | Differenz),
                      <ordner>/vergleich.html. Exit 0 auch bei Unterschieden; Prüfbefunde wie oben
 Ergebnis: <ordner>/index.html (Tabelle Ansicht × Kombination, Befunde je Kombination),
           <ordner>/<kombination>/… (Bilder, wie qs_sim --bilder). Exit 1, wenn eine Kombination Fehler hat;
-          Fehler bei anderen als der Standard-Palette sind Hinweise (Exit 0), solange --streng fehlt.
+          Fehler bei anderen Paletten/größerer Schrift (SCHRIFTEN) sind Hinweise (Exit 0), solange --streng fehlt.
 """
 import html
 import json
@@ -26,23 +26,29 @@ import paletten  # noqa: E402
 
 # 1366×768: T470 mit HD-Panel, 1920×1080: T470 FHD, 2560×1440: externer Monitor
 GROESSEN = ["1920x1080", "1366x768", "2560x1440"]
+# größere Oberflächenschrift (fontgen size 13 12 statt 10) – wächst die Oberfläche mit?
+SCHRIFTEN = [13]
 
 
-def combos(schnell: bool) -> list[tuple[str, str]]:
+def combos(schnell: bool) -> list[tuple[str, str, float | None]]:
     if schnell:
-        return [(GROESSEN[0], paletten.STANDARD)]
+        return [(GROESSEN[0], paletten.STANDARD, None)]
     pals = list(paletten.load())
-    # Größen mit der Standardpalette, Paletten auf der Standardgröße – deckt beides ab, ohne n×m Läufe
-    return [(g, paletten.STANDARD) for g in GROESSEN] + [(GROESSEN[0], p) for p in pals if p != paletten.STANDARD]
+    # Größen mit der Standardpalette, Paletten/Schriften auf der Standardgröße – deckt alles ab, ohne n×m Läufe
+    return ([(g, paletten.STANDARD, None) for g in GROESSEN]
+            + [(GROESSEN[0], p, None) for p in pals if p != paletten.STANDARD]
+            + [(GROESSEN[0], paletten.STANDARD, s) for s in SCHRIFTEN])
 
 
-def run_one(dst: Path, size: str, palette: str, nur: str | None, src: Path | None = None, name: str = "") -> dict:
-    out = dst / (name or f"{size}-{palette}")
+def run_one(dst: Path, size: str, palette: str, nur: str | None, src: Path | None = None, name: str = "",
+            schrift: float | None = None) -> dict:
+    out = dst / (name or f"{size}-{palette}" + (f"-{schrift:g}pt" if schrift else ""))
     cmd = [sys.executable, str(HERE / "qs_sim.py"), "--zustand", "belebt", "--klicken", "--bilder", str(out),
-           "--groesse", size, "--palette", palette] + (["--nur", nur] if nur else []) + (["--src", str(src)] if src else [])
+           "--groesse", size, "--palette", palette] + (["--nur", nur] if nur else []) + (["--src", str(src)] if src else []) \
+        + (["--schrift", f"{schrift:g}"] if schrift else [])
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     events = [json.loads(ln) for ln in r.stdout.splitlines() if ln.startswith("{")]
-    return {"name": out.name, "size": size, "palette": palette, "rc": r.returncode,
+    return {"name": out.name, "size": size, "palette": palette, "schrift": schrift, "rc": r.returncode,
             "shots": [e["data"] for e in events if e["t"] == "shot"],
             "errors": [e["msg"] for e in events if e["t"] == "error"],
             "hints": [e["msg"] for e in events if e["t"] == "hint"],
@@ -179,10 +185,11 @@ def main(argv: list[str]) -> int:
     todo = combos("--schnell" in argv)
     dst.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=2) as ex:
-        results = list(ex.map(lambda c: run_one(dst, c[0], c[1], nur), todo))
+        results = list(ex.map(lambda c: run_one(dst, c[0], c[1], nur, schrift=c[2]), todo))
     rc = 0
     for r in results:
-        gate = r["palette"] == paletten.STANDARD or "--streng" in argv
+        # blockierend nur, was Jason gerade nutzt (Standardpalette, Schrift aus config.toml); der Rest sind Hinweise
+        gate = (r["palette"] == paletten.STANDARD and not r["schrift"]) or "--streng" in argv
         if r["rc"] not in (0, 1):
             print(f"✗ {r['name']}: Prüfstand nicht lauffähig (Exit {r['rc']})\n{r['stderr']}")
             rc = 2
