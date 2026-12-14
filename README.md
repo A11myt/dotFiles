@@ -15,7 +15,7 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `matugen` | `~/.config/matugen` | Farb-Templates für alle Apps, `wallthemes.toml`, Timer für Hell/Dunkel und Nachtlicht |
 | `fontgen` | `~/.config/fontgen` | Schrift-Profile (wie Matugen, nur für Schriften) |
 | `alacritty` | `~/.config/…` | Terminal |
-| `nvim` | `~/.config/nvim` | AstroNvim v5 |
+| `nvim` | `~/.config/nvim` | AstroNvim v6, Plugin-Stände fest in `lazy-lock.json` – Aufbau und Pflege: [nvim/.config/nvim/README.md](nvim/.config/nvim/README.md) |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk` | `~/.config/…` | GTK-3/4-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
 | `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer`; `dotdoctor-bericht.timer` – sonntags Wochenbericht per `fernmeldung`; `abnahme-auto.timer` – wöchentlich `abnahme lauf --ja --alle` |
