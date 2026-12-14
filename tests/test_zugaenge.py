@@ -233,6 +233,83 @@ class Gh(Base):
         self.assertEqual(zugaenge.pruefe(eintrag("gh"), NOW)[0]["state"], "warn")
 
 
+@unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen fehlt")
+class GitHub(Base):
+    def setUp(self):
+        super().setUp()
+        self.patch(CACHE=self.home / ".cache/zugaenge/github.json")
+        self.ssh = self.home / ".ssh"
+        self.ssh.mkdir()
+
+    def key(self, name: str, ziel: Path | None = None) -> str:
+        p = (ziel or self.ssh) / name
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "x", "-C", "c", "-f", str(p)], check=True)
+        return p.with_name(name + ".pub").read_text().strip()
+
+    def iso(self, tage_her: float) -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - tage_her * TAG))
+
+    def test_fingerabdruck_wie_ssh_keygen(self):
+        pub = self.key("id_ed25519")
+        r = subprocess.run(["ssh-keygen", "-l", "-E", "sha256", "-f", str(self.ssh / "id_ed25519.pub")],
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(zugaenge.ssh_fp_aus_text(pub), r.stdout.split()[1])
+        self.assertEqual(zugaenge.ssh_fp_aus_text("kaputt"), "")
+
+    def test_abgleich(self):
+        hier = self.key("id_ed25519")
+        anderswo = self.home / "anderswo"
+        anderswo.mkdir()
+        alt = self.key("k", anderswo)
+        api = {
+            "user/keys": [{"id": 1, "key": hier, "title": "Laptop", "created_at": self.iso(100),
+                           "last_used": self.iso(2)},
+                          {"id": 2, "key": alt, "title": "Altes Netbook", "created_at": self.iso(900),
+                           "last_used": self.iso(400)},
+                          {"id": 3, "key": alt, "title": "Neu", "created_at": self.iso(10), "last_used": None},
+                          {"id": 4, "key": alt, "title": "Vergessen", "created_at": self.iso(200), "last_used": None}],
+            "user/ssh_signing_keys": None,
+            "user/gpg_keys": [{"id": 9, "key_id": "1111222233334444", "name": "", "emails": [{"email": "x@y.z"}],
+                               "subkeys": [], "created_at": self.iso(10), "expires_at": None}],
+        }
+
+        def gh_api(cmd, timeout=15):
+            if cmd[:2] == ["gh", "api"]:
+                d = api[cmd[-1]]
+                return (0, json.dumps(d)) if d is not None else (1, '{"message":"Not Found"}')
+            return self.fake_run(cmd, timeout)
+        self.patch(run=gh_api)
+        self.ausgaben["gpg"] = (0, gpg_zeilen(None, "F" * 40))
+        inv = zugaenge.inventar([eintrag("ssh"), eintrag("gpg")], NOW)
+        gh = zugaenge.github_daten(None)
+        self.assertEqual(gh["fehlt"], {"signieren": "read:ssh_signing_key"})
+        ab = zugaenge.github_abgleich(inv, gh, NOW)
+        hier_e = [e for e in ab if e["gruppe"] == "hier"]
+        fremd_e = {e["github_id"]: e for e in ab if e["gruppe"] == "fremd"}
+        self.assertEqual(hier_e[0]["state"], "ok")
+        self.assertIn("„Laptop“, zuletzt benutzt vor 2 Tagen", hier_e[0]["msg"])
+        self.assertIn("GPG FFFFFFFFFFFFFFFF: nicht bei GitHub", hier_e[1]["msg"])
+        self.assertEqual(fremd_e[2]["state"], "warn")                 # über ein Jahr unbenutzt
+        self.assertIn("gh ssh-key delete 2", fremd_e[2]["detail"])
+        self.assertEqual(fremd_e[3]["state"], "info")                 # frisch angelegt, noch nie benutzt
+        self.assertEqual(fremd_e[4]["state"], "warn")                 # seit 200 Tagen nie benutzt
+        self.assertIn("x@y.z", fremd_e[9]["msg"])
+        self.assertTrue(any(e["gruppe"] == "rechte" and "read:ssh_signing_key" in e["detail"] for e in ab))
+        self.assertIn("Bei GitHub, aber nicht auf diesem Gerät", zugaenge.github_text(ab, gh, NOW, farbe=False))
+
+    def test_cache_und_offline(self):
+        aufrufe = []
+
+        def holer():
+            aufrufe.append(1)
+            return {"zeit": time.time(), "listen": {"auth": [], "signieren": [], "gpg": []}, "fehlt": {}}
+        zugaenge.github_daten(zugaenge.GITHUB_EVERY, holer)
+        zugaenge.github_daten(zugaenge.GITHUB_EVERY, holer)
+        self.assertEqual(len(aufrufe), 1)                              # zweiter Aufruf aus dem Cache
+        offline = {"zeit": time.time(), "listen": {"auth": None, "signieren": None, "gpg": None}, "fehlt": {}}
+        self.assertEqual(zugaenge.github_daten(None, lambda: offline)["listen"]["auth"], [])   # alter Stand bleibt
+
+
 class Cli(unittest.TestCase):
     def test_json_und_exit(self):
         with tempfile.TemporaryDirectory() as d:

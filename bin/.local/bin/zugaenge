@@ -8,10 +8,15 @@ und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
   zugaenge                 Inventar: was ist da, was fehlt, was ist schwach (Exit 1 bei ✗)
   zugaenge liste [--json]  dasselbe (mit --json für dotdoctor und das Dashboard)
   zugaenge zeige <id>      ein Zugang mit „wofür“, „widerrufen“ und „erneuern“
+  zugaenge github [--frisch] [--json]
+                           SSH-/GPG-Schlüssel dieses Geräts gegen die bei GitHub hinterlegten: wo ist welcher
+                           hinterlegt, welche Schlüssel bei GitHub gehören zu keinem Schlüssel hier (⚠, wenn seit
+                           einem Jahr unbenutzt). GitHub wird höchstens einmal am Tag gefragt (--frisch: jetzt)
 
 Exit-Code: 0 = in Ordnung (auch mit ⚠), 1 = mindestens ein ✗, 2 = Aufruf oder Katalog falsch.
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -19,6 +24,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 HOME = Path.home()
@@ -405,6 +411,173 @@ def inventar(katalog: list[dict], now: float | None = None) -> list[dict]:
     return res
 
 
+# ── GitHub-Abgleich (zugaenge github) ──────────────────────────────
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "zugaenge/github.json"
+GITHUB_EVERY = 86400            # GitHub höchstens einmal am Tag fragen (dotdoctor, Wache)
+UNBENUTZT_TAGE = 365            # fremder Schlüssel so lange nicht benutzt → vergessen?
+NIE_BENUTZT_TAGE = 90           # … oder so lange hinterlegt und nie benutzt
+GH_LISTEN = {"auth": ("user/keys", "read:public_key"),
+             "signieren": ("user/ssh_signing_keys", "read:ssh_signing_key"),
+             "gpg": ("user/gpg_keys", "read:gpg_key")}
+
+
+def ssh_fp_aus_text(key: str) -> str:
+    """„ssh-ed25519 AAAA… kommentar“ → SHA256:… wie ssh-keygen -l (ohne ssh-keygen)."""
+    teile = key.split()
+    try:
+        blob = base64.b64decode(teile[1], validate=True)
+    except (IndexError, ValueError):
+        return ""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def _iso(t: str | None) -> float | None:
+    if not t:
+        return None
+    try:
+        return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def github_holen() -> dict:
+    """Schlüssel-Listen von GitHub über gh: {"zeit", "listen": {art: [..] | None}, "fehlt": {art: scope}}.
+    Nur öffentliche Schlüssel und Metadaten – nichts Geheimes. None = keine Berechtigung/kein Netz."""
+    res = {"zeit": time.time(), "listen": {}, "fehlt": {}}
+    for art, (pfad, scope) in GH_LISTEN.items():
+        rc, out = run(["gh", "api", "--paginate", pfad], timeout=30)
+        try:
+            daten = json.loads(out) if rc == 0 else None
+        except ValueError:
+            daten = None
+        if not isinstance(daten, list):
+            res["listen"][art] = None
+            res["fehlt"][art] = "gh fehlt" if rc == 127 else scope
+            continue
+        if art == "gpg":
+            res["listen"][art] = [{"id": k.get("id"), "titel": k.get("name") or ", ".join(
+                e.get("email", "") for e in k.get("emails") or []),
+                "keyids": [k.get("key_id", "")] + [s.get("key_id", "") for s in k.get("subkeys") or []],
+                "erstellt": k.get("created_at"), "ablauf": k.get("expires_at")} for k in daten]
+        else:
+            res["listen"][art] = [{"id": k.get("id"), "titel": k.get("title", ""),
+                                   "fingerabdruck": ssh_fp_aus_text(k.get("key", "")),
+                                   "erstellt": k.get("created_at"), "zuletzt": k.get("last_used")} for k in daten]
+    return res
+
+
+def github_daten(max_alter: float | None = GITHUB_EVERY, holer=None) -> dict | None:
+    """Zwischengespeicherte GitHub-Listen; älter als max_alter (None = immer neu) → neu holen.
+    Ohne Netz/gh bleibt der alte Stand stehen (mit seinem Zeitstempel)."""
+    alt = None
+    try:
+        alt = json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        pass
+    if alt and max_alter is not None and time.time() - alt.get("zeit", 0) < max_alter:
+        return alt
+    neu = (holer or github_holen)()
+    if all(v is None for v in neu["listen"].values()):
+        return alt or neu
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CACHE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(neu, ensure_ascii=False))
+    tmp.replace(CACHE)
+    return neu
+
+
+def github_abgleich(inv: list[dict], gh: dict, now: float) -> list[dict]:
+    """Lokale Schlüssel ↔ GitHub als Einträge (state, msg, detail) – Gruppen „hier“, „fremd“, „rechte“."""
+    out = []
+    lokal_ssh = {e["fingerabdruck"]: e for z in inv if z["art"] == "ssh" for e in z["eintraege"]
+                 if e.get("fingerabdruck")}
+    lokal_gpg = {e["fingerabdruck"].upper(): e for z in inv if z["art"] == "gpg" for e in z["eintraege"]
+                 if e.get("fingerabdruck")}
+    listen = gh.get("listen", {})
+    for art, scope in gh.get("fehlt", {}).items():
+        if scope == "gh fehlt":
+            out.append(eintrag("info", "gh nicht installiert – kein Abgleich mit GitHub", gruppe="rechte", art=art))
+        else:
+            out.append(eintrag("info", f"{GH_NAME[art]}: nicht abrufbar (keine Berechtigung oder offline)",
+                               f"gh auth refresh -h github.com -s {scope}", gruppe="rechte", art=art))
+    # Diese Geräte-Schlüssel: wo sind sie hinterlegt?
+    for fp, e in lokal_ssh.items():
+        wo = [(art, k) for art in ("auth", "signieren") for k in listen.get(art) or [] if k["fingerabdruck"] == fp]
+        name = e["datei"].removeprefix("~/.ssh/")
+        if wo:
+            teile = []
+            for art, k in wo:
+                zuletzt = _iso(k.get("zuletzt"))
+                teile.append(f"{GH_NAME[art]} als „{k['titel']}“"
+                             + (f", zuletzt benutzt {_tage(now - zuletzt)}" if zuletzt else ""))
+            out.append(eintrag("ok", f"{name}: bei GitHub – " + "; ".join(teile), gruppe="hier",
+                               fingerabdruck=fp, github_ids=[k["id"] for _, k in wo]))
+        elif listen.get("auth") is not None:
+            out.append(eintrag("info", f"{name}: nicht bei GitHub hinterlegt", gruppe="hier", fingerabdruck=fp))
+    for fpr, e in lokal_gpg.items():
+        k = next((k for k in listen.get("gpg") or [] if any(fpr.endswith(i.upper()) for i in k["keyids"] if i)), None)
+        if k:
+            out.append(eintrag("ok", f"GPG {fpr[-16:]}: bei GitHub", gruppe="hier", fingerabdruck=fpr,
+                               github_ids=[k["id"]]))
+        elif listen.get("gpg") is not None:
+            out.append(eintrag("info", f"GPG {fpr[-16:]}: nicht bei GitHub hinterlegt", gruppe="hier",
+                               fingerabdruck=fpr))
+    # Schlüssel bei GitHub, die zu keinem Schlüssel auf diesem Gerät gehören
+    for art in ("auth", "signieren"):
+        for k in listen.get(art) or []:
+            if k["fingerabdruck"] in lokal_ssh:
+                continue
+            erstellt, zuletzt = _iso(k.get("erstellt")), _iso(k.get("zuletzt"))
+            state, teile = "info", [f"seit {_datum(erstellt)}" if erstellt else ""]
+            if zuletzt:
+                teile.append(f"zuletzt benutzt {_tage(now - zuletzt)}")
+                if art == "auth" and now - zuletzt > UNBENUTZT_TAGE * 86400:
+                    state = "warn"
+            elif art == "auth":
+                teile.append("nie benutzt")
+                if erstellt and now - erstellt > NIE_BENUTZT_TAGE * 86400:
+                    state = "warn"
+            detail = (f"Vergessenes Gerät? Entfernen: gh ssh-key delete {k['id']}  "
+                      f"(oder https://github.com/settings/keys)") if state == "warn" else ""
+            out.append(eintrag(state, f"{GH_NAME[art]} „{k['titel']}“ ({', '.join(filter(None, teile))})", detail,
+                               gruppe="fremd", fingerabdruck=k["fingerabdruck"], github_id=k["id"]))
+    for k in listen.get("gpg") or []:
+        if not any(f.endswith(i.upper()) for f in lokal_gpg for i in k["keyids"] if i):
+            ablauf = _iso(k.get("ablauf"))
+            abgelaufen = ablauf is not None and ablauf < now
+            out.append(eintrag("info", f"GPG „{k['titel'] or k['keyids'][0]}“"
+                               + (" (abgelaufen)" if abgelaufen else ""), gruppe="fremd", github_id=k["id"]))
+    return out
+
+
+GH_NAME = {"auth": "Anmelde-Schlüssel", "signieren": "Signier-Schlüssel", "gpg": "GPG-Schlüssel"}
+
+
+def _tage(sek: float) -> str:
+    t = int(sek // 86400)
+    return "heute" if t <= 0 else "gestern" if t == 1 else f"vor {t} Tagen"
+
+
+def _datum(t: float) -> str:
+    return time.strftime("%d.%m.%Y", time.localtime(t))
+
+
+def github_text(ab: list[dict], gh: dict, now: float, farbe: bool = True) -> str:
+    sym = C if farbe else {"ok": "✓", "warn": "⚠", "fail": "✗", "info": "·"}
+    zeilen = []
+    for gruppe, titel in (("hier", "Schlüssel dieses Geräts"), ("fremd", "Bei GitHub, aber nicht auf diesem Gerät"),
+                          ("rechte", "Nicht geprüft")):
+        es = [e for e in ab if e["gruppe"] == gruppe]
+        if es:
+            zeilen.append(titel)
+            for e in es:
+                zeilen.append(f"    {sym[e['state']]} {e['msg']}")
+                zeilen += [f"        {d}" for d in e["detail"].splitlines() if d]
+    zeilen.append("")
+    zeilen.append(f"Stand GitHub: {_tage(now - gh.get('zeit', now))} (neu holen: zugaenge github --frisch)")
+    return "\n".join(zeilen)
+
+
 # ── Ausgabe ────────────────────────────────────────────────────────
 
 def text(inv: list[dict], farbe: bool = True) -> str:
@@ -445,7 +618,7 @@ def exit_code(inv: list[dict]) -> int:
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     flags = {a for a in argv if a.startswith("--")}
-    unbekannt = flags - {"--json"}
+    unbekannt = flags - {"--json", "--frisch"}
     if unbekannt:
         print(f"zugaenge: unbekannte Option {sorted(unbekannt)[0]} (zugaenge --help)", file=sys.stderr)
         return 2
@@ -459,6 +632,16 @@ def main(argv: list[str]) -> int:
         else:
             print(text(inv, farbe))
         return exit_code(inv)
+    if cmd == "github":
+        now = time.time()
+        gh = github_daten(None if "--frisch" in flags else GITHUB_EVERY)
+        ab = github_abgleich(inventar([z for z in katalog_laden() if z["art"] in ("ssh", "gpg")], now), gh, now)
+        if "--json" in flags:
+            print(json.dumps({"format": JSON_FORMAT, "zeit": int(now), "stand_github": int(gh.get("zeit", 0)),
+                              "abgleich": ab}, ensure_ascii=False, indent=1))
+        else:
+            print(github_text(ab, gh, now, farbe))
+        return 0
     if cmd == "zeige" and len(args) == 2:
         kat = [z for z in katalog_laden() if z["id"] == args[1]]
         if not kat:
