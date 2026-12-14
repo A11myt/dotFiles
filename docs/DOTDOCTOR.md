@@ -26,6 +26,7 @@ zeigt sie, `dotdoctor --nur sich,back` prüft nur diese (eindeutiger Anfang reic
 | `oberflaeche` | Oberfläche & Dienste | ✗ | Programme der Oberfläche, Quickshell-IPC, Timer, Emoji, Browser |
 | `fernmeldung` | Fernmeldung | ✗ | eingerichtet, Warteschlange, abgelehnte Meldungen, Puls |
 | `abnahme` | Abnahme | nie | Stand von `abnahme` |
+| `zugaenge` | Zugänge | ✗ | aus `zugaenge`: fehlende Schlüsselbund-Einträge, schwache SSH-Schlüssel (DSA/kurzer RSA), GPG läuft ab, gh-Token im Klartext, restic-Passwort/Backup-Ziel nicht als „außerhalb gesichert“ bestätigt, Notfallkarte fehlt/veraltet, vergessene Schlüssel bei GitHub (nur aus dem Cache von `zugaenge github`, kein Netz) |
 
 Ohne `--nur` gilt: Exit 1, sobald irgendwo ein ✗ steht. `--sicherheit`, `--hardware`, `--programme`, `--abnahme` und
 `--neuaufbau` sind Kurzformen von `--nur <abschnitt>`. Falscher Abschnitt bei `--nur`: Exit 2.

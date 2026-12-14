@@ -50,7 +50,46 @@ neue Lücke mit Update auftaucht – jedes Problem einmal, nicht bei jedem Lauf.
 Nicht geprüft: Secure Boot, BIOS-Passwort, Firmware-Updates (`fwupdmgr get-updates`), Browser-Erweiterungen,
 Flatpak-Rechte. Das ist bewusst Handarbeit.
 
+## Zugänge im Blick (`zugaenge`)
+
+Welche Schlüssel, Passwörter und Tokens liegen auf diesem Gerät? `zugaenge` listet sie aus dem Katalog
+[zugaenge.toml](zugaenge.toml) auf – nur *ob* sie da sind und Eckdaten, nie Werte:
+
+```bash
+zugaenge                     # Inventar: Schlüsselbund, SSH, GPG, gh, Kalender, Klartext-Dateien
+zugaenge zeige restic        # wofür, wie widerrufen, wie erneuern
+zugaenge github              # welche SSH-/GPG-Schlüssel bei GitHub hinterlegt sind – und welche zu keinem Gerät hier gehören
+zugaenge notfall             # persönliche Notfallkarte (s. u.) → ausdrucken / in den Passwortmanager
+zugaenge bestaetigt restic   # „das restic-Passwort liegt auch im Passwortmanager“ (jährlich erneuern)
+zugaenge erneuern ssh        # SSH-Schlüssel austauschen: neu erzeugen, bei GitHub hinterlegen, testen, erst dann tauschen
+```
+
+**Warum „außerhalb bestätigen“?** restic-Passwort und Zugang zum Backup-Ziel liegen im Schlüsselbund – also auf dem
+Laptop. Ist der weg und das Passwort nirgends sonst, ist auch das Backup verloren. dotdoctor (Abschnitt „Zugänge“)
+warnt, bis `zugaenge bestaetigt restic` bzw. `backup-ziel` gelaufen ist, und erinnert nach einem Jahr wieder.
+Genauso die Notfallkarte: Nach `zugaenge bestaetigt notfallkarte` merkt sich `zugaenge` ihren Inhalt; kommt ein
+Schlüssel oder Konto dazu, meldet dotdoctor „Notfallkarte veraltet“ (`zugaenge notfall --diff` zeigt, was neu ist).
+
+Die **Wache** meldet aus diesem Bereich nur, was sich unbemerkt ändert: ein GPG-Schlüssel läuft in 30 Tagen ab, oder
+bei GitHub hängt ein Anmelde-Schlüssel, der seit einem Jahr (bzw. seit 90 Tagen nach dem Anlegen) nie benutzt wurde –
+meist ein vergessenes altes Gerät (`gh ssh-key delete <id>`). GitHub wird dafür höchstens einmal am Tag gefragt.
+
+| Befund (dotdoctor „Zugänge“) | Was tun |
+|---|---|
+| Schlüsselbund nicht erreichbar | anmelden (der Bund wird mit dem Login entsperrt); `secret-tool` kommt aus `libsecret` |
+| … fehlt im Schlüsselbund | Befehl aus der Detailzeile (`secret-tool store …`) |
+| außerhalb des Geräts gesichert? | in den Passwortmanager/auf Papier, dann `zugaenge bestaetigt <id>` (Knopf „Beheben“) |
+| Notfallkarte noch nie abgelegt / veraltet | `zugaenge notfall`, ablegen, `zugaenge bestaetigt notfallkarte` (Knopf „Beheben“) |
+| gh: Token im Klartext | `gh auth logout && gh auth login --secure-storage` (Knopf „Beheben“) |
+| GPG läuft in N Tagen ab | `gpg --quick-set-expire <fingerabdruck> 1y`, öffentlichen Schlüssel neu verteilen |
+| SSH: DSA / RSA unter 3072 Bit | `zugaenge erneuern ssh <name>` |
+| GitHub: Anmelde-Schlüssel „…“ lange unbenutzt | gehört er zu keinem Gerät mehr: `gh ssh-key delete <id>` |
+
 ## Laptop verloren oder gestohlen
+
+**Am besten vorher:** `zugaenge notfall` erzeugt diese Liste persönlich – mit den Konten, Fingerabdrücken und
+GitHub-Schlüssel-ids genau dieses Geräts, in der Reihenfolge unten – und sagt, was zum Wiederherstellen nötig ist.
+Ausdrucken oder in den Passwortmanager legen (die Karte enthält keine Passwörter).
 
 Reihenfolge nach Schaden, den ein Finder anrichten kann:
 
@@ -66,7 +105,7 @@ Reihenfolge nach Schaden, den ein Finder anrichten kann:
    Vorher lohnt ein Blick ins healthchecks-Konto: Der letzte Puls von `dotdoctor-watch`/`backup` zeigt, wann der
    Laptop zuletzt lief (und mit Netz war).
 7. **Neuer Rechner**: [WIEDERHERSTELLUNG.md](WIEDERHERSTELLUNG.md) – dabei neue SSH-Schlüssel erzeugen statt die
-   aus dem Backup weiter zu nutzen.
+   aus dem Backup weiter zu nutzen (`zugaenge erneuern ssh`), danach `zugaenge`: alles ✓? Neue Notfallkarte ablegen.
 
 Ist die Platte mit LUKS verschlüsselt und der Laptop war gesperrt oder aus, sind die Daten selbst sicher; die
 Schritte oben sind dann Vorsicht, nicht Pflicht. Ohne LUKS ist alles in `~` lesbar – inklusive Schlüsselbund-Datei
