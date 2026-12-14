@@ -1,0 +1,6 @@
+    // Feste Uhrzeit (Montag, 14.12.2026, 9:41) statt 1.1.1970 – Bilder des Prüfstands sehen echt aus und
+    // bleiben zwischen zwei Läufen gleich (qs-check --bilder --vergleich)
+    property var date: new Date(2026, 11, 14, 9, 41, 0)
+    property int hours: 9
+    property int minutes: 41
+    property int seconds: 0

@@ -88,7 +88,7 @@ Werte (`dotdoctor --nur <Tab>` → Abschnitte, `abnahme zeige <Tab>` → Prüfun
 | [`hwprofil`](docs/WERKZEUGE.md#hwprofil) | Auf welcher Hardware laufe ich? Merkmale für Pakete, `/etc`, Hyprland und Quickshell |
 | [`quellen`](docs/WERKZEUGE.md#quellen) | Stand der Datenquellen der Oberfläche (Wetter, Nachrichten, Mail, Twitch, Kalender): warum ein Widget leer ist, seit wann alte Daten |
 | [`nvimpflege`](docs/WERKZEUGE.md#nvimpflege) | Neovim auf dem Repo-Stand: Plugins gegen `lazy-lock.json`, Mason-Werkzeuge, Rechtschreibung; `restore` stellt alles her (läuft auch in `bootstrap.sh`) |
-| [`qs-check`](docs/WERKZEUGE.md#qs-check) | Quickshell-QML prüfen, bevor es live geht (qmllint + Prüfstand) |
+| [`qs-check`](docs/WERKZEUGE.md#qs-check) | Quickshell-QML prüfen, bevor es live geht (qmllint + Prüfstand; `--bilder`: Bilder aller Ansichten mit Layout-/Kontrastprüfung) |
 | [`werkzeuge`](docs/WERKZEUGE.md#werkzeuge) | Übersicht der eigenen Befehle, Hilfe, Wörter für die Tab-Vervollständigung, `handbuch` schreibt [docs/WERKZEUGE.md](docs/WERKZEUGE.md) |
 | [`wallthemes`](docs/WERKZEUGE.md#wallthemes) | Matugen mit Cache pro Wallpaper; Hell/Dunkel nach Sonnenstand |
 | [`fontgen`](docs/WERKZEUGE.md#fontgen) | Schrift-Profile systemweit setzen |
@@ -193,7 +193,7 @@ fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
 ```
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
@@ -285,6 +285,21 @@ der `pacman.conf` aus `system/`:
   Prüfstand mit Beispieldaten und mit falschen Antworten laufen. So fiel z. B. auf, dass Qts JS-Engine kein `flatMap` kennt. `colors.json`/`fonts.json` kommen aus den Matugen-/fontgen-Vorlagen.
   `tests/test_qs_sim.py` prüft beide Zustände, dass alle `IpcHandler` entstanden sind, und macht Gegenproben.
   Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken` (eine JSON-Zeile je Meldung/Befehl, mit Schritt).
+- **Bild-Prüfstand** (`tests/qs_bild.py`, `tests/qs_bilder.py`, `qs-check --bilder`) – derselbe Prüfstand legt die
+  Fenster wie Hyprland (layer-shell: Anker, Ränder, exklusive Zone der Leiste, Ebenen, Popups) auf einen Bildschirm
+  und fotografiert nach jedem Schritt (Qt offscreen, Software-Renderer, kein Display nötig). Geprüft wird jedes Bild:
+  Texte/Flächen, die aus einer clip-Fläche, ihrer Karte oder dem Fenster ragen (Wayland schneidet am Fensterrand ab),
+  Fenster außerhalb des Bildschirms und der Kontrast jedes unverdeckten Textes gegen seinen gerenderten Hintergrund
+  (WCAG: unter 3:1 Fehler, unter 4.5:1 Hinweis). Farben aus echten Material-3-Paletten (`tests/paletten.json`, erzeugt
+  wie Matugen mit `python3 tests/paletten.py erzeugen`), Standard `monochrome-dunkel`. `./check.sh` prüft 1920×1080
+  mit der Standardpalette; `qs-check --bilder` zusätzlich 1366×768 (T470 HD), 2560×1440, alle Paletten und
+  13-pt-Schrift (`--schrift`, wie `fontgen size 13 12`; nicht blockierend, wie die anderen Paletten) und
+  schreibt eine Übersicht `~/.cache/qs-bilder/index.html` (Ansicht × Kombination). Bewusste Ausnahmen mit Grund in
+  `qs_bild.LAYOUT_OK`. Grenzen: Schriften/Symbole sind die des Rechners (auf der claude-box ohne Nerd Font →
+  Symbol-Texte werden nicht auf Kontrast geprüft), Unschärfe/Schatten von Hyprland fehlen, Uhr der Attrappe steht auf 0 Uhr.
+  Von Hand: `python3 tests/qs_sim.py --zustand belebt --klicken --bilder /tmp/qs-bilder [--groesse 1366x768] [--palette …]`.
+  Vorher/Nachher bei QML-Änderungen: `qs-check --bilder --vergleich main` rendert `quickshell/` aus `main` und den
+  Arbeitsstand und zeigt nur geänderte Ansichten (alt | neu | Differenzbild) in `vergleich.html`, dazu neue Befunde.
 - `tests/test_qs_ipc.py` – jedes `qs ipc call <ziel> <funktion> …` (Tasten, Skripte, QML) muss zu einem `IpcHandler`
   passen (Ziel, Funktion, Anzahl Argumente, bekannte Panel-/Seitennamen). `qs ipc` selbst meldet solche Fehler nicht.
 - `tests/test_matugen_templates.py` – rendert alle Matugen-Templates mit einer festen Palette (`tests/matugen_render.py`,

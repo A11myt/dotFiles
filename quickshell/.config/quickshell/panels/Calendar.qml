@@ -99,7 +99,7 @@ DropPanel {
                     anchors.centerIn: parent
                     anchors.verticalCenterOffset: cell.evs.length ? -3 : 0
                     text: cell.model.day
-                    color: cell.isToday ? Theme.fgOnPrimary : cell.model.month !== grid.month ? Theme.outline : (cell.holiday || cell.weekend) ? Theme.tertiary : Theme.fg
+                    color: cell.isToday ? Theme.fgOnPrimary : cell.isSel ? Theme.fgOnPrimaryContainer : cell.model.month !== grid.month ? Theme.outline : (cell.holiday || cell.weekend) ? Theme.tertiary : Theme.fg
                     font.family: Theme.fontUi; font.pixelSize: Theme.fontPx
                     font.bold: cell.isToday || cell.holiday
                     font.underline: cell.holiday

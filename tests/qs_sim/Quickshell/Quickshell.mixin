@@ -3,8 +3,8 @@
         property string model: "Prüfstand"
         property int x: 0
         property int y: 0
-        property int width: 1920
-        property int height: 1080
+        property int width: @SCREEN_W@
+        property int height: @SCREEN_H@
         property real devicePixelRatio: 1
     }
     property var screens: [qsSimScreen]

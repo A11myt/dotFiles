@@ -69,7 +69,7 @@ pruefe = 'o.walls.length === 2 && o.walls[1].name === "meer" && o.currentWall.en
 # scripts/wallhaven.py search → panels/Launcher.qml (Online-Suche)
 befehl = 'scripts/wallhaven\.py search'
 ausgabe = '''{"items":[{"id":"abc123","thumb":"https://th.wallhaven.cc/small/ab/abc123.jpg","full":"https://w.wallhaven.cc/full/ab/wallhaven-abc123.jpg","res":"2560x1440","size":812345},{"id":"def456","thumb":"https://th.wallhaven.cc/small/de/def456.jpg","full":"https://w.wallhaven.cc/full/de/wallhaven-def456.png","res":"1920x1080","size":402311}],"page":1,"lastPage":4}'''
-pruefe = 'o.online.length === 2 && o.onlineLast === 4 && o.onlineError === ""'
+pruefe = 'o.online.length >= 2 && o.onlineLast === 4 && o.onlineError === ""'   # sichtbar (Bild-Prüfstand) lädt es Seite 2 nach
 kaputt = 'o.onlineError !== "" && o.online.length === 0'
 
 [zwischenablage]

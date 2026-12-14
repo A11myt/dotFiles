@@ -55,7 +55,7 @@ def lookup(expr: str, ctx: dict) -> str:
     if parts[0] == "value" and "value" in ctx and len(parts) == 3:
         return field(ctx["value"], parts[2])
     if parts[0] in ("colors", "base16") and len(parts) == 4:
-        table = PALETTE if parts[0] == "colors" else BASE16
+        table = ctx.get("palette", PALETTE) if parts[0] == "colors" else BASE16
         if parts[1] not in table:
             raise TemplateError(f"unbekannte Farbe {parts[0]}.{parts[1]}")
         if parts[2] not in ("default", "dark", "light"):
@@ -71,11 +71,13 @@ def _subst(text: str, ctx: dict) -> str:
 LOOP = re.compile(r"<\*\s*for\s+name\s*,\s*value\s+in\s+colors\s*\*>\n?(.*?)<\*\s*endfor\s*\*>\n?", re.S)
 
 
-def render(text: str, image: str = "/tmp/wall.jpg", mode: str = "dark") -> str:
-    ctx = {"image": image, "mode": mode}
+def render(text: str, image: str = "/tmp/wall.jpg", mode: str = "dark", palette: dict | None = None) -> str:
+    """palette: echte Farben (tests/paletten.py) statt der Testpalette – gleiche Namen."""
+    pal = palette or PALETTE
+    ctx = {"image": image, "mode": mode, "palette": pal}
 
     def loop(m):
-        return "".join(_subst(m.group(1), {**ctx, "name": n, "value": PALETTE[n]}) for n in sorted(PALETTE))
+        return "".join(_subst(m.group(1), {**ctx, "name": n, "value": pal[n]}) for n in sorted(pal))
 
     out = LOOP.sub(loop, text)
     rest = re.search(r"<\*.*?\*>", out)

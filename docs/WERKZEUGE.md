@@ -427,6 +427,13 @@ qs-check – Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geh
   qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und – wenn sich quickshell/ geändert
                        hat – dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
+  qs-check --bilder [ordner]  Bild-Prüfstand: jede Ansicht auf 1366×768/1920×1080/2560×1440, in allen
+                       Farbschemata aus tests/paletten.json und mit 13-pt-Schrift fotografieren, Layout (abgeschnittene/herausragende
+                       Texte) und Kontrast prüfen; Übersicht <ordner>/index.html (Standard ~/.cache/qs-bilder,
+                       einige Minuten)
+  qs-check --bilder [ordner] --vergleich <git-ref>  Vorher/Nachher: Oberfläche aus <git-ref> (z. B. main, HEAD~1)
+                       und den Arbeitsstand fotografieren, nur geänderte Ansichten zeigen (alt | neu | Differenz):
+                       <ordner>/vergleich.html; Exit 1 nur bei neuen Prüfbefunden
 
 Exit-Code: 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt) oder Aufruf falsch.
 Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.

@@ -7,6 +7,13 @@
   qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und – wenn sich quickshell/ geändert
                        hat – dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
+  qs-check --bilder [ordner]  Bild-Prüfstand: jede Ansicht auf 1366×768/1920×1080/2560×1440, in allen
+                       Farbschemata aus tests/paletten.json und mit 13-pt-Schrift fotografieren, Layout (abgeschnittene/herausragende
+                       Texte) und Kontrast prüfen; Übersicht <ordner>/index.html (Standard ~/.cache/qs-bilder,
+                       einige Minuten)
+  qs-check --bilder [ordner] --vergleich <git-ref>  Vorher/Nachher: Oberfläche aus <git-ref> (z. B. main, HEAD~1)
+                       und den Arbeitsstand fotografieren, nur geänderte Ansichten zeigen (alt | neu | Differenz):
+                       <ordner>/vergleich.html; Exit 1 nur bei neuen Prüfbefunden
 
 Exit-Code: 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt) oder Aufruf falsch.
 Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.
@@ -29,10 +36,40 @@ def find_repo() -> Path:
     return repo if (repo / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
 
 
+def bilder(argv: list[str]) -> int:
+    """Bild-Prüfstand über alle Größen und Farbschemata (tests/qs_bilder.py)."""
+    i = argv.index("--bilder")
+    rest = argv[:i] + argv[i + 1:]
+    ziel = HOME / ".cache/qs-bilder"
+    if rest and not rest[0].startswith("-"):
+        ziel = Path(rest.pop(0)).expanduser()
+    extra = []
+    if "--vergleich" in rest:
+        j = rest.index("--vergleich")
+        if j + 1 >= len(rest):
+            print("qs-check: --vergleich braucht einen Git-Stand, z. B. --vergleich main", file=sys.stderr)
+            return 2
+        extra = ["--vergleich", rest[j + 1]]
+        del rest[j:j + 2]
+    if rest:
+        print(f"qs-check: unbekannte Option: {rest[0]} (qs-check --help)", file=sys.stderr)
+        return 2
+    tests = find_repo() / "tests"
+    if not (tests / "qs_bilder.py").exists():
+        print(f"qs-check: {tests}/qs_bilder.py fehlt – Repo nicht gefunden (DOTFILES_REPO setzen)", file=sys.stderr)
+        return 2
+    if importlib.util.find_spec("PySide6") is None:
+        print("– Bild-Prüfstand nicht möglich: pyside6 fehlt (sudo pacman -S pyside6)")
+        return 2
+    return subprocess.run([sys.executable, str(tests / "qs_bilder.py"), str(ziel), *extra]).returncode
+
+
 def main(argv: list[str]) -> int:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0
+    if "--bilder" in argv:
+        return bilder(argv)
     falsch = [a for a in argv if a not in ("--schnell", "--alle")]
     if falsch:
         print(f"qs-check: unbekannte Option: {falsch[0]} (qs-check --help)", file=sys.stderr)
