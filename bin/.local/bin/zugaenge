@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+"""zugaenge – welche Zugänge (Schlüssel, Passwörter, Tokens) liegen auf diesem Gerät, und was tun, wenn es weg ist?
+
+Die Dotfiles sind öffentlich, die Geheimnisse liegen verstreut: im GNOME-Schlüsselbund, in ~/.ssh, ~/.gnupg,
+bei gh und in privaten Dateien. zugaenge listet sie aus dem Katalog docs/zugaenge.toml auf – nur ob sie da sind
+und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
+
+  zugaenge                 Inventar: was ist da, was fehlt, was ist schwach (Exit 1 bei ✗)
+  zugaenge liste [--json]  dasselbe (mit --json für dotdoctor und das Dashboard)
+  zugaenge zeige <id>      ein Zugang mit „wofür“, „widerrufen“ und „erneuern“
+
+Exit-Code: 0 = in Ordnung (auch mit ⚠), 1 = mindestens ein ✗, 2 = Aufruf oder Katalog falsch.
+"""
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+HOME = Path.home()
+SELF_REPO = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/zugaenge
+DOTFILES = Path(os.environ["DOTFILES_REPO"]) if os.environ.get("DOTFILES_REPO") else (
+    SELF_REPO if (SELF_REPO / "install.sh").exists() else HOME / "Workspace/Github/dotfiles")
+KATALOG = DOTFILES / "docs/zugaenge.toml"
+JSON_FORMAT = 1
+
+ARTEN = ("schluesselbund", "datei", "ssh", "gpg", "gh")
+FELDER = {"id": str, "name": str, "art": str, "attribute": list, "konten": list, "konten_json": str,
+          "konten_feld": str, "konten_bash": str, "konten_var": str, "datei": str, "zaehlen": bool, "wofuer": str,
+          "pflicht": bool, "aussen": bool, "verboten": bool, "widerrufen": str, "erneuern": str}
+PFLICHT = ("id", "name", "art", "wofuer", "widerrufen", "erneuern")
+
+GPG_WARN_TAGE = 30              # Ablauf eines GPG-Schlüssels so früh ankündigen
+SSH_ALT_JAHRE = 5               # SSH-Schlüssel älter als das → Hinweis zum Austausch
+RSA_MIN_BITS = 3072
+SSH_SKIP = {"known_hosts", "known_hosts.old", "config", "authorized_keys", "environment"}
+
+C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m✗\033[0m", "info": "\033[2m·\033[0m"}
+RANG = {"ok": 0, "info": 0, "warn": 1, "fail": 2}
+
+
+def run(cmd: list[str], timeout: float = 15) -> tuple[int, str]:
+    """Befehl ausführen → (Exit-Code, stdout). 127 = nicht installiert, 124 = Zeitlimit. Tests ersetzen das."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+
+
+def secret_exists(attrs: list[str]) -> bool | None:
+    """Liegt im Schlüsselbund ein Eintrag mit genau diesen Attributen? Der Wert wird verworfen, nie ausgegeben.
+    None = secret-tool fehlt oder der Schlüsselbund antwortet nicht."""
+    rc, out = run(["secret-tool", "lookup", *attrs], timeout=10)
+    if rc in (124, 127):
+        return None
+    return rc == 0 and bool(out)
+
+
+def tilde(p: Path) -> str:
+    try:
+        return "~/" + str(p.relative_to(HOME))
+    except ValueError:
+        return str(p)
+
+
+def expand(p: str) -> Path:
+    return HOME / p[2:] if p.startswith("~/") else Path(p)
+
+
+# ── Katalog ────────────────────────────────────────────────────────
+
+def katalog_fehler(data: dict) -> list[str]:
+    """Formfehler im Katalog (leer = gültig)."""
+    zs = data.get("zugang")
+    if not isinstance(zs, list) or not zs:
+        return ["keine [[zugang]]-Einträge"]
+    fehler, ids = [], set()
+    for i, z in enumerate(zs, 1):
+        wo = f"Zugang {i} ({z.get('id', '?')})"
+        for k in PFLICHT:
+            if not z.get(k):
+                fehler.append(f"{wo}: Feld '{k}' fehlt")
+        for k, v in z.items():
+            if k not in FELDER:
+                fehler.append(f"{wo}: unbekanntes Feld '{k}'")
+            elif not isinstance(v, FELDER[k]):
+                fehler.append(f"{wo}: Feld '{k}' hat den falschen Typ")
+            elif FELDER[k] is list and not all(isinstance(x, str) for x in v):
+                fehler.append(f"{wo}: Feld '{k}' muss eine Liste von Texten sein")
+        if z.get("id") in ids:
+            fehler.append(f"{wo}: id doppelt")
+        ids.add(z.get("id"))
+        if z.get("id") and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(z["id"])):
+            fehler.append(f"{wo}: id nur aus a-z, 0-9 und -")
+        art = z.get("art")
+        if art and art not in ARTEN:
+            fehler.append(f"{wo}: art muss eine von {', '.join(ARTEN)} sein")
+        if art == "schluesselbund" and not z.get("attribute"):
+            fehler.append(f"{wo}: schluesselbund braucht 'attribute'")
+        if art == "schluesselbund" and len(z.get("attribute", [])) % 2:
+            fehler.append(f"{wo}: 'attribute' muss aus Paaren bestehen")
+        hat_konten = any(k in z for k in ("konten", "konten_json", "konten_bash"))
+        if "{konto}" in " ".join(z.get("attribute", [])) and not hat_konten:
+            fehler.append(f"{wo}: {{konto}} ohne konten/konten_json/konten_bash")
+        if ("konten_json" in z) != ("konten_feld" in z) or ("konten_bash" in z) != ("konten_var" in z):
+            fehler.append(f"{wo}: konten_json braucht konten_feld, konten_bash braucht konten_var")
+        if art == "datei" and not z.get("datei"):
+            fehler.append(f"{wo}: datei braucht 'datei'")
+    return fehler
+
+
+def katalog_laden(path: Path | None = None) -> list[dict]:
+    path = path or KATALOG
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise SystemExit(f"zugaenge: Katalog {path} nicht lesbar: {e}")
+    fehler = katalog_fehler(data)
+    if fehler:
+        raise SystemExit("zugaenge: Katalog fehlerhaft:\n  " + "\n  ".join(fehler))
+    return data["zugang"]
+
+
+# ── Konten (für {konto}) ───────────────────────────────────────────
+
+def konten(z: dict) -> list[str] | None:
+    """Konten eines Zugangs. None = Quelle (Datei) fehlt → Zugang auf diesem Gerät nicht eingerichtet."""
+    if "konten" in z:
+        return list(z["konten"])
+    if "konten_json" in z:
+        p = expand(z["konten_json"])
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return []
+        return [str(e[z["konten_feld"]]) for e in data if isinstance(e, dict) and e.get(z["konten_feld"])] \
+            if isinstance(data, list) else []
+    if "konten_bash" in z:
+        p = expand(z["konten_bash"])
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        m = None
+        for m in re.finditer(rf"^\s*{re.escape(z['konten_var'])}=\(([^)]*)\)", text, re.M):
+            pass                                            # letzte Zuweisung gilt, wie in bash
+        return re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.group(1)) if m else []
+    return [""]
+
+
+# ── Prüfungen je Art → Liste von Einträgen ─────────────────────────
+# Eintrag: {"state": ok|info|warn|fail, "msg": …, "detail": …, "vorhanden": bool, + Eckdaten je Art}
+
+def eintrag(state: str, msg: str, detail: str = "", vorhanden: bool = True, **extra) -> dict:
+    return {"state": state, "msg": msg, "detail": detail, "vorhanden": vorhanden, **extra}
+
+
+def pruefe_schluesselbund(z: dict) -> list[dict]:
+    ks = konten(z)
+    fehlt_state = "warn" if z.get("pflicht") else "info"
+    if ks is None:
+        return [eintrag("info", f"nicht eingerichtet ({z.get('konten_json') or z.get('konten_bash')} fehlt)",
+                        vorhanden=False)]
+    if not ks:
+        return [eintrag("info", "keine Konten eingetragen", vorhanden=False)]
+    out = []
+    for k in ks:
+        attrs = [a.replace("{konto}", k) for a in z["attribute"]]
+        da = secret_exists(attrs)
+        label = k or " ".join(attrs)
+        if da is None:                                      # einmal melden, nicht je Konto
+            return [eintrag(fehlt_state, "Schlüsselbund nicht erreichbar (secret-tool fehlt oder Bund gesperrt)",
+                            vorhanden=False)]
+        if da:
+            out.append(eintrag("ok", f"{label}: im Schlüsselbund", konto=k))
+        else:
+            out.append(eintrag(fehlt_state, f"{label}: fehlt im Schlüsselbund",
+                               f"secret-tool store --label=\"{z['name']}\" {' '.join(attrs)}", vorhanden=False, konto=k))
+    return out
+
+
+def pruefe_datei(z: dict) -> list[dict]:
+    p = expand(z["datei"])
+    if not p.exists():
+        return [eintrag("ok" if z.get("verboten") else "info", f"{tilde(p)} nicht vorhanden", vorhanden=False)]
+    if z.get("verboten"):
+        return [eintrag("warn", f"{tilde(p)} vorhanden – Zugangsdaten im Klartext", z["erneuern"])]
+    rechte = p.stat().st_mode & 0o777
+    state, detail = "ok", ""
+    if rechte & 0o077:
+        state, detail = "warn", f"chmod 600 {tilde(p)}  (jetzt {rechte:o}, dotdoctor --rechte)"
+    msg = tilde(p)
+    if z.get("zaehlen"):
+        try:
+            n = len(json.loads(p.read_text(encoding="utf-8")))
+            msg += f": {n} Eintr{'ag' if n == 1 else 'äge'}"
+        except (OSError, ValueError, TypeError):
+            msg += ": nicht lesbar"
+            state = "warn"
+    return [eintrag(state, msg, detail)]
+
+
+def ssh_schutz(text: str) -> bool | None:
+    """Hat der private SSH-Schlüssel eine Passphrase? None, wenn das Format unbekannt ist (wie dotdoctor)."""
+    if "BEGIN OPENSSH PRIVATE KEY" in text:
+        body = "".join(line for line in text.splitlines() if line and not line.startswith("-----"))
+        try:
+            raw = base64.b64decode(body)
+        except ValueError:
+            return None
+        magic = b"openssh-key-v1\0"
+        if not raw.startswith(magic) or len(raw) < len(magic) + 4:
+            return None
+        n = int.from_bytes(raw[len(magic):len(magic) + 4], "big")
+        return raw[len(magic) + 4:len(magic) + 4 + n] != b"none"
+    if "PRIVATE KEY-----" in text:
+        return "ENCRYPTED" in text
+    return None
+
+
+def ssh_schluessel() -> list[Path]:
+    """Private Schlüssel in ~/.ssh – erkannt am Dateikopf, nicht am Namen."""
+    d = HOME / ".ssh"
+    out = []
+    if d.is_dir():
+        for p in sorted(d.iterdir()):
+            if not p.is_file() or p.suffix == ".pub" or p.name in SSH_SKIP:
+                continue
+            try:
+                with p.open(errors="replace") as fh:
+                    if "PRIVATE KEY-----" in fh.read(200):
+                        out.append(p)
+            except OSError:
+                continue
+    return out
+
+
+def ssh_fingerabdruck(p: Path) -> tuple[str, int, str, str] | None:
+    """(Fingerabdruck SHA256:…, Bits, Typ, Kommentar) aus der .pub-Datei (sonst aus dem privaten Schlüssel)."""
+    quelle = p.with_name(p.name + ".pub")
+    rc, out = run(["ssh-keygen", "-l", "-E", "sha256", "-f", str(quelle if quelle.exists() else p)])
+    m = re.match(r"(\d+)\s+(\S+)\s+(.*?)\s*\(([^)]+)\)\s*$", out.strip()) if rc == 0 else None
+    if not m:
+        return None
+    return m.group(2), int(m.group(1)), m.group(4), m.group(3)
+
+
+def pruefe_ssh(z: dict, now: float) -> list[dict]:
+    keys = ssh_schluessel()
+    if not keys:
+        return [eintrag("warn" if z.get("pflicht") else "info", "keine SSH-Schlüssel in ~/.ssh", z["erneuern"],
+                        vorhanden=False)]
+    out = []
+    for p in keys:
+        try:
+            schutz = ssh_schutz(p.read_text(errors="replace")[:16384])
+        except OSError:
+            schutz = None
+        fp = ssh_fingerabdruck(p)
+        typ, bits, fpr, kommentar = (fp[2], fp[1], fp[0], fp[3]) if fp else ("?", 0, "", "")
+        alter_j = (now - p.stat().st_mtime) / (365.25 * 86400)
+        probleme, state = [], "ok"
+        if typ == "DSA":
+            state = "fail"
+            probleme.append("DSA ist unsicher und wird von OpenSSH nicht mehr angenommen")
+        elif typ == "RSA" and bits and bits < RSA_MIN_BITS:
+            state = "warn"
+            probleme.append(f"RSA mit {bits} Bit (unter {RSA_MIN_BITS}) – besser ed25519")
+        if schutz is False:
+            state = max(state, "warn", key=RANG.get)
+            probleme.append("ohne Passphrase: wer die Datei hat, hat den Zugang")
+        if alter_j >= SSH_ALT_JAHRE:
+            probleme.append(f"{int(alter_j)} Jahre alt – Austausch erwägen")
+        im_bund = secret_exists(["ssh-key", str(p)]) if schutz else None
+        teile = [typ + (f" {bits}" if bits and typ == "RSA" else "")]
+        teile.append("Passphrase" + (" im Schlüsselbund" if im_bund else "") if schutz else
+                     "ohne Passphrase" if schutz is False else "Schutz unbekannt")
+        if alter_j >= 1:
+            teile.append(f"{int(alter_j)} J.")
+        msg = f"{p.name}: {', '.join(teile)}" + (f" · {fpr}" if fpr else "")
+        detail = "\n".join(probleme)
+        out.append(eintrag(state, msg, detail, datei=tilde(p), typ=typ, bits=bits, fingerabdruck=fpr,
+                           kommentar=kommentar, passphrase=schutz, im_schluesselbund=bool(im_bund),
+                           alter_tage=int((now - p.stat().st_mtime) // 86400)))
+    return out
+
+
+def gpg_schluessel(text: str) -> list[dict]:
+    """Geheime Schlüssel aus `gpg --list-secret-keys --with-colons` (nur Hauptschlüssel)."""
+    keys, cur = [], None
+    for line in text.splitlines():
+        f = line.split(":")
+        if f[0] == "sec":
+            cur = {"keyid": f[4], "erstellt": int(f[5] or 0), "ablauf": int(f[6]) if len(f) > 6 and f[6] else None,
+                   "gueltigkeit": f[1], "fingerabdruck": "", "uid": ""}
+            keys.append(cur)
+        elif cur is not None and f[0] == "fpr" and not cur["fingerabdruck"]:
+            cur["fingerabdruck"] = f[9]
+        elif cur is not None and f[0] == "uid" and not cur["uid"]:
+            cur["uid"] = f[9]
+        elif f[0] == "ssb":
+            cur = None                                      # Unterschlüssel: fpr/uid gehören nicht mehr dazu
+    return keys
+
+
+def pruefe_gpg(z: dict, now: float) -> list[dict]:
+    rc, out = run(["gpg", "--batch", "--list-secret-keys", "--with-colons", "--fixed-list-mode"])
+    if rc == 127:
+        return [eintrag("info", "gpg nicht installiert", vorhanden=False)]
+    keys = gpg_schluessel(out) if rc == 0 else []
+    if not keys:
+        return [eintrag("info", "keine geheimen GPG-Schlüssel", vorhanden=False)]
+    res = []
+    for k in keys:
+        name = k["uid"] or k["keyid"]
+        if k["gueltigkeit"] == "r":
+            res.append(eintrag("info", f"{name}: widerrufen", fingerabdruck=k["fingerabdruck"], ablauf=k["ablauf"]))
+            continue
+        if k["ablauf"] is None:
+            state, msg = "ok", f"{name}: läuft nicht ab"
+        else:
+            tage = int((k["ablauf"] - now) // 86400)
+            datum = time.strftime("%d.%m.%Y", time.localtime(k["ablauf"]))
+            if tage < 0:
+                state, msg = "info", f"{name}: abgelaufen seit {datum}"
+            elif tage <= GPG_WARN_TAGE:
+                state, msg = "warn", f"{name}: läuft in {tage} Tag{'en' if tage != 1 else ''} ab ({datum})"
+            else:
+                state, msg = "ok", f"{name}: gültig bis {datum}"
+        rev = HOME / ".gnupg/openpgp-revocs.d" / f"{k['fingerabdruck']}.rev"
+        detail = f"gpg --quick-set-expire {k['fingerabdruck']} 1y" if state == "warn" else ""
+        res.append(eintrag(state, msg, detail, fingerabdruck=k["fingerabdruck"], ablauf=k["ablauf"],
+                           widerrufszertifikat=rev.exists()))
+    return res
+
+
+def pruefe_gh(z: dict) -> list[dict]:
+    rc, out = run(["gh", "auth", "status", "--json", "hosts"], timeout=20)
+    if rc == 127:
+        return [eintrag("info", "gh nicht installiert", vorhanden=False)]
+    try:
+        hosts = json.loads(out).get("hosts", {})
+    except ValueError:
+        hosts = {}
+    konten_ = [e for lst in hosts.values() for e in lst if isinstance(e, dict)]
+    if not konten_:
+        return [eintrag("warn" if z.get("pflicht") else "info", "nicht angemeldet", z["erneuern"], vorhanden=False)]
+    res = []
+    for e in konten_:
+        name = f"{e.get('login', '?')}@{e.get('host', '?')}"
+        quelle = str(e.get("tokenSource", ""))
+        scopes = str(e.get("scopes", ""))
+        klartext = quelle.endswith(".yml") or quelle.endswith(".yaml")
+        state = "ok" if e.get("state") == "success" else "warn"
+        teile = ["Token im Klartext (" + tilde(Path(quelle)) + ")" if klartext else
+                 "Token im Schlüsselbund" if quelle == "keyring" else f"Token aus {quelle or '?'}"]
+        if scopes:
+            teile.append("Rechte: " + scopes)
+        detail = ""
+        if state != "ok":
+            teile.insert(0, "Anmeldung ungültig")
+            detail = "gh auth refresh"
+        elif klartext:
+            state, detail = "warn", "gh auth logout && gh auth login --secure-storage (legt das Token in den Schlüsselbund)"
+        res.append(eintrag(state, f"{name}: {', '.join(teile)}", detail, konto=name, scopes=scopes,
+                           klartext=klartext, aktiv=bool(e.get("active"))))
+    return res
+
+
+def pruefe(z: dict, now: float) -> list[dict]:
+    art = z["art"]
+    if art == "schluesselbund":
+        return pruefe_schluesselbund(z)
+    if art == "datei":
+        return pruefe_datei(z)
+    if art == "ssh":
+        return pruefe_ssh(z, now)
+    if art == "gpg":
+        return pruefe_gpg(z, now)
+    return pruefe_gh(z)
+
+
+def inventar(katalog: list[dict], now: float | None = None) -> list[dict]:
+    """Je Katalog-Eintrag: id, name, art, state (schlechtester Eintrag), eintraege, plus die Texte aus dem Katalog."""
+    now = time.time() if now is None else now
+    res = []
+    for z in katalog:
+        es = pruefe(z, now)
+        state = max((e["state"] for e in es), key=RANG.get, default="info")
+        if state == "ok" or all(e["state"] == "info" for e in es):
+            state = "ok" if any(e["state"] == "ok" for e in es) else "info"
+        res.append({"id": z["id"], "name": z["name"], "art": z["art"], "state": state,
+                    "vorhanden": any(e["vorhanden"] for e in es), "aussen": bool(z.get("aussen")),
+                    "wofuer": z["wofuer"], "widerrufen": z["widerrufen"], "erneuern": z["erneuern"],
+                    "eintraege": es})
+    return res
+
+
+# ── Ausgabe ────────────────────────────────────────────────────────
+
+def text(inv: list[dict], farbe: bool = True) -> str:
+    sym = C if farbe else {"ok": "✓", "warn": "⚠", "fail": "✗", "info": "·"}
+    zeilen = []
+    for z in inv:
+        zeilen.append(f"{sym[z['state']]} {z['name']}")
+        for e in z["eintraege"]:
+            zeilen.append(f"    {sym[e['state']]} {e['msg']}")
+            for d in filter(None, e["detail"].splitlines()):
+                zeilen.append(f"        {d}")
+    da = sum(1 for z in inv if z["vorhanden"])
+    warn = sum(1 for z in inv for e in z["eintraege"] if e["state"] in ("warn", "fail"))
+    zeilen.append("")
+    zeilen.append(f"{da} von {len(inv)} Zugängen auf diesem Gerät, "
+                  + (f"{warn} Hinweis{'e' if warn != 1 else ''}" if warn else "keine Hinweise")
+                  + " · Details: zugaenge zeige <id>")
+    return "\n".join(zeilen)
+
+
+def zeige(z: dict, farbe: bool = True) -> str:
+    sym = C if farbe else {"ok": "✓", "warn": "⚠", "fail": "✗", "info": "·"}
+    zeilen = [f"{z['name']}  ({z['id']})", ""]
+    for e in z["eintraege"]:
+        zeilen.append(f"  {sym[e['state']]} {e['msg']}")
+        zeilen += [f"      {d}" for d in e["detail"].splitlines() if d]
+    zeilen += ["", f"Wofür:      {z['wofuer']}"]
+    if z["aussen"]:
+        zeilen.append("Außerhalb:  muss zusätzlich außerhalb des Geräts liegen (Passwortmanager/Papier)")
+    zeilen += [f"Widerrufen: {z['widerrufen']}", f"Erneuern:   {z['erneuern']}"]
+    return "\n".join(zeilen)
+
+
+def exit_code(inv: list[dict]) -> int:
+    return 1 if any(z["state"] == "fail" for z in inv) else 0
+
+
+def main(argv: list[str]) -> int:
+    args = [a for a in argv if not a.startswith("--")]
+    flags = {a for a in argv if a.startswith("--")}
+    unbekannt = flags - {"--json"}
+    if unbekannt:
+        print(f"zugaenge: unbekannte Option {sorted(unbekannt)[0]} (zugaenge --help)", file=sys.stderr)
+        return 2
+    cmd = args[0] if args else "liste"
+    farbe = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    if cmd in ("liste", "inventar"):
+        inv = inventar(katalog_laden())
+        if "--json" in flags:
+            print(json.dumps({"format": JSON_FORMAT, "zeit": int(time.time()), "zugaenge": inv},
+                             ensure_ascii=False, indent=1))
+        else:
+            print(text(inv, farbe))
+        return exit_code(inv)
+    if cmd == "zeige" and len(args) == 2:
+        kat = [z for z in katalog_laden() if z["id"] == args[1]]
+        if not kat:
+            print(f"zugaenge: unbekannter Zugang '{args[1]}'", file=sys.stderr)
+            return 2
+        print(zeige(inventar(kat)[0], farbe))
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    if any(a in ("-h", "--help", "hilfe") for a in sys.argv[1:]):
+        print(__doc__.strip())
+        sys.exit(0)
+    sys.exit(main(sys.argv[1:]))
