@@ -194,7 +194,7 @@ lokal Commits hat, die origin nicht kennt, oder install.sh im Probelauf Konflikt
 Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts geändert), 2 = Aufruf falsch,
            10 = mit --check: Update da.
 Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
-Hyprland-/Quickshell-Config; hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
+Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
 zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
 ```
 
@@ -398,12 +398,21 @@ tests/nvim_probe.py im Repo.
                                  Rechtschreibdateien von ftp.nluug.nl holen, Mason-Werkzeuge installieren
   nvimpflege restore --probe     nur zeigen, was restore tun würde
   nvimpflege restore --ohne-mason  Mason auslassen (lädt sonst bis zu ~2 GB; nvim holt sie auch beim nächsten Start)
+  nvimpflege update              Plugins in einer Kopie aktualisieren (:Lazy update), dort die Neovim-Probe starten
+                                 (tests/nvim_probe.py) und lazy-lock.json erst danach übernehmen; der alte Lock kommt
+                                 nach ~/.local/state/nvimpflege/locks/, danach restore. Committen bleibt Handarbeit.
+  nvimpflege update --probe      nur aktualisieren und prüfen, lazy-lock.json bleibt wie es ist
+  nvimpflege zurueck             zuletzt gesicherten Lock zurückholen und die Plugins darauf zurücksetzen
+  nvimpflege zurueck --probe     nur zeigen, welche Plugins zurückgingen
 
 Befunde: Plugins fehlen, Plugins stehen auf einem anderen Commit als im Lock, Plugins noch gar nicht installiert.
 Hinweise: lazy-lock.json im Repo geändert und nicht committet (`:Lazy update` auf diesem Rechner), Mason-Werkzeuge
 fehlen, Rechtschreibdatei fehlt (nvim fragt sonst beim ersten Markdown-Öffnen nach dem Download).
 
-Exit-Code: 0 = Plugins auf dem Lock-Stand bzw. restore erfolgreich, 1 = Befund bzw. restore gescheitert, 2 = Aufruf falsch.
+Ein Update, dessen Probe scheitert, wird nicht übernommen (der verworfene Lock liegt zum Nachsehen unter
+~/.local/state/nvimpflege/abgelehnt-<zeit>.json).
+
+Exit-Code: 0 = Plugins auf dem Lock-Stand bzw. Befehl erfolgreich, 1 = Befund bzw. Befehl gescheitert, 2 = Aufruf falsch.
 ```
 
 ## qs-check

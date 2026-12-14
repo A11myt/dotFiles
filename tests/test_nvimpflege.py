@@ -190,6 +190,92 @@ class RestoreTest(unittest.TestCase):
         self.assertIn("de", out.getvalue())
 
 
+class ProbeAttrappe:
+    """Statt tests/nvim_probe.py: kein nvim, Ergebnis vorgegeben."""
+    class ProbeUnmoeglich(Exception):
+        pass
+
+    def __init__(self, ok):
+        self.ok, self.gepruefte = ok, []
+
+    def netz(self):
+        return True
+
+    def umgebung(self, tmp, nord):
+        return {"XDG_CONFIG_HOME": str(tmp / "config")}
+
+    def probe(self, config, lock):
+        self.gepruefte.append(json.loads(lock.read_text()))
+        return {"ok": self.ok, "befunde": [] if self.ok else ["Error detected: kaputt"], "warnungen": []}
+
+
+class UpdateTest(unittest.TestCase):
+    """update übernimmt den neuen Lock nur nach bestandener Probe und sichert den alten; zurueck holt ihn wieder."""
+
+    def setUp(self):
+        t = Path(tempfile.mkdtemp())
+        self.repo_lock = t / "repo/lazy-lock.json"           # Ziel des stow-Links
+        self.repo_lock.parent.mkdir()
+        self.repo_lock.write_text(json.dumps({"a.nvim": {"commit": A}}))
+        self.config = t / "config/nvim"
+        self.config.mkdir(parents=True)
+        (self.config / "lazy-lock.json").symlink_to(self.repo_lock)
+        self.state = t / "state"
+        env = {"NVIMPFLEGE_CONFIG": str(self.config), "NVIMPFLEGE_DATA": str(t / "data"),
+               "NVIMPFLEGE_STATE": str(self.state), "NVIMPFLEGE_REPO": str(t / "repo")}
+        for p in (mock.patch.dict(os.environ, env), mock.patch.object(nvimpflege.shutil, "which", lambda n: "/x/" + n),
+                  mock.patch.object(nvimpflege, "restore", lambda *a, **k: 0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def lazy_update(self, neu):
+        def run(cmd, **kw):
+            self.assertIn("+Lazy! update", cmd)
+            lock = Path(kw["env"]["XDG_CONFIG_HOME"]) / "nvim/lazy-lock.json"
+            self.assertFalse(lock.is_symlink())                 # Kopie, nie die Repo-Datei
+            lock.write_text(json.dumps(neu))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return run
+
+    def update(self, ok, neu, nur_pruefen=False):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = nvimpflege.update(nur_pruefen, self.lazy_update(neu), ProbeAttrappe(ok))
+        return rc, out.getvalue()
+
+    def test_bestandene_probe_wird_uebernommen_und_zurueck_geht(self):
+        rc, out = self.update(True, {"a.nvim": {"commit": B}, "n.nvim": {"commit": C}})
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"a.nvim: {A[:7]} → {B[:7]}", out)
+        self.assertIn("n.nvim: neu", out)
+        self.assertTrue((self.config / "lazy-lock.json").is_symlink())    # Link bleibt, Inhalt neu
+        self.assertEqual(nvimpflege.lies_lock(self.repo_lock), {"a.nvim": B, "n.nvim": C})
+        self.assertEqual(len(nvimpflege.sicherungen()), 1)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(nvimpflege.zurueck(False), 0)
+        self.assertEqual(nvimpflege.lies_lock(self.repo_lock), {"a.nvim": A})
+        self.assertEqual(nvimpflege.sicherungen(), [])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(nvimpflege.zurueck(False), 1)                  # keine Sicherung mehr
+
+    def test_gescheiterte_probe_aendert_nichts(self):
+        vorher = self.repo_lock.read_text()
+        rc, out = self.update(False, {"a.nvim": {"commit": B}})
+        self.assertEqual(rc, 1)
+        self.assertIn("bleibt unverändert", out)
+        self.assertEqual(self.repo_lock.read_text(), vorher)
+        self.assertEqual(nvimpflege.sicherungen(), [])
+        self.assertEqual(len(list(self.state.glob("abgelehnt-*.json"))), 1)
+
+    def test_probe_option_und_nichts_neu(self):
+        vorher = self.repo_lock.read_text()
+        rc, out = self.update(True, {"a.nvim": {"commit": B}}, nur_pruefen=True)
+        self.assertEqual((rc, self.repo_lock.read_text()), (0, vorher))
+        rc, out = self.update(True, {"a.nvim": {"commit": A}})
+        self.assertEqual(rc, 0)
+        self.assertIn("nichts zu übernehmen", out)
+
+
 class DotdoctorTest(unittest.TestCase):
     """Abschnitt „Neovim“ in dotdoctor: alles nur ⚠, Zusammenfassung bei gutem Stand."""
 
@@ -214,7 +300,7 @@ class DotdoctorTest(unittest.TestCase):
 class CliTest(unittest.TestCase):
     def test_aufrufe(self):
         for argv, rc in ((["--help"], 0), (["--falsch"], 2), (["restore", "--json"], 2), (["weg"], 2),
-                         (["--probe"], 2)):
+                         (["--probe"], 2), (["update", "--json"], 2), (["zurueck", "--ohne-mason"], 2)):
             with self.subTest(argv=argv), redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
                 self.assertEqual(nvimpflege.main(argv), rc)
 

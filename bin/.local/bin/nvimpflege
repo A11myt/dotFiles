@@ -12,12 +12,21 @@ tests/nvim_probe.py im Repo.
                                  Rechtschreibdateien von ftp.nluug.nl holen, Mason-Werkzeuge installieren
   nvimpflege restore --probe     nur zeigen, was restore tun würde
   nvimpflege restore --ohne-mason  Mason auslassen (lädt sonst bis zu ~2 GB; nvim holt sie auch beim nächsten Start)
+  nvimpflege update              Plugins in einer Kopie aktualisieren (:Lazy update), dort die Neovim-Probe starten
+                                 (tests/nvim_probe.py) und lazy-lock.json erst danach übernehmen; der alte Lock kommt
+                                 nach ~/.local/state/nvimpflege/locks/, danach restore. Committen bleibt Handarbeit.
+  nvimpflege update --probe      nur aktualisieren und prüfen, lazy-lock.json bleibt wie es ist
+  nvimpflege zurueck             zuletzt gesicherten Lock zurückholen und die Plugins darauf zurücksetzen
+  nvimpflege zurueck --probe     nur zeigen, welche Plugins zurückgingen
 
 Befunde: Plugins fehlen, Plugins stehen auf einem anderen Commit als im Lock, Plugins noch gar nicht installiert.
 Hinweise: lazy-lock.json im Repo geändert und nicht committet (`:Lazy update` auf diesem Rechner), Mason-Werkzeuge
 fehlen, Rechtschreibdatei fehlt (nvim fragt sonst beim ersten Markdown-Öffnen nach dem Download).
 
-Exit-Code: 0 = Plugins auf dem Lock-Stand bzw. restore erfolgreich, 1 = Befund bzw. restore gescheitert, 2 = Aufruf falsch.
+Ein Update, dessen Probe scheitert, wird nicht übernommen (der verworfene Lock liegt zum Nachsehen unter
+~/.local/state/nvimpflege/abgelehnt-<zeit>.json).
+
+Exit-Code: 0 = Plugins auf dem Lock-Stand bzw. Befehl erfolgreich, 1 = Befund bzw. Befehl gescheitert, 2 = Aufruf falsch.
 """
 from __future__ import annotations
 
@@ -28,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -56,6 +66,11 @@ def data_dir() -> Path:
 def repo_dir() -> Path:
     """Repo neben bin/ (~/.local/bin/nvimpflege ist ein stow-Link)."""
     return Path(os.environ.get("NVIMPFLEGE_REPO") or Path(__file__).resolve().parents[3])
+
+
+def state_dir() -> Path:
+    return Path(os.environ["NVIMPFLEGE_STATE"]) if os.environ.get("NVIMPFLEGE_STATE") \
+        else _xdg("XDG_STATE_HOME", ".local/state") / "nvimpflege"
 
 
 def lies_lock(pfad: Path) -> dict[str, str]:
@@ -291,6 +306,129 @@ def restore(probe: bool, ohne_mason: bool, run=subprocess.run, oeffne=urllib.req
     return 0 if not fehler and nachher["ok"] else 1
 
 
+# ── Update und zurück ─────────────────────────────────────────────────────
+def lade_probe():
+    """tests/nvim_probe.py aus dem Repo (Probe der ganzen Config in einem Wegwerf-XDG)."""
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    pfad = repo_dir() / "tests/nvim_probe.py"
+    if not pfad.is_file():
+        raise FileNotFoundError(f"{pfad} fehlt – nvimpflege update braucht das Repo")
+    loader = SourceFileLoader("nvim_probe", str(pfad))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("nvim_probe", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def unterschiede(alt: dict[str, str], neu: dict[str, str]) -> list[str]:
+    out = [f"{n}: {alt[n][:7]} → {neu[n][:7]}" for n in sorted(set(alt) & set(neu)) if alt[n] != neu[n]]
+    out += [f"{n}: neu" for n in sorted(set(neu) - set(alt))]
+    out += [f"{n}: entfernt" for n in sorted(set(alt) - set(neu))]
+    return out
+
+
+def zeitstempel() -> str:
+    return time.strftime("%Y%m%d-%H%M%S")
+
+
+def sicherungen() -> list[Path]:
+    return sorted((state_dir() / "locks").glob("*.json"))
+
+
+def update(nur_pruefen: bool, run=subprocess.run, probe_mod=None) -> int:
+    config = config_dir()
+    lock = config / "lazy-lock.json"
+    if not shutil.which("nvim") or not shutil.which("git"):
+        print("✗ nvim oder git fehlt")
+        return 1
+    if not lock.exists():
+        print(f"✗ keine lazy-lock.json in {config}")
+        return 1
+    if lock_geaendert(repo_dir(), config):
+        print("✗ lazy-lock.json ist im Repo schon geändert und nicht committet – erst committen oder zurücksetzen "
+              "(git checkout -- nvim/.config/nvim/lazy-lock.json && nvimpflege restore)")
+        return 1
+    try:
+        np = probe_mod or lade_probe()
+    except (OSError, ImportError) as e:
+        print(f"✗ Neovim-Probe nicht ladbar: {e}")
+        return 1
+    if not np.netz():
+        print("✗ kein Netz (github.com nicht erreichbar)")
+        return 1
+    alt = lies_lock(lock)
+    with tempfile.TemporaryDirectory(prefix="nvimpflege-") as t:
+        tmp = Path(t)
+        kopie = tmp / "config/nvim"
+        shutil.copytree(config, kopie, ignore=shutil.ignore_patterns("matugen_colors.lua"))
+        # Update im Plugin-Cache der Probe (nicht in ~/.local/share/nvim): scheitert die Probe, bleibt alles beim Alten
+        print(":: Plugins in einer Kopie aktualisieren (:Lazy update)", flush=True)
+        r = run(["nvim", "--headless", "--cmd", "let g:loaded_spellfile_plugin = 1", "+Lazy! update", "+qa"],
+                env=np.umgebung(tmp, None), cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=RESTORE_TIMEOUT_S)
+        if r.returncode != 0:
+            print(f"✗ Lazy! update endete mit Exit {r.returncode}")
+            print("  " + "\n  ".join((r.stdout + r.stderr).strip().splitlines()[-5:]))
+            return 1
+        neu_pfad = kopie / "lazy-lock.json"
+        neu = lies_lock(neu_pfad)
+        aend = unterschiede(alt, neu)
+        if not aend:
+            print("✓ alle Plugins sind schon auf dem neuesten Stand – nichts zu übernehmen")
+            return 0
+        print(f"{len(aend)} Änderungen:")
+        for z in aend:
+            print(f"  {z}")
+        print(":: Neovim-Probe mit dem neuen Stand", flush=True)
+        try:
+            b = np.probe(kopie, neu_pfad)
+        except np.ProbeUnmoeglich as e:
+            print(f"✗ Probe nicht möglich: {e} – lazy-lock.json bleibt unverändert")
+            return 1
+        for w in b.get("warnungen", []):
+            print(f"⚠ {w}")
+        if not b["ok"]:
+            for f in b["befunde"]:
+                print(f"✗ {f}")
+            state_dir().mkdir(parents=True, exist_ok=True)
+            ablage = state_dir() / f"abgelehnt-{zeitstempel()}.json"
+            shutil.copyfile(neu_pfad, ablage)
+            print(f"✗ Probe gescheitert – lazy-lock.json bleibt unverändert (verworfener Stand: {ablage})")
+            return 1
+        print("✓ Probe bestanden")
+        if nur_pruefen:
+            print("[probe] lazy-lock.json bleibt unverändert (ohne --probe: übernehmen und restore)")
+            return 0
+        (state_dir() / "locks").mkdir(parents=True, exist_ok=True)
+        sicherung = state_dir() / "locks" / f"{zeitstempel()}.json"
+        shutil.copyfile(lock, sicherung)
+        shutil.copyfile(neu_pfad, lock.resolve())          # in die Repo-Datei schreiben, der stow-Link bleibt
+    print(f"✓ lazy-lock.json übernommen (alter Stand: {sicherung}, zurück: nvimpflege zurueck)")
+    rc = restore(False, True, run)
+    print(f"Committen: git -C {repo_dir()} commit -m 'nvim: Plugins aktualisiert' nvim/.config/nvim/lazy-lock.json")
+    return rc
+
+
+def zurueck(nur_pruefen: bool, run=subprocess.run) -> int:
+    lock = config_dir() / "lazy-lock.json"
+    liste = sicherungen()
+    if not liste:
+        print(f"✗ keine Sicherung in {state_dir() / 'locks'} (entsteht bei nvimpflege update)")
+        return 1
+    letzte = liste[-1]
+    aend = unterschiede(lies_lock(lock), lies_lock(letzte)) if lock.exists() else []
+    print(f"Sicherung {letzte.name}: {len(aend)} Änderungen")
+    for z in aend:
+        print(f"  {z}")
+    if nur_pruefen:
+        print("[probe] nichts geändert")
+        return 0
+    shutil.copyfile(letzte, lock.resolve())
+    letzte.unlink()                                        # nächstes zurueck geht eine Sicherung weiter zurück
+    print(f"✓ lazy-lock.json auf {letzte.name} zurückgesetzt")
+    return restore(False, True, run)
+
+
 def main(argv: list[str]) -> int:
     if any(a in ("-h", "--help") for a in argv):
         print(__doc__.strip())
@@ -310,6 +448,10 @@ def main(argv: list[str]) -> int:
         return 0 if s["ok"] else 1
     if args == ["restore"] and "--json" not in argv:
         return restore("--probe" in argv, "--ohne-mason" in argv)
+    if args == ["update"] and not {"--json", "--ohne-mason"} & set(argv):
+        return update("--probe" in argv)
+    if args == ["zurueck"] and not {"--json", "--ohne-mason"} & set(argv):
+        return zurueck("--probe" in argv)
     print(f"nvimpflege: unbekannter Aufruf: {' '.join(argv)} (nvimpflege --help)", file=sys.stderr)
     return 2
 
