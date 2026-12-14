@@ -11,7 +11,7 @@ Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/
   nur angelegt, wenn die Datei fehlt – fontgen und qt5ct schreiben danach hinein).
 - Einmalige Schritte, die ein Update auf bestehenden Rechnern braucht (alte Links/Dateien aufräumen, umziehen), nicht
   als „Nach Merge auf dem ThinkPad …“-Todo, sondern als Nacharbeit: `bin/.local/bin/nacharbeit neu <name>` legt
-  `nacharbeiten/NNNN-name.sh` an (`noetig` nur lesend, `ausfuehren` wiederholbar; Test in `tests/test_nacharbeit.py`).
+  `nacharbeiten/NNNN-name.sh` an (`noetig` nur lesend, `ausfuehren` wiederholbar; Test in `tests/test_nacharbeit.py`, Regeln: `docs/NACHARBEITEN.md`).
 - Hyprland-Lua nutzt die globale `hl`-API (siehe `.luacheckrc`).
 - Eigene Befehle in `bin/.local/bin`: Die `--help` ist die einzige Quelle für Doku, zsh-Vervollständigung und
   Launcher. Aufrufzeilen in der Form `  befehl unterbefehl [--option]  Beschreibung`, eine Zeile `Exit-Code: 0 = …`,

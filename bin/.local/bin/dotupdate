@@ -2,7 +2,8 @@
 # dotupdate – Dotfiles-Repo sicher auf den Stand von origin bringen und neu verlinken.
 #
 #   dotupdate            holen, zeigen, fast-forward, install.sh --dry-run, bei „keine Konflikte“ install.sh
-#   dotupdate --check    nur holen und zeigen, was neu ist (ändert nichts; Exit 0 = aktuell, 10 = Update da)
+#   dotupdate --check    nur holen und zeigen, was neu ist, auch mitkommende Nacharbeiten (ändert nichts;
+#                        Exit 0 = aktuell, 10 = Update da)
 #   dotupdate --yes      danach auch install.sh --system / --packages, wenn system/ bzw. packages/ geändert sind
 #
 # Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
@@ -47,6 +48,17 @@ if (( behind == 0 )); then echo "Aktuell ($branch = $upstream)."; exit 0; fi
 
 echo "$behind neue(r) Commit(s) auf $upstream:"
 g log --oneline --no-decorate "HEAD..$upstream" | sed 's/^/  /'
+# neue Nacharbeiten, die das Update mitbringt (laufen danach automatisch, sudo/von Hand bleiben offen)
+mapfile -t neu_na < <(g diff --name-only --diff-filter=A HEAD "$upstream" -- 'nacharbeiten/*.sh')
+if (( ${#neu_na[@]} )); then
+    echo "Bringt ${#neu_na[@]} Nacharbeit(en) mit:"
+    for f in "${neu_na[@]}"; do
+        kopf=$(g show "$upstream:$f" | sed -n '2,8p')
+        titel=$(sed -n 's/^# titel:[[:space:]]*//p' <<<"$kopf")
+        grep -qiE '^# sudo:[[:space:]]*ja' <<<"$kopf" && titel+=" (sudo – danach: nacharbeit lauf)"
+        echo "  $(basename "$f" .sh): $titel"
+    done
+fi
 (( CHECK == 0 )) || exit 10
 
 old=$(g rev-parse HEAD)

@@ -248,6 +248,34 @@ frage = "Lief es per fast-forward ohne Konflikte, und kam der Hinweis, falls sys
 dateien = ["bin/.local/bin/dotupdate", "install.sh"]
 
 [[pruefung]]
+id = "nacharbeit-probe"
+name = "Nacharbeiten: Probelauf findet die echten Altlasten"
+bereich = "Updates"
+hinweis = """Zeigt nur, was auf diesem Rechner nötig wäre (absolute Links ins Repo, ~/.local als Repo-Link …).
+Exit 10 = etwas ist offen – das ist hier kein Fehler."""
+befehl = "nacharbeit lauf --probe; rc=$?; echo \"Exit $rc\"; [[ $rc == 0 || $rc == 10 ]]"
+frage = "Passt, was als nötig gemeldet wird, zum echten Rechner (keine falschen Treffer, nichts übersehen)?"
+dateien = ["bin/.local/bin/nacharbeit", "nacharbeiten"]
+
+[[pruefung]]
+id = "nacharbeit-lauf"
+name = "Nacharbeiten erledigen: danach nichts offen, dotdoctor ohne Befund"
+bereich = "Updates"
+hinweis = "Fragt je Nacharbeit nach. „Von Hand“-Schritte nach Anleitung erledigen, dann: nacharbeit setze <nr> erledigt"
+befehl = "nacharbeit lauf"
+interaktiv = true
+aendert = true
+dateien = ["bin/.local/bin/nacharbeit", "nacharbeiten"]
+
+[[pruefung]]
+id = "nacharbeit-nachher"
+name = "Nacharbeiten: nichts offen, dotdoctor-Abschnitt grün"
+bereich = "Updates"
+befehl = "nacharbeit && dotdoctor --nur nacharbeiten"
+erwartet = ["alle \\d+ erledigt oder nicht nötig"]
+dateien = ["bin/.local/bin/nacharbeit", "bin/.local/bin/dotdoctor", "nacharbeiten"]
+
+[[pruefung]]
 id = "sysupdate-check"
 name = "sysupdate --check: Akku, /boot, Snapshot-Hook"
 bereich = "Updates"

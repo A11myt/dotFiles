@@ -187,7 +187,8 @@ Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
 dotupdate – Dotfiles-Repo sicher auf den Stand von origin bringen und neu verlinken.
 
   dotupdate            holen, zeigen, fast-forward, install.sh --dry-run, bei „keine Konflikte“ install.sh
-  dotupdate --check    nur holen und zeigen, was neu ist (ändert nichts; Exit 0 = aktuell, 10 = Update da)
+  dotupdate --check    nur holen und zeigen, was neu ist, auch mitkommende Nacharbeiten (ändert nichts;
+                       Exit 0 = aktuell, 10 = Update da)
   dotupdate --yes      danach auch install.sh --system / --packages, wenn system/ bzw. packages/ geändert sind
 
 Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
