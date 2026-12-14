@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # $SSH_ASKPASS für ssh-add: Passphrase aus dem GNOME-Keyring, Fallback Zenity-Prompt.
 # Einmalig hinterlegen:  secret-tool store --label="SSH id_ed25519" ssh-key ~/.ssh/id_ed25519
-# ssh-add übergibt als $1 z.B. "Enter passphrase for ~/.ssh/id_ed25519: " (mit absolutem Pfad)
+# ssh-add übergibt als $1 z.B. "Enter passphrase for ~/.ssh/id_ed25519: " (mit absolutem Pfad),
+# ssh selbst "Enter passphrase for key '/home/…/id_ed25519': " (zugaenge erneuern ssh testet so)
 #
 # Schutz gegen Endlosschleife: ssh-add fragt bei falscher Passphrase immer wieder.
 # Zweiter Aufruf für denselben Key innerhalb von 30 s → Keyring-Wert war falsch → Zenity.
 # Leere Eingabe/Abbruch in Zenity beendet ssh-add.
 LOG_TOOL=ssh-askpass source "$HOME/.config/scripts/log.sh"
 
-key="$(sed -n 's/^Enter passphrase for \(.*\): *$/\1/p' <<<"$1")"
+key="$(sed -n "s/^Enter passphrase for \(key '\)\{0,1\}\([^']*\)'\{0,1\}: *\$/\2/p" <<<"$1")"
 key="${key:-$HOME/.ssh/id_ed25519}"
 marker="${XDG_RUNTIME_DIR:-/tmp}/ssh-askpass-$(printf '%s' "$key" | md5sum | cut -c1-8)"
 

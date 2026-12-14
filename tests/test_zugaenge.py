@@ -371,6 +371,104 @@ class Notfall(Base):
         self.assertIn(f"`~/.ssh/id_ed25519` {fp} – bei GitHub als „Laptop“ (`gh ssh-key delete 77`)", k)
 
 
+@unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen fehlt")
+class Erneuern(unittest.TestCase):
+    """Schlüsselwechsel mit echtem ssh-keygen, gh/ssh/secret-tool als Attrappe."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+        self.ssh = self.home / ".ssh"
+        self.ssh.mkdir()
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "alt-pw", "-f", str(self.ssh / "id_ed25519")],
+                       check=True)
+        self.alt_pub = (self.ssh / "id_ed25519.pub").read_text()
+        self.bund = {("ssh-key", str(self.ssh / "id_ed25519")): "alt-pw"}
+        self.gh_keys = [{"id": 5, "key": self.alt_pub, "title": "Laptop alt", "created_at": "2020-01-01T00:00:00Z",
+                         "last_used": None}]
+        self.aufrufe = []
+        self.ssh_ok = True
+        for k, v in {"HOME": self.home, "run": self.fake, "CACHE": self.home / ".cache/zugaenge/github.json"}.items():
+            old = getattr(zugaenge, k)
+            setattr(zugaenge, k, v)
+            self.addCleanup(setattr, zugaenge, k, old)
+
+    def fake(self, cmd, timeout=15, eingabe=None, env=None, mit_fehler=False):
+        self.aufrufe.append(cmd)
+        if cmd[0] == "ssh-keygen":
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            return r.returncode, r.stdout
+        if cmd[0] == "secret-tool":
+            attrs = tuple(a for a in cmd[2:] if not a.startswith("--label"))
+            if cmd[1] == "store":
+                self.bund[attrs] = eingabe
+                return 0, ""
+            if cmd[1] == "clear":
+                self.bund.pop(attrs, None)
+                return 0, ""
+            return (0, self.bund[attrs]) if attrs in self.bund else (1, "")
+        if cmd[:3] == ["gh", "ssh-key", "add"]:
+            self.gh_keys.append({"id": 6, "key": Path(cmd[3]).read_text(), "title": cmd[5], "created_at": None,
+                                 "last_used": None})
+            return 0, ""
+        if cmd[:3] == ["gh", "ssh-key", "delete"]:
+            self.gh_keys = [k for k in self.gh_keys if str(k["id"]) != cmd[3]]
+            return 0, ""
+        if cmd[:2] == ["gh", "api"]:
+            return (0, json.dumps(self.gh_keys)) if cmd[-1] == "user/keys" else (1, "")
+        if cmd[0] == "ssh":
+            self.assertEqual(env["SSH_ASKPASS_REQUIRE"], "force")
+            return (1, "Hi ich! You've successfully authenticated, but GitHub does not provide shell access.") \
+                if self.ssh_ok else (255, "Permission denied (publickey).")
+        return 0, ""
+
+    def erneuern(self, **kw):
+        out = []
+        rc = zugaenge.ssh_erneuern(ausgabe=out.append, now=NOW, host="laptop", **kw)
+        return rc, "\n".join(out)
+
+    def test_probe_aendert_nichts(self):
+        rc, out = self.erneuern(probe=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("„Laptop alt“ (id 5)", out)
+        self.assertEqual(sorted(p.name for p in self.ssh.iterdir()), ["id_ed25519", "id_ed25519.pub"])
+        self.assertFalse(any(c[:3] == ["gh", "ssh-key", "add"] for c in self.aufrufe))
+
+    def test_erfolg(self):
+        rc, out = self.erneuern(ja=True)
+        self.assertEqual(rc, 0, out)
+        archiv = self.ssh / "archiv" / f"id_ed25519-{time.strftime('%Y-%m-%d', time.localtime(NOW))}"
+        self.assertEqual(archiv.with_name(archiv.name + ".pub").read_text(), self.alt_pub)
+        neu_pub = (self.ssh / "id_ed25519.pub").read_text()
+        self.assertNotEqual(neu_pub, self.alt_pub)
+        self.assertFalse((self.ssh / "id_ed25519.neu").exists())
+        neu_pw = self.bund[("ssh-key", str(self.ssh / "id_ed25519"))]
+        self.assertNotEqual(neu_pw, "alt-pw")
+        self.assertEqual(self.bund[("ssh-key", str(archiv))], "alt-pw")          # alte Passphrase umgehängt
+        self.assertNotIn(("ssh-key", str(self.ssh / "id_ed25519.neu")), self.bund)
+        self.assertNotIn(neu_pw, out)
+        self.assertFalse(any(neu_pw in " ".join(c) for c in self.aufrufe if c[0] != "ssh-keygen"))
+        self.assertEqual([k["id"] for k in self.gh_keys], [6])                   # alter bei GitHub entfernt
+        self.assertEqual(zugaenge.ssh_schutz((self.ssh / "id_ed25519").read_text()), True)
+
+    def test_alter_bleibt_bei_github_ohne_zustimmung(self):
+        rc = zugaenge.ssh_erneuern(frage=lambda f: "j" if f.startswith("Weiter") else "n",
+                                   ausgabe=lambda *_: None, now=NOW, host="laptop")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(k["id"] for k in self.gh_keys), [5, 6])
+
+    def test_fehlschlag_laesst_alten_in_betrieb(self):
+        self.ssh_ok = False
+        rc, out = self.erneuern(ja=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("klappt nicht", out)
+        self.assertEqual((self.ssh / "id_ed25519.pub").read_text(), self.alt_pub)
+        self.assertEqual(sorted(p.name for p in self.ssh.iterdir()), ["id_ed25519", "id_ed25519.pub"])
+        self.assertEqual(self.bund, {("ssh-key", str(self.ssh / "id_ed25519")): "alt-pw"})
+        self.assertEqual([k["id"] for k in self.gh_keys], [5])                   # neuer wieder entfernt
+
+
 class Cli(unittest.TestCase):
     def test_json_und_exit(self):
         with tempfile.TemporaryDirectory() as d:

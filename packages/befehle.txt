@@ -24,6 +24,7 @@ regreet                 greetd-regreet
 gnome-keyring-daemon    gnome-keyring
 ssh-add                 openssh
 ssh-keygen              openssh
+ssh                     openssh
 gpg                     gnupg           pacman
 secret-tool             libsecret
 notify-send             libnotify

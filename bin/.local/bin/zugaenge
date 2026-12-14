@@ -17,6 +17,11 @@ und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
                            Fingerabdrücken, GitHub-Schlüssel-ids), was zum Wiederherstellen nötig ist. Keine
                            Passwörter. Gespeichert in ~/.local/state/zugaenge/notfallkarte.md; --diff: was hat sich
                            seit der letzten Karte geändert
+  zugaenge erneuern ssh [name] [--probe] [--ja]
+                           SSH-Schlüssel austauschen (Vorgabe id_ed25519): neuer ed25519-Schlüssel mit zufälliger
+                           Passphrase (nur im Schlüsselbund), bei GitHub hinterlegen, Anmeldung testen – erst dann
+                           tauschen; alter Schlüssel → ~/.ssh/archiv/, bei GitHub nach Rückfrage entfernen.
+                           Scheitert etwas vor dem Tausch, bleibt alles beim Alten. --probe zeigt nur die Schritte
   zugaenge bestaetigt <id|notfallkarte> [notiz]
                            vermerken, dass ein Zugang mit „aussen“ (restic-Passwort, Backup-Ziel) auch außerhalb des
                            Geräts liegt bzw. dass die aktuelle Notfallkarte abgelegt ist. Ohne Bestätigung, nach
@@ -59,11 +64,14 @@ C = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m⚠\033[0m", "fail": "\033[31m
 RANG = {"ok": 0, "info": 0, "warn": 1, "fail": 2}
 
 
-def run(cmd: list[str], timeout: float = 15) -> tuple[int, str]:
-    """Befehl ausführen → (Exit-Code, stdout). 127 = nicht installiert, 124 = Zeitlimit. Tests ersetzen das."""
+def run(cmd: list[str], timeout: float = 15, eingabe: str | None = None, env: dict | None = None,
+        mit_fehler: bool = False) -> tuple[int, str]:
+    """Befehl ausführen → (Exit-Code, stdout [+ stderr]). 127 = nicht installiert, 124 = Zeitlimit.
+    eingabe geht über stdin (Geheimnisse nie als Argument). Tests ersetzen das."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        return r.returncode, r.stdout
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=eingabe,
+                           env=None if env is None else os.environ | env)
+        return r.returncode, r.stdout + (r.stderr if mit_fehler else "")
     except FileNotFoundError:
         return 127, ""
     except subprocess.TimeoutExpired:
@@ -723,6 +731,129 @@ def karten_eintrag(karte: str, best: dict, now: float) -> dict:
     return eintrag("ok", f"Notfallkarte aktuell (abgelegt {_tage(now - b.get('zeit', 0))})", stand=stand)
 
 
+# ── Schlüsselwechsel (zugaenge erneuern ssh) ───────────────────────
+ASKPASS = Path(__file__).resolve().parent / "ssh-askpass-keyring.sh"
+
+
+class Abbruch(Exception):
+    pass
+
+
+def secret_wert(attrs: list[str]) -> str | None:
+    """Wert aus dem Schlüsselbund – nur zum Umhängen auf einen anderen Eintrag, nie zur Ausgabe."""
+    rc, out = run(["secret-tool", "lookup", *attrs], timeout=10)
+    return out if rc == 0 and out else None
+
+
+def secret_ablegen(label: str, attrs: list[str], wert: str) -> bool:
+    return run(["secret-tool", "store", f"--label={label}", *attrs], timeout=10, eingabe=wert)[0] == 0
+
+
+def ssh_erneuern(name: str = "id_ed25519", probe: bool = False, ja: bool = False, frage=input,
+                 ausgabe=print, now: float | None = None, host: str | None = None) -> int:
+    """Neuen ed25519-Schlüssel erzeugen (Passphrase zufällig, nur im Schlüsselbund), bei GitHub hinterlegen, testen,
+    dann tauschen: alter Schlüssel → ~/.ssh/archiv/, alter GitHub-Eintrag nach Rückfrage gelöscht.
+    Schlägt ein Schritt vor dem Tausch fehl, bleibt der alte Schlüssel unverändert in Betrieb."""
+    import secrets
+    now = time.time() if now is None else now
+    host = host or socket.gethostname()
+    datum = time.strftime("%Y-%m-%d", time.localtime(now))
+    ssh = HOME / ".ssh"
+    alt, neu = ssh / name, ssh / f"{name}.neu"
+    archiv = ssh / "archiv" / f"{name}-{datum}"
+    titel = f"{host} {datum}"
+    gh = github_daten(GITHUB_EVERY if probe else None)
+    alt_fp = ssh_fp_aus_text(alt.with_name(name + ".pub").read_text()) if alt.with_name(name + ".pub").exists() else ""
+    alt_gh = [k for k in (gh.get("listen", {}).get("auth") or []) if alt_fp and k["fingerabdruck"] == alt_fp]
+
+    schritte = [f"1. neuen Schlüssel {tilde(neu)} (ed25519) mit zufälliger Passphrase erzeugen, Passphrase in den "
+                f"Schlüsselbund",
+                f"2. bei GitHub als „{titel}“ hinterlegen (gh ssh-key add)",
+                "3. Anmeldung bei GitHub mit dem neuen Schlüssel testen (ssh -T git@github.com)",
+                f"4. tauschen: {tilde(alt)} → {tilde(archiv)}, neuer Schlüssel → {tilde(alt)}",
+                "5. alten Schlüssel bei GitHub entfernen: " + (", ".join(f"„{k['titel']}“ (id {k['id']})" for k in alt_gh)
+                                                               if alt_gh else "– (nicht bei GitHub gefunden)")]
+    ausgabe("Schlüsselwechsel " + tilde(alt) + (" – nur Probe, es ändert sich nichts" if probe else ""))
+    for s_ in schritte:
+        ausgabe("  " + s_)
+    if gh.get("listen", {}).get("auth") is None:
+        ausgabe("  ⚠ GitHub-Schlüssel nicht abrufbar (gh auth status, Scope read:public_key)")
+    if probe:
+        return 0
+    if neu.exists() or archiv.exists():
+        ausgabe(f"✗ {tilde(neu if neu.exists() else archiv)} gibt es schon – erst aufräumen")
+        return 1
+    if not ja and frage("Weiter? [j/N] ").strip().lower() not in ("j", "ja", "y"):
+        ausgabe("Abgebrochen.")
+        return 1
+
+    pw = secrets.token_urlsafe(32)
+    gh_neu_id = None
+    try:
+        ssh.mkdir(mode=0o700, exist_ok=True)
+        # ssh-keygen nimmt eine neue Passphrase nur als Argument: Sie steht für die Laufzeit von ssh-keygen in
+        # /proc/<pid>/cmdline (lokal sichtbar; auf dem Einzelplatz-Laptop vertretbar), nie auf der Platte
+        rc, _ = run(["ssh-keygen", "-q", "-t", "ed25519", "-a", "100", "-N", pw, "-C", f"{os.environ.get('USER', 'ich')}@{titel}",
+                     "-f", str(neu)], timeout=60)
+        if rc != 0:
+            raise Abbruch("ssh-keygen fehlgeschlagen")
+        if not secret_ablegen(f"SSH {name}.neu", ["ssh-key", str(neu)], pw):
+            raise Abbruch("Passphrase ließ sich nicht im Schlüsselbund ablegen (gesperrt?)")
+        ausgabe("✓ 1. neuer Schlüssel erzeugt, Passphrase im Schlüsselbund")
+        rc, out = run(["gh", "ssh-key", "add", str(neu.with_name(neu.name + ".pub")), "--title", titel,
+                       "--type", "authentication"], timeout=30, mit_fehler=True)
+        if rc != 0:
+            raise Abbruch("gh ssh-key add fehlgeschlagen: " + out.strip()[-200:])
+        neu_fp = ssh_fp_aus_text(neu.with_name(neu.name + ".pub").read_text())
+        frisch = github_daten(None)
+        gh_neu_id = next((k["id"] for k in frisch.get("listen", {}).get("auth") or []
+                          if k["fingerabdruck"] == neu_fp), None)
+        ausgabe(f"✓ 2. bei GitHub hinterlegt als „{titel}“")
+        rc, out = run(["ssh", "-T", "-i", str(neu), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+                       "-o", "StrictHostKeyChecking=accept-new", "git@github.com"], timeout=30, mit_fehler=True,
+                      env={"SSH_ASKPASS": str(ASKPASS), "SSH_ASKPASS_REQUIRE": "force"})
+        if "successfully authenticated" not in out:
+            raise Abbruch("Anmeldung mit dem neuen Schlüssel klappt nicht: " + out.strip()[-200:])
+        ausgabe("✓ 3. Anmeldung bei GitHub mit dem neuen Schlüssel klappt")
+    except Abbruch as e:
+        ausgabe(f"✗ {e}")
+        ausgabe("  Zurück: alter Schlüssel bleibt in Betrieb.")
+        if gh_neu_id is not None:
+            run(["gh", "ssh-key", "delete", str(gh_neu_id), "--yes"], timeout=30)
+        for p in (neu, neu.with_name(neu.name + ".pub")):
+            p.unlink(missing_ok=True)
+        run(["secret-tool", "clear", "ssh-key", str(neu)], timeout=10)
+        return 1
+
+    # 4. Tauschen – ab hier nur noch Dateien umbenennen und Schlüsselbund-Einträge umhängen
+    archiv.parent.mkdir(mode=0o700, exist_ok=True)
+    alt_pw = secret_wert(["ssh-key", str(alt)]) if alt.exists() else None
+    for quelle, ziel in ((alt, archiv), (alt.with_name(name + ".pub"), archiv.with_name(archiv.name + ".pub"))):
+        if quelle.exists():
+            quelle.rename(ziel)
+    if alt_pw:
+        secret_ablegen(f"SSH {name} (archiviert {datum})", ["ssh-key", str(archiv)], alt_pw)
+    neu.rename(alt)
+    neu.with_name(neu.name + ".pub").rename(alt.with_name(name + ".pub"))
+    secret_ablegen(f"SSH {name}", ["ssh-key", str(alt)], pw)
+    run(["secret-tool", "clear", "ssh-key", str(neu)], timeout=10)
+    ausgabe(f"✓ 4. getauscht, alter Schlüssel liegt in {tilde(archiv)}")
+    run(["ssh-add", "-d", str(archiv)], timeout=10)                 # alten aus dem Agenten nehmen, falls geladen
+
+    # 5. Alten bei GitHub entfernen
+    for k in alt_gh:
+        if ja or frage(f"Alten Schlüssel „{k['titel']}“ bei GitHub entfernen? [j/N] ").strip().lower() in ("j", "ja", "y"):
+            rc, _ = run(["gh", "ssh-key", "delete", str(k["id"]), "--yes"], timeout=30)
+            ausgabe(f"{'✓' if rc == 0 else '✗'} 5. „{k['titel']}“ bei GitHub {'entfernt' if rc == 0 else 'nicht entfernt'}")
+        else:
+            ausgabe(f"· 5. „{k['titel']}“ bleibt bei GitHub (später: gh ssh-key delete {k['id']})")
+    github_daten(None)
+    ausgabe("")
+    ausgabe("Noch von Hand: neuen öffentlichen Schlüssel auf Servern eintragen (authorized_keys, Backup-Ziel per SFTP),")
+    ausgabe(f"  ssh-copy-id -i {tilde(alt)}.pub <server>. Danach: zugaenge notfall (Karte neu ablegen).")
+    return 0
+
+
 # ── Ausgabe ────────────────────────────────────────────────────────
 
 def text(inv: list[dict], farbe: bool = True, karte: dict | None = None) -> str:
@@ -767,7 +898,7 @@ def exit_code(inv: list[dict]) -> int:
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     flags = {a for a in argv if a.startswith("--")}
-    unbekannt = flags - {"--json", "--frisch", "--diff"}
+    unbekannt = flags - {"--json", "--frisch", "--diff", "--probe", "--ja"}
     if unbekannt:
         print(f"zugaenge: unbekannte Option {sorted(unbekannt)[0]} (zugaenge --help)", file=sys.stderr)
         return 2
@@ -835,6 +966,12 @@ def main(argv: list[str]) -> int:
         else:
             print(github_text(ab, gh, now, farbe))
         return 0
+    if cmd == "erneuern" and len(args) >= 2 and args[1] == "ssh":
+        name = args[2] if len(args) > 2 else "id_ed25519"
+        if "/" in name:
+            print("zugaenge: nur der Dateiname in ~/.ssh, z. B. id_ed25519", file=sys.stderr)
+            return 2
+        return ssh_erneuern(name, probe="--probe" in flags, ja="--ja" in flags)
     if cmd == "zeige" and len(args) == 2:
         kat = [z for z in katalog_laden() if z["id"] == args[1]]
         if not kat:
