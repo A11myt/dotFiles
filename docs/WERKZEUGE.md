@@ -407,7 +407,8 @@ tests/nvim_probe.py im Repo.
 
 Befunde: Plugins fehlen, Plugins stehen auf einem anderen Commit als im Lock, Plugins noch gar nicht installiert.
 Hinweise: lazy-lock.json im Repo geändert und nicht committet (`:Lazy update` auf diesem Rechner), Mason-Werkzeuge
-fehlen, Rechtschreibdatei fehlt (nvim fragt sonst beim ersten Markdown-Öffnen nach dem Download).
+fehlen, Programme fehlen, ohne die Mason sie nicht installieren kann (npm, go, java, dotnet) oder Treesitter keine
+Parser baut (tree-sitter, cc), Rechtschreibdatei fehlt (nvim fragt sonst beim ersten Markdown-Öffnen).
 
 Ein Update, dessen Probe scheitert, wird nicht übernommen (der verworfene Lock liegt zum Nachsehen unter
 ~/.local/state/nvimpflege/abgelehnt-<zeit>.json).

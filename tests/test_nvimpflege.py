@@ -55,6 +55,9 @@ class StandTest(unittest.TestCase):
         p = mock.patch.object(nvimpflege, "spell_orte", lambda c, d: [d / "site/spell"])
         p.start()
         self.addCleanup(p.stop)
+        p = mock.patch.object(nvimpflege.shutil, "which", lambda n: "/usr/bin/" + n)   # npm, tree-sitter … da
+        p.start()
+        self.addCleanup(p.stop)
 
     def lock(self, eintraege):
         (self.config / "lazy-lock.json").write_text(json.dumps(
@@ -119,6 +122,19 @@ class StandTest(unittest.TestCase):
         self.assertTrue(s["ok"])
         self.assertTrue(s["lock_geaendert"])
         self.assertTrue(any("nicht committet" in h for h in s["hinweise"]))
+
+
+class VoraussetzungenTest(unittest.TestCase):
+    def test_nur_fuer_fehlende_werkzeuge(self):
+        ohne = {"npm", "tree-sitter"}
+        which = lambda n: None if n in ohne else "/usr/bin/" + n   # noqa: E731
+        v = nvimpflege.voraussetzungen(["gopls", "prettier", "html-lsp"], ["prettier", "html-lsp"], which)
+        self.assertEqual([(x["befehl"], x["werkzeuge"]) for x in v],
+                         [("npm", ["prettier", "html-lsp"]), ("tree-sitter", [])])
+        self.assertIn("Mason kann prettier, html-lsp nicht installieren", v[0]["folge"])
+        # alles installiert: fehlendes npm ist egal, Treesitter bleibt
+        v = nvimpflege.voraussetzungen(["prettier"], [], which)
+        self.assertEqual([x["befehl"] for x in v], ["tree-sitter"])
 
 
 class AntwortAttrappe(io.BytesIO):

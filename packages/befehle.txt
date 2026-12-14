@@ -60,6 +60,20 @@ satty                   satty
 wf-recorder             wf-recorder
 magick                  imagemagick
 
+# ── Neovim: Mason-Werkzeuge, Treesitter-Parser, Telescope (nvimpflege prüft, wer fehlt) ──
+npm                     npm
+node                    nodejs          npm
+go                      go
+java                    jdk21-openjdk
+dotnet                  dotnet-sdk
+tree-sitter             tree-sitter-cli
+cc                      gcc             base-devel
+make                    make            base-devel
+rg                      ripgrep
+fd                      fd
+unzip                   unzip
+lazygit                 lazygit
+
 # ── Werkzeuge ──
 git                     git
 gh                      github-cli
