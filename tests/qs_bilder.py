@@ -3,8 +3,12 @@
 tests/qs_sim.py --zustand belebt --klicken --bilder), mit einer gemeinsamen Übersicht.
 
 Aufruf:  python3 tests/qs_bilder.py <ordner> [--schnell] [--nur <regex>]
+         python3 tests/qs_bilder.py <ordner> --vergleich <git-ref> [--nur <regex>]
          --schnell   nur Standard (1920×1080, monochrome-dunkel) – so läuft es in ./check.sh
          ohne        alle GROESSEN × alle Paletten aus tests/paletten.json (dauert einige Minuten)
+         --vergleich die Oberfläche (quickshell/) aus <git-ref> und die aktuelle mit Standardgröße/-palette
+                     fotografieren und nur die Ansichten zeigen, die sich unterscheiden (alt | neu | Differenz),
+                     <ordner>/vergleich.html. Exit 0 auch bei Unterschieden; Prüfbefunde wie oben
 Ergebnis: <ordner>/index.html (Tabelle Ansicht × Kombination, Befunde je Kombination),
           <ordner>/<kombination>/… (Bilder, wie qs_sim --bilder). Exit 1, wenn eine Kombination Fehler hat;
           Fehler bei anderen als der Standard-Palette sind Hinweise (Exit 0), solange --streng fehlt.
@@ -32,10 +36,10 @@ def combos(schnell: bool) -> list[tuple[str, str]]:
     return [(g, paletten.STANDARD) for g in GROESSEN] + [(GROESSEN[0], p) for p in pals if p != paletten.STANDARD]
 
 
-def run_one(dst: Path, size: str, palette: str, nur: str | None) -> dict:
-    out = dst / f"{size}-{palette}"
+def run_one(dst: Path, size: str, palette: str, nur: str | None, src: Path | None = None, name: str = "") -> dict:
+    out = dst / (name or f"{size}-{palette}")
     cmd = [sys.executable, str(HERE / "qs_sim.py"), "--zustand", "belebt", "--klicken", "--bilder", str(out),
-           "--groesse", size, "--palette", palette] + (["--nur", nur] if nur else [])
+           "--groesse", size, "--palette", palette] + (["--nur", nur] if nur else []) + (["--src", str(src)] if src else [])
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     events = [json.loads(ln) for ln in r.stdout.splitlines() if ln.startswith("{")]
     return {"name": out.name, "size": size, "palette": palette, "rc": r.returncode,
@@ -76,12 +80,102 @@ img{{width:320px}}.e{{color:#ff8a80}}</style>
     return p
 
 
+# ── Vorher/Nachher ──
+SCHWELLE = 0.002   # Anteil geänderter Pixel (verkleinertes Differenzbild), ab dem eine Ansicht als geändert gilt
+
+
+def old_tree(ref: str, tmp: Path) -> Path:
+    """quickshell/ aus einem Git-Stand nach tmp (git archive, ohne den Arbeitsbaum anzufassen)."""
+    repo = HERE.parent
+    rel = "quickshell/.config/quickshell"
+    arch = subprocess.run(["git", "-C", str(repo), "archive", ref, rel], capture_output=True, check=True)
+    subprocess.run(["tar", "-x", "-C", str(tmp)], input=arch.stdout, check=True)
+    return tmp / rel
+
+
+def diff_images(a: Path, b: Path, out: Path) -> float:
+    """Anteil geänderter Pixel (0…1); schreibt das Differenzbild (schwarz = gleich) nach out."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter
+    ia, ib = QImage(str(a)), QImage(str(b))
+    if ia.size() != ib.size():
+        return 1.0
+    d = ib.convertToFormat(QImage.Format.Format_RGB32)
+    p = QPainter(d)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
+    p.drawImage(0, 0, ia)
+    p.end()
+    d.save(str(out))
+    small = d.scaled(d.width() // 8, d.height() // 8, Qt.AspectRatioMode.IgnoreAspectRatio,
+                     Qt.TransformationMode.SmoothTransformation)
+    changed = sum(1 for y in range(small.height()) for x in range(small.width())
+                  if max(small.pixelColor(x, y).getRgb()[:3]) > 12)
+    return changed / max(1, small.width() * small.height())
+
+
+def compare(dst: Path, ref: str, nur: str | None) -> int:
+    import tempfile
+    size, pal = GROESSEN[0], paletten.STANDARD
+    with tempfile.TemporaryDirectory(prefix="qs-vergleich-") as t:
+        try:
+            src = old_tree(ref, Path(t))
+        except subprocess.CalledProcessError as e:
+            print(f"✗ {ref}: Stand nicht lesbar ({(e.stderr or b'').decode().strip()})")
+            return 2
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            alt, neu = ex.map(lambda a: run_one(dst, size, pal, nur, *a),
+                              [(src, "alt"), (None, "neu")])
+    for r in (alt, neu):
+        if r["rc"] not in (0, 1):
+            print(f"✗ {r['name']}: Prüfstand nicht lauffähig (Exit {r['rc']})\n{r['stderr']}")
+            return 2
+    (dst / "diff").mkdir(exist_ok=True)
+    old = {s["name"]: s for s in alt["shots"]}
+    rows, changed = [], 0
+    for s in neu["shots"]:
+        o = old.get(s["name"])
+        if o is None:
+            rows.append((1.0, s["name"], None, s["file"], None))
+            continue
+        share = diff_images(dst / "alt" / o["file"], dst / "neu" / s["file"], dst / "diff" / s["file"])
+        if share >= SCHWELLE:
+            rows.append((share, s["name"], o["file"], s["file"], s["file"]))
+    rows.sort(reverse=True)
+    weg = [n for n in old if n not in {s["name"] for s in neu["shots"]}]
+    for share, name, *_ in rows:
+        changed += 1
+        print(f"  ≠ {name}: {share * 100:.1f} % geändert")
+    for n in weg:
+        print(f"  − {n}: gibt es nicht mehr")
+    neu_err = [m for m in neu["errors"] if m not in alt["errors"]]
+    for m in neu_err:
+        print(f"  ✗ neu: {m}")
+    cell = lambda d, f: f'<td><a href="{d}/{f}"><img src="{d}/{f}" loading="lazy"></a></td>' if f else "<td>–</td>"  # noqa: E731
+    body = "".join(f"<tr><th>{html.escape(n)}<br><small>{sh * 100:.1f} %</small></th>{cell('alt', a)}{cell('neu', b)}"
+                   f"{cell('diff', d)}</tr>" for sh, n, a, b, d in rows)
+    page = f"""<!doctype html><meta charset="utf-8"><title>Vergleich {html.escape(ref)} → jetzt</title>
+<style>body{{font:13px sans-serif;background:#1e1e1e;color:#ddd;margin:12px}}table{{border-collapse:collapse}}
+td,th{{border:1px solid #333;padding:4px;vertical-align:top}}th{{text-align:left;font-weight:normal}}img{{width:420px}}
+.e{{color:#ff8a80}}</style><h1>Vergleich {html.escape(ref)} → Arbeitsstand: {changed} von {len(neu["shots"])} Ansichten geändert</h1>
+<p>Rauschen: Uhrzeit der Benachrichtigung und Systemwerte (CPU/Netz/Prozesse) ändern sich zwischen zwei Läufen.</p>
+<ul>{"".join(f"<li>nicht mehr da: {html.escape(n)}</li>" for n in weg)}
+{"".join(f"<li class=e>neuer Befund: {html.escape(m)}</li>" for m in neu_err)}</ul>
+<table><tr><th>Ansicht</th><th>{html.escape(ref)}</th><th>jetzt</th><th>Differenz</th></tr>{body}</table>
+"""
+    (dst / "vergleich.html").write_text(page, encoding="utf-8")
+    print(f"{changed} von {len(neu['shots'])} Ansichten geändert, {len(neu_err)} neue Befunde – {dst / 'vergleich.html'}")
+    return 1 if neu_err else 0
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv else 2
     dst = Path(argv[0])
     nur = argv[argv.index("--nur") + 1] if "--nur" in argv else None
+    if "--vergleich" in argv:
+        dst.mkdir(parents=True, exist_ok=True)
+        return compare(dst, argv[argv.index("--vergleich") + 1], nur)
     todo = combos("--schnell" in argv)
     dst.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=2) as ex:
