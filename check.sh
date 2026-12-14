@@ -111,7 +111,7 @@ case $rc in
 esac
 
 # ── install.sh kennt alle stow-Pakete ─────────────────────────────
-NOT_STOWED=" system packages hooks docs tests home-templates "
+NOT_STOWED=" system packages hooks docs tests home-templates nacharbeiten "
 mapfile -t dirs < <(git ls-files | cut -d/ -f1 | sort -u | while read -r d; do
     [[ -d $d && $d != .* && $NOT_STOWED != *" $d "* ]] && echo "$d"; done)
 listed=$(sed -nE 's/^STOW_PKGS=\((.*)\)/\1/p' install.sh | tr ' ' '\n' | sort)
