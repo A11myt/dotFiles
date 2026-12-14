@@ -142,7 +142,7 @@ dotdoctor – findet stille Brüche im Setup (nach Updates oder Config-Umbauten)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
                        Hardware (fehlende Treiber, Umzug auf neue Hardware),
-                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und (höchstens wöchentlich)
+                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und Nacharbeiten, (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift), hängende Fernmeldung prüfen und NEUE Probleme per
                        Benachrichtigung melden – und per fernmeldung aufs Handy ([melden] wache in
                        ~/.config/fernmeldung/config.toml: nur ✗, auch ⚠ oder aus); ohne Ausgabe, Exit-Code immer 0
@@ -196,7 +196,8 @@ Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts ge
            10 = mit --check: Update da.
 Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
-zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
+zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind. Danach laufen offene Nacharbeiten (nacharbeit lauf --ja:
+einmalige Schritte für bestehende Rechner, ohne sudo); was sudo oder Handarbeit braucht, bleibt offen und wird genannt.
 ```
 
 ## dropdown

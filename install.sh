@@ -328,5 +328,12 @@ else
     matugen color hex "#ff6a00" >/dev/null 2>&1 || note "matugen fehlgeschlagen – später: matugen color hex '#ff6a00'"
 fi
 
+# ── Nacharbeiten (nacharbeiten/) ─────────────────────────────────
+# Einmalige Schritte für bestehende Rechner nennt install.sh nur; ausführen: nacharbeit lauf (dotupdate/bootstrap tun das selbst)
+if [[ -z ${NACHARBEIT_SPAETER-} ]] && command -v python3 >/dev/null; then
+    offen=$(python3 bin/.local/bin/nacharbeit kurz 2>/dev/null || true)
+    [[ -z $offen ]] || { log "Nacharbeiten"; note "$offen"; }
+fi
+
 if (( DRY )); then log "Probelauf beendet – nichts geändert."
 else log "Fertig. Neu einloggen. Wallpaper: SUPER+W"; fi

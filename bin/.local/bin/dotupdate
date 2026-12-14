@@ -11,7 +11,8 @@
 #            10 = mit --check: Update da.
 # Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 # Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
-# zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
+# zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind. Danach laufen offene Nacharbeiten (nacharbeit lauf --ja:
+# einmalige Schritte für bestehende Rechner, ohne sudo); was sudo oder Handarbeit braucht, bleibt offen und wird genannt.
 set -euo pipefail
 
 self=$(readlink -f "${BASH_SOURCE[0]}")
@@ -52,6 +53,7 @@ old=$(g rev-parse HEAD)
 g merge --quiet --ff-only "$upstream" || die "fast-forward nicht möglich"
 echo "Aktualisiert: ${old:0:7} → $(g rev-parse --short HEAD)"
 
+export NACHARBEIT_SPAETER=1   # install.sh soll offene Nacharbeiten nicht nennen – laufen unten
 probe=$(cd "$repo" && ./install.sh --dry-run 2>&1) && grep -q "keine Konflikte" <<<"$probe" || {
     printf '%s\n' "$probe"
     die "install.sh meldet Konflikte – Repo ist aktualisiert, Links nicht. Mit ./install.sh --move-conflicts klären."
@@ -80,6 +82,17 @@ fi
 # neuer Plugin-Stand für Neovim: Plugins folgen dem Lock erst nach einem Restore (sonst meldet dotdoctor „Neovim“)
 grep -qx 'nvim/.config/nvim/lazy-lock.json' <<<"$changed" \
     && echo "Hinweis: Neovim-Plugins im Repo geändert (lazy-lock.json) – nachziehen mit: nvimpflege restore"
+# einmalige Nacharbeiten für diesen Rechner (nacharbeiten/) – unbedenkliche gleich, der Rest bleibt offen
+if [[ -x $repo/bin/.local/bin/nacharbeit ]]; then
+    echo "Nacharbeiten:"
+    out=$(DOTFILES_REPO=$repo "$repo/bin/.local/bin/nacharbeit" lauf --ja </dev/null 2>&1) && rc=0 || rc=$?
+    sed 's/^/  /' <<<"$out"
+    case $rc in
+        0) ;;
+        10) echo "Hinweis: Nacharbeiten offen (sudo oder von Hand) – nacharbeit lauf" ;;
+        *) echo "Hinweis: Nacharbeit fehlgeschlagen – Details: nacharbeit" ;;
+    esac
+fi
 # Abnahme-Prüfungen, deren Dateien sich geändert haben, sind wieder offen (docs/ABNAHME.md)
 if [[ -x $repo/bin/.local/bin/abnahme ]]; then
     "$repo/bin/.local/bin/abnahme" kurz 2>/dev/null || true
