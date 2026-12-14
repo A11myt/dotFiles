@@ -310,6 +310,165 @@ class GitHub(Base):
         self.assertEqual(zugaenge.github_daten(None, lambda: offline)["listen"]["auth"], [])   # alter Stand bleibt
 
 
+class Notfall(Base):
+    def setUp(self):
+        super().setUp()
+        self.patch(STATE=self.home / ".local/state/zugaenge", CACHE=self.home / ".cache/zugaenge/github.json")
+        self.secrets.update({("backup", "restic-password"), ("service", "qs-mail", "account", "a@example.org")})
+        self.write(".local/share/quickshell/mail.json", json.dumps([{"user": "a@example.org"}]))
+        self.ausgaben["gh"] = (0, json.dumps({"hosts": {"github.com": [
+            {"state": "success", "login": "ich", "host": "github.com", "tokenSource": "keyring"}]}}))
+
+    def karte(self, now=NOW, gh=None):
+        kat = katalog()
+        return zugaenge.notfallkarte(zugaenge.inventar(kat, now), kat, gh, now, host="laptop")
+
+    def test_aussen_bestaetigen(self):
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW), {}, NOW)
+        self.assertEqual(inv[0]["state"], "warn")
+        self.assertIn("zugaenge bestaetigt restic", inv[0]["eintraege"][-1]["detail"])
+        best = zugaenge.bestaetigen("restic", "Bitwarden", now=NOW - 10 * TAG)
+        self.assertEqual(zugaenge.bestaetigt_laden(), best)
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW), best, NOW)
+        self.assertEqual(inv[0]["state"], "ok")
+        self.assertIn("Bitwarden", inv[0]["eintraege"][-1]["msg"])
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW + 400 * TAG), best, NOW + 400 * TAG)
+        self.assertEqual(inv[0]["state"], "warn")                        # nach über einem Jahr neu bestätigen
+        self.assertIsNone(zugaenge.aussen_eintrag({"aussen": True, "vorhanden": False, "id": "x"}, {}, NOW))
+
+    def test_karte_reihenfolge_und_inhalt(self):
+        gh = {"listen": {"auth": []}}
+        k = self.karte(gh=gh)
+        self.assertIn("# Notfallkarte: laptop verloren", k)
+        sperren = k.split("## 2.")[0]
+        self.assertLess(sperren.index("GitHub-CLI"), sperren.index("Postfach"))
+        self.assertLess(sperren.index("Postfach"), sperren.index("restic"))
+        self.assertIn("a@example.org", sperren)
+        self.assertNotIn(GEHEIM, k)
+        self.assertNotIn("Twitch", k)                                    # nicht eingerichtet → nicht auf der Karte
+        self.assertIn("bootstrap.sh | bash", k)
+        self.assertIn("restic-Backup-Passwort", k.split("## 2.")[1])
+
+    def test_kartenstand(self):
+        a, b = self.karte(NOW), self.karte(NOW + 3 * TAG)
+        self.assertNotEqual(a, b)                                        # anderes Datum …
+        self.assertEqual(zugaenge.karten_stand(a), zugaenge.karten_stand(b))   # … gleicher Stand
+        self.assertEqual(zugaenge.karten_eintrag(a, {}, NOW)["state"], "warn")
+        best = zugaenge.bestaetigen(zugaenge.KARTE, karte=zugaenge.karten_stand(a), now=NOW)
+        self.assertEqual(zugaenge.karten_eintrag(b, best, NOW)["state"], "ok")
+        self.secrets.add(("service", "qs-twitch", "key", "client_id"))  # neuer Zugang → Karte veraltet
+        e = zugaenge.karten_eintrag(self.karte(), best, NOW)
+        self.assertEqual(e["state"], "warn")
+        self.assertIn("veraltet", e["msg"])
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen fehlt")
+    def test_karte_mit_github_id(self):
+        p = self.home / ".ssh/id_ed25519"
+        p.parent.mkdir()
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(p)], check=True)
+        fp = zugaenge.ssh_fp_aus_text(p.with_suffix(".pub").read_text())
+        k = self.karte(gh={"listen": {"auth": [{"id": 77, "titel": "Laptop", "fingerabdruck": fp}]}})
+        self.assertIn(f"`~/.ssh/id_ed25519` {fp} – bei GitHub als „Laptop“ (`gh ssh-key delete 77`)", k)
+
+
+@unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen fehlt")
+class Erneuern(unittest.TestCase):
+    """Schlüsselwechsel mit echtem ssh-keygen, gh/ssh/secret-tool als Attrappe."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+        self.ssh = self.home / ".ssh"
+        self.ssh.mkdir()
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "alt-pw", "-f", str(self.ssh / "id_ed25519")],
+                       check=True)
+        self.alt_pub = (self.ssh / "id_ed25519.pub").read_text()
+        self.bund = {("ssh-key", str(self.ssh / "id_ed25519")): "alt-pw"}
+        self.gh_keys = [{"id": 5, "key": self.alt_pub, "title": "Laptop alt", "created_at": "2020-01-01T00:00:00Z",
+                         "last_used": None}]
+        self.aufrufe = []
+        self.ssh_ok = True
+        for k, v in {"HOME": self.home, "run": self.fake, "CACHE": self.home / ".cache/zugaenge/github.json"}.items():
+            old = getattr(zugaenge, k)
+            setattr(zugaenge, k, v)
+            self.addCleanup(setattr, zugaenge, k, old)
+
+    def fake(self, cmd, timeout=15, eingabe=None, env=None, mit_fehler=False):
+        self.aufrufe.append(cmd)
+        if cmd[0] == "ssh-keygen":
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            return r.returncode, r.stdout
+        if cmd[0] == "secret-tool":
+            attrs = tuple(a for a in cmd[2:] if not a.startswith("--label"))
+            if cmd[1] == "store":
+                self.bund[attrs] = eingabe
+                return 0, ""
+            if cmd[1] == "clear":
+                self.bund.pop(attrs, None)
+                return 0, ""
+            return (0, self.bund[attrs]) if attrs in self.bund else (1, "")
+        if cmd[:3] == ["gh", "ssh-key", "add"]:
+            self.gh_keys.append({"id": 6, "key": Path(cmd[3]).read_text(), "title": cmd[5], "created_at": None,
+                                 "last_used": None})
+            return 0, ""
+        if cmd[:3] == ["gh", "ssh-key", "delete"]:
+            self.gh_keys = [k for k in self.gh_keys if str(k["id"]) != cmd[3]]
+            return 0, ""
+        if cmd[:2] == ["gh", "api"]:
+            return (0, json.dumps(self.gh_keys)) if cmd[-1] == "user/keys" else (1, "")
+        if cmd[0] == "ssh":
+            self.assertEqual(env["SSH_ASKPASS_REQUIRE"], "force")
+            return (1, "Hi ich! You've successfully authenticated, but GitHub does not provide shell access.") \
+                if self.ssh_ok else (255, "Permission denied (publickey).")
+        return 0, ""
+
+    def erneuern(self, **kw):
+        out = []
+        rc = zugaenge.ssh_erneuern(ausgabe=out.append, now=NOW, host="laptop", **kw)
+        return rc, "\n".join(out)
+
+    def test_probe_aendert_nichts(self):
+        rc, out = self.erneuern(probe=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("„Laptop alt“ (id 5)", out)
+        self.assertEqual(sorted(p.name for p in self.ssh.iterdir()), ["id_ed25519", "id_ed25519.pub"])
+        self.assertFalse(any(c[:3] == ["gh", "ssh-key", "add"] for c in self.aufrufe))
+
+    def test_erfolg(self):
+        rc, out = self.erneuern(ja=True)
+        self.assertEqual(rc, 0, out)
+        archiv = self.ssh / "archiv" / f"id_ed25519-{time.strftime('%Y-%m-%d', time.localtime(NOW))}"
+        self.assertEqual(archiv.with_name(archiv.name + ".pub").read_text(), self.alt_pub)
+        neu_pub = (self.ssh / "id_ed25519.pub").read_text()
+        self.assertNotEqual(neu_pub, self.alt_pub)
+        self.assertFalse((self.ssh / "id_ed25519.neu").exists())
+        neu_pw = self.bund[("ssh-key", str(self.ssh / "id_ed25519"))]
+        self.assertNotEqual(neu_pw, "alt-pw")
+        self.assertEqual(self.bund[("ssh-key", str(archiv))], "alt-pw")          # alte Passphrase umgehängt
+        self.assertNotIn(("ssh-key", str(self.ssh / "id_ed25519.neu")), self.bund)
+        self.assertNotIn(neu_pw, out)
+        self.assertFalse(any(neu_pw in " ".join(c) for c in self.aufrufe if c[0] != "ssh-keygen"))
+        self.assertEqual([k["id"] for k in self.gh_keys], [6])                   # alter bei GitHub entfernt
+        self.assertEqual(zugaenge.ssh_schutz((self.ssh / "id_ed25519").read_text()), True)
+
+    def test_alter_bleibt_bei_github_ohne_zustimmung(self):
+        rc = zugaenge.ssh_erneuern(frage=lambda f: "j" if f.startswith("Weiter") else "n",
+                                   ausgabe=lambda *_: None, now=NOW, host="laptop")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(k["id"] for k in self.gh_keys), [5, 6])
+
+    def test_fehlschlag_laesst_alten_in_betrieb(self):
+        self.ssh_ok = False
+        rc, out = self.erneuern(ja=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("klappt nicht", out)
+        self.assertEqual((self.ssh / "id_ed25519.pub").read_text(), self.alt_pub)
+        self.assertEqual(sorted(p.name for p in self.ssh.iterdir()), ["id_ed25519", "id_ed25519.pub"])
+        self.assertEqual(self.bund, {("ssh-key", str(self.ssh / "id_ed25519")): "alt-pw"})
+        self.assertEqual([k["id"] for k in self.gh_keys], [5])                   # neuer wieder entfernt
+
+
 class Cli(unittest.TestCase):
     def test_json_und_exit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -325,6 +484,19 @@ class Cli(unittest.TestCase):
             self.assertIn("restic key add", r.stdout)
             r = subprocess.run([str(TOOL), "zeige", "gibtsnicht"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 2)
+            r = subprocess.run([str(TOOL), "bestaetigt", "ssh"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2)                    # nur Zugänge mit aussen = true
+            r = subprocess.run([str(TOOL), "bestaetigt", "restic", "Passwortmanager"], capture_output=True,
+                               text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Passwortmanager", (Path(d) / ".local/state/zugaenge/bestaetigt.json").read_text())
+            r = subprocess.run([str(TOOL), "notfall"], capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            karte = Path(d) / ".local/state/zugaenge/notfallkarte.md"
+            self.assertEqual(karte.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(GEHEIM, karte.read_text())
+            r = subprocess.run([str(TOOL), "notfall", "--diff"], capture_output=True, text=True, env=env, timeout=60)
+            self.assertIn("keine Änderung", r.stdout)
 
 
 if __name__ == "__main__":
