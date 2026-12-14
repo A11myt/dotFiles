@@ -14,6 +14,8 @@ Singleton {
     readonly property color primary: c.primary ?? "#b8c3ff"
     readonly property color fgOnPrimary: c.on_primary ?? "#1f2c61"
     readonly property color primaryContainer: c.primary_container ?? "#364479"
+    // Text auf primaryContainer (ausgewählte Karten) – fg reicht nicht: in „monochrome“ ist der Container hell
+    readonly property color fgOnPrimaryContainer: c.on_primary_container ?? "#dde1ff"
     readonly property color secondary: c.secondary ?? "#c3c5dd"
     readonly property color tertiary: c.tertiary ?? "#e4bad9"
     readonly property color error: c.error ?? "#ffb4ab"

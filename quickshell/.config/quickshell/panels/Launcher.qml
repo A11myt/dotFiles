@@ -384,6 +384,7 @@ PanelWindow {
                 spacing: 2
                 model: ScriptModel { values: win.results; objectProp: "key" }   // über Schlüssel abgleichen, sonst bleiben alte Zeilen liegen
                 highlightMoveDuration: 80
+                highlightResizeDuration: 0   // Breite sofort übernehmen (sonst wächst/schrumpft die Markierung nach einem Moduswechsel sichtbar)
                 highlight: Rectangle { radius: 10; color: Theme.surfaceContainerHigh; Rectangle { width: 3; height: parent.height - 14; radius: 2; color: Theme.primary; anchors { left: parent.left; verticalCenter: parent.verticalCenter } } }
                 delegate: Item {
                     id: row

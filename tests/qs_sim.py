@@ -8,14 +8,15 @@ handgeschriebene Typen mit Verhalten liegen in tests/qs_sim/. Angehängte Eigens
 Eigenschaften umgeschrieben (der Ausdruck wird trotzdem ausgewertet).
 
 Aufruf:  python3 tests/qs_sim.py [--klicken] [--ms 1500] [--src <quickshell-ordner>]
-         [--zustand leer|belebt] [--bilder <ordner> [--nur <regex>] [--groesse 1920x1080]]
+         [--zustand leer|belebt] [--bilder <ordner> [--nur <regex>] [--groesse 1920x1080] [--palette <name>]]
          --klicken: danach jede IpcHandler-Funktion aufrufen (alle Panels/Seiten auf und zu)
          --zustand: vorher Akku/Medien/Bluetooth/Audio/Fenster/Netz/Benachrichtigung setzen (STATES);
                     „belebt“ liefert außerdem Befehlen die Beispielausgaben aus tests/qs_ausgaben.toml
                     und prüft, dass sie im QML ankommen; „kaputt“ wie „belebt“, aber die Befehle antworten
                     falsch (--ausgaben leer|unsinn|fehler, Standard unsinn) – nur Laufzeitfehler zählen
          --bilder: Bild-Prüfstand – nach jedem Schritt den Bildschirm als PNG in <ordner> (tests/qs_bild.py),
-                   dazu index.html; --nur: nur Schritte, deren Name passt
+                   dazu index.html; --nur: nur Schritte, deren Name passt; prüft Layout und Kontrast (Fehler);
+                   --palette: Farbschema aus tests/paletten.json (Standard monochrome-dunkel)
 Ergebnis: eine JSON-Zeile je Meldung, Exit 1 bei Fehlern,
          2 wenn PySide6 oder die Quickshell-Typen fehlen.
 Ausgabe: {"t": "error"|"warning"|"info", "file": "quickshell/…", "line": n, "msg": "…"}
@@ -168,14 +169,20 @@ def make_runner(tmp: Path, samples: dict | None = None):
     return runner
 
 
-def write_theme(dst: Path) -> None:
+def write_theme(dst: Path, palette: str | None = None) -> None:
     """colors.json (Matugen-Vorlage mit der Test-Palette aus tests/matugen_render.py) und fonts.json
     (fontgen-Vorlage mit dem Standardprofil) – wie nach install.sh, damit Theme.qml echte Werte hat."""
     import tomllib
     import matugen_render
     dst.mkdir(parents=True, exist_ok=True)
     tpl = ROOT / "matugen/.config/matugen/templates/quickshell-colors.json"
-    (dst / "colors.json").write_text(matugen_render.render(tpl.read_text()))
+    pal = None
+    if palette:
+        import paletten
+        p = paletten.load()[palette]
+        pal = p["colors"]
+    (dst / "colors.json").write_text(matugen_render.render(tpl.read_text(), mode="dark" if not pal or p["dark"] else "light",
+                                                           palette=pal))
     cfg = tomllib.loads((ROOT / "fontgen/.config/fontgen/config.toml").read_text())
     prof = cfg["profiles"][cfg["profile"]]
     fonts = {"ui": prof["ui"], "mono": prof["mono"], "accent": prof.get("accent", prof["ui"]),
@@ -217,7 +224,8 @@ def write_quellen(state: Path) -> None:
                 os.environ[k] = v
 
 
-def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
+def prepare(tmp: Path, src: Path = QS, palette: str | None = None,
+            screen_size: tuple[int, int] = (1920, 1080)) -> tuple[Path, dict]:
     """Attrappen + qs-Modulbaum nach tmp; Rückgabe (Pfad der shell.qml-Kopie, {Kopie: Original})."""
     types, _ = qs_lint.quickshell_types()
     home = tmp / "home"
@@ -227,12 +235,13 @@ def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
            "XDG_STATE_HOME": str(home / ".local/state"), "XDG_CACHE_HOME": str(home / ".cache"),
            "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"}
-    write_theme(home / ".config/quickshell")
+    write_theme(home / ".config/quickshell", palette)
     write_hwprofil(tmp / "sys", home / ".local/state")
     write_quellen(home / ".local/state")
     (home / ".config/hypr").symlink_to(ROOT / "hypr/.config/hypr")   # keybinds.py liest die echte Config
     qs_stubgen.generate(types, tmp / "stubs", OVERRIDES, {
-        "SHELLDIR": str(tmp / "tree/qs"), "HOME": str(home), "ENV": json.dumps(env)})
+        "SHELLDIR": str(tmp / "tree/qs"), "HOME": str(home), "ENV": json.dumps(env),
+        "SCREEN_W": str(screen_size[0]), "SCREEN_H": str(screen_size[1])})
     mapping = qs_lint.module_tree(src, tmp / "tree")
     for copy in mapping:
         p = Path(copy)
@@ -260,8 +269,10 @@ QtObject {
 %s
     ]
     property int i: 0
+    property int base: %d
+    // Schritt [Name, Funktion, Wartezeit ms] – ohne Wartezeit der Grundtakt
     property Timer timer: Timer {
-        interval: %d; repeat: true; running: true
+        interval: i < steps.length && steps[i][2] ? steps[i][2] : base; repeat: true; running: true
         onTriggered: {
             if (i >= steps.length) { stop(); QsSim.log("done", i); return }
             const s = steps[i++]
@@ -273,7 +284,7 @@ QtObject {
 """
 
 
-def make_shots(dst: Path, screen_size: tuple[int, int]):
+def make_shots(dst: Path, screen_size: tuple[int, int], where=None):
     """QObject für QML (QsSimShots.shot(name, JSON-Beschreibung, Fensterinhalte)): Bildschirm fotografieren → dst/NNN-name.png;
     meldet {"t": "shot", "data": {name, file, windows: [{name, type, x, y, w, h}]}}."""
     import qs_bild
@@ -286,11 +297,12 @@ def make_shots(dst: Path, screen_size: tuple[int, int]):
             self.screen = qs_bild.Screen(*screen_size)
             self.taken: list[dict] = []
 
-        @Slot(str, str, QJSValue)
-        def shot(self, name, descs, items):
-            # Items einzeln aus der JS-Liste (als list scheitert die Umwandlung an den Attrappen-Typen)
+        @Slot(str, QJSValue, QJSValue)
+        def shot(self, name, describe, items):
+            # Items einzeln aus der JS-Liste (als list scheitert die Umwandlung an den Attrappen-Typen),
+            # Fensterdaten als JSON über eine JS-Funktion (QsSim.describe)
             items = [items.property(i).toQObject() for i in range(items.property("length").toInt())]
-            img = self.screen.shot(json.loads(descs), items)
+            img = self.screen.shot(lambda: json.loads(describe.call([]).toString()), items)
             fn = f"{len(self.taken) + 1:03d}-{qs_bild.slug(name)}.png"
             img.save(str(dst / fn))
             info = {"name": name, "file": fn, "windows": [
@@ -298,25 +310,35 @@ def make_shots(dst: Path, screen_size: tuple[int, int]):
                 for p in self.screen.last]}
             self.taken.append(info)
             self.events.append({"t": "shot", "data": info, "file": "", "line": 0, "step": name})
+            for f in qs_bild.inspect(self.engine, self.screen.last, screen_size, where, img):
+                self.events.append({"t": "layout", "data": {**f, "bild": fn}, "file": f.get("datei", ""), "line": 0,
+                                    "step": name})
 
     dst.mkdir(parents=True, exist_ok=True)
     return Shots()
+
+
+SHOT_WAIT = 300   # ms vor einem Foto: Ein-/Ausblenden (Theme.anim = 220 ms) abwarten
 
 
 def with_shots(steps: list[tuple[str, str]], only: str | None = None) -> list[tuple[str, str]]:
     """Nach jedem Schritt ein Foto (only: Regex auf den Schrittnamen – nur dort); „aufräumen“-Schritte ohne."""
     out = []
     for name, js in steps:
-        out.append((name, js))
-        if name.endswith(": aufräumen") or (only and not re.search(only, name)):
+        if name.endswith(": aufräumen"):   # Schließen-Animation abwarten, sonst liegt es im nächsten Bild noch
+            out.append((name, js, SHOT_WAIT))
             continue
-        out.append((f"📷 {name}", f"QsSimShots.shot({json.dumps(name)}, JSON.stringify(QsSim.describe()), QsSim.windows.map(w => w.contentItem))"))
+        out.append((name, js))
+        if only and not re.search(only, name):
+            continue
+        out.append((f"📷 {name}", f"QsSimShots.shot({json.dumps(name)}, () => JSON.stringify(QsSim.describe()), "
+                    "QsSim.windows.map(w => w.contentItem))", SHOT_WAIT))
     return out
 
 
 def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = None, step_ms: int = 60,
         samples: dict | None = None, shots_dir: Path | None = None,
-        screen_size: tuple[int, int] = (1920, 1080)) -> list[dict]:
+        screen_size: tuple[int, int] = (1920, 1080), palette: str | None = None) -> list[dict]:
     """shots_dir: Bild-Prüfstand – Bildschirm in Schritten „📷 …“ (with_shots) fotografieren."""
     """steps: [(Name, JS-Anweisungen)] – laufen nach dem Start nacheinander (QsSim.handlers[ziel].fn(…),
     Singletons aus Quickshell/qs.services sind importiert). Jede Meldung bekommt den laufenden Schritt.
@@ -331,7 +353,7 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
     out: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="qssim-") as t:
         tmp = Path(t)
-        shell, mapping = prepare(tmp, src)
+        shell, mapping = prepare(tmp, src, palette, screen_size)
 
         def where(url: str) -> str:
             p = url.removeprefix("file://")
@@ -399,8 +421,16 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
         engine.rootContext().setContextProperty("QsSimRunner", runner)
         shots = None
         if shots_dir is not None:
-            shots = make_shots(shots_dir, screen_size)
+            from PySide6.QtQml import QQmlEngine as _E
+
+            def item_file(item):
+                ctx = _E.contextForObject(item)
+                while ctx is not None and not ctx.baseUrl().isValid():
+                    ctx = ctx.parentContext()
+                return where(ctx.baseUrl().toString()) if ctx is not None else None
+            shots = make_shots(shots_dir, screen_size, item_file)
             shots.events = out
+            shots.engine = engine
             engine.rootContext().setContextProperty("QsSimShots", shots)
         # Quickshell liefert Symbole über image://icon/… – hier ein leeres Bild
         from PySide6.QtGui import QColor, QPixmap
@@ -442,7 +472,8 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
             return out
         driver = None
         if steps:
-            body = ",\n".join(f"        [{json.dumps(n)}, function() {{ {js} }}]" for n, js in steps)
+            body = ",\n".join(f"        [{json.dumps(s[0])}, function() {{ {s[1]} }}, {s[2] if len(s) > 2 else 0}]"
+                               for s in steps)
             dc = QQmlComponent(engine)
             imports = "\n".join(f"import {m}" for m in STATE_IMPORTS)
             dc.setData((DRIVER % (imports, body, step_ms)).encode(), QUrl.fromLocalFile(str(tmp / "tree/qs/QsSimDriver.qml")))
@@ -450,7 +481,7 @@ def run(ms: int = 1500, src: Path = QS, steps: list[tuple[str, str]] | None = No
             if driver is None:
                 for e in dc.errors():
                     add("error", e.url().toString(), e.line(), "Treiber: " + e.description())
-        QTimer.singleShot(ms if not steps else ms + step_ms * len(steps) + 5000, app.quit)
+        QTimer.singleShot(ms if not steps else ms + sum(s[2] + 1500 if len(s) > 2 else step_ms for s in steps) + 5000, app.quit)
         app.exec()
         if not state["done"]:
             add("error", "", 0, "Prüfstand: Schritte nicht fertig geworden (Zeitlimit)")
@@ -692,15 +723,24 @@ def main(argv: list[str]) -> int:
             samples = broken_samples(samples, argv[argv.index("--ausgaben") + 1] if "--ausgaben" in argv else "unsinn")
         shots_dir = Path(argv[argv.index("--bilder") + 1]) if "--bilder" in argv else None
         size = tuple(int(x) for x in argv[argv.index("--groesse") + 1].split("x")) if "--groesse" in argv else (1920, 1080)
-        step_ms = 60
+        palette = argv[argv.index("--palette") + 1] if "--palette" in argv else None
         if shots_dir is not None:
+            import paletten
             steps = with_shots([("Start", "")] + (steps or []), argv[argv.index("--nur") + 1] if "--nur" in argv else None)
-            step_ms = 350   # Ein-/Ausblenden (Theme.anim) abwarten
-        found = run(ms, src, steps, step_ms=step_ms, samples=samples, shots_dir=shots_dir, screen_size=size)
+            palette = palette or paletten.STANDARD
+            if palette not in paletten.load():
+                print(f"unbekannte Palette {palette} (python3 tests/paletten.py)", file=sys.stderr)
+                return 2
+        found = run(ms, src, steps, samples=samples, shots_dir=shots_dir, screen_size=size, palette=palette)
         if shots_dir is not None:
             import qs_bild
             taken = [f["data"] for f in found if f["t"] == "shot"]
             print(f"{len(taken)} Bilder: {qs_bild.gallery(shots_dir, taken)}", file=sys.stderr)
+            layout = [f["data"] for f in found if f["t"] == "layout"]
+            for msg in qs_bild.summary(layout):
+                found.append({"t": "error", "file": "", "line": 0, "step": None, "msg": "Layout: " + msg})
+            for msg in qs_bild.summary(layout, ("kontrast-knapp",)):
+                found.append({"t": "hint", "file": "", "line": 0, "step": None, "msg": "Layout: " + msg})
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return 2

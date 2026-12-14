@@ -213,6 +213,7 @@ PanelWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
+                contentWidth: width   // nur senkrecht scrollen; Inhalt bricht um statt rechts aus dem Bild zu laufen
                 contentHeight: content.implicitHeight + 48
                 boundsBehavior: Flickable.StopAtBounds
 
@@ -327,8 +328,8 @@ PanelWindow {
                                     ColumnLayout {
                                         anchors { fill: parent; leftMargin: 12; rightMargin: 12; topMargin: 8; bottomMargin: 8 }
                                         spacing: 1
-                                        Text { text: sch.modelData; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx; font.bold: sch.sel }
-                                        Text { Layout.fillWidth: true; text: win.schemeInfo[sch.modelData] ?? ""; color: Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight }
+                                        Text { text: sch.modelData; color: sch.sel ? Theme.fgOnPrimaryContainer : Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx; font.bold: sch.sel }
+                                        Text { Layout.fillWidth: true; text: win.schemeInfo[sch.modelData] ?? ""; color: sch.sel ? Qt.alpha(Theme.fgOnPrimaryContainer, 0.8) : Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight }
                                     }
                                     MouseArea { id: schMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (!sch.sel) win.wallthemes("set", "scheme", sch.modelData) }
                                 }
@@ -521,14 +522,19 @@ PanelWindow {
                                 id: fr
                                 required property var modelData
                                 spacing: 8
-                                Text { Layout.preferredWidth: 140; text: fr.modelData.t; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx }
-                                Repeater {
-                                    model: fr.modelData.opts
-                                    delegate: Chip {
-                                        required property int modelData
-                                        text: modelData + fr.modelData.unit
-                                        selected: Config.focus[fr.modelData.k] === modelData
-                                        onClicked: Config.setFocus(fr.modelData.k, modelData)
+                                Layout.fillWidth: true
+                                Text { Layout.preferredWidth: 140; Layout.alignment: Qt.AlignTop; topPadding: 8; text: fr.modelData.t; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx }
+                                Flow {   // bricht bei schmalem Fenster/großer Schrift um (Bild-Prüfstand: „60 min“ war abgeschnitten)
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Repeater {
+                                        model: fr.modelData.opts
+                                        delegate: Chip {
+                                            required property int modelData
+                                            text: modelData + fr.modelData.unit
+                                            selected: Config.focus[fr.modelData.k] === modelData
+                                            onClicked: Config.setFocus(fr.modelData.k, modelData)
+                                        }
                                     }
                                 }
                             }
@@ -813,13 +819,13 @@ PanelWindow {
                                     spacing: 4
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: prof.modelData.name; color: Theme.fg; font.family: prof.modelData.accent; font.pixelSize: 18 }
+                                        Text { text: prof.modelData.name; color: prof.sel ? Theme.fgOnPrimaryContainer : Theme.fg; font.family: prof.modelData.accent; font.pixelSize: 18 }
                                         Item { Layout.fillWidth: true }
                                         Text { visible: !prof.modelData.installed; text: "nicht installiert"; color: Theme.error; font.family: Theme.fontUi; font.pixelSize: 11 }
-                                        Text { visible: prof.sel; text: "󰄬 aktiv"; color: Theme.primary; font.family: Theme.fontUi; font.pixelSize: 12 }
+                                        Text { visible: prof.sel; text: "󰄬 aktiv"; color: Theme.fgOnPrimaryContainer; font.family: Theme.fontUi; font.pixelSize: 12 }
                                     }
-                                    Text { text: "Oberfläche: Franz jagt im komplett verwahrlosten Taxi quer durch Bayern"; color: Theme.fg; font.family: prof.modelData.ui; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-                                    Text { text: "Code: fn main() { let x = 0x1F; } // il1| O0 => != ->"; color: Theme.fgMuted; font.family: prof.modelData.mono; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: "Oberfläche: Franz jagt im komplett verwahrlosten Taxi quer durch Bayern"; color: prof.sel ? Theme.fgOnPrimaryContainer : Theme.fg; font.family: prof.modelData.ui; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: "Code: fn main() { let x = 0x1F; } // il1| O0 => != ->"; color: prof.sel ? Qt.alpha(Theme.fgOnPrimaryContainer, 0.8) : Theme.fgMuted; font.family: prof.modelData.mono; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
                                 }
                                 MouseArea {
                                     id: profMouse
@@ -952,13 +958,13 @@ PanelWindow {
                 color: sw.swatch || "transparent"
                 border.width: sw.swatch ? 1 : 2
                 border.color: sw.swatch ? Qt.alpha(Theme.fg, 0.3) : Theme.outline
-                Text { visible: !sw.swatch; anchors.centerIn: parent; text: "󰁨"; color: Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 15 }
+                Text { visible: !sw.swatch; anchors.centerIn: parent; text: "󰁨"; color: sw.selected ? Theme.fgOnPrimaryContainer : Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 15 }
             }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
-                Text { text: sw.label; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx; font.bold: sw.selected }
-                Text { Layout.fillWidth: true; text: sw.sub; color: Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight }
+                Text { text: sw.label; color: sw.selected ? Theme.fgOnPrimaryContainer : Theme.fg; font.family: Theme.fontUi; font.pixelSize: Theme.fontPx; font.bold: sw.selected }
+                Text { Layout.fillWidth: true; text: sw.sub; color: sw.selected ? Qt.alpha(Theme.fgOnPrimaryContainer, 0.8) : Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11; elide: Text.ElideRight }
             }
         }
         MouseArea { id: swMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: sw.clicked() }

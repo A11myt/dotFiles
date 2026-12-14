@@ -1,6 +1,7 @@
 """Bild-Prüfstand (tests/qs_bild.py, tests/qs_sim.py --bilder): Platzierung der Fenster wie Hyprland
 (layer-shell) und ein echtes Foto der Oberfläche im Zustand „belebt“ (übersprungen ohne PySide6)."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import qs_bild
+import qs_lint
 from test_qs_sim import SIM, WHY
 
 
@@ -43,6 +45,28 @@ class Layout(unittest.TestCase):
         self.assertEqual(g[3], {"x": 100, "y": 510, "w": 200, "h": 50})
 
 
+class Contrast(unittest.TestCase):
+    def test_wcag_values(self):
+        self.assertAlmostEqual(qs_bild.contrast((0, 0, 0), (255, 255, 255)), 21.0, places=1)
+        self.assertAlmostEqual(qs_bild.contrast((119, 119, 119), (255, 255, 255)), 4.48, places=1)
+        self.assertEqual(qs_bild.blend((255, 255, 255), (0, 0, 0), 0.5), (127.5, 127.5, 127.5))
+        self.assertTrue(qs_bild.icon_only("󰄬 󰁅"))
+        self.assertFalse(qs_bild.icon_only("󰄬 aktiv"))
+
+    def test_palettes_complete(self):
+        """Jede Palette hat alle Matugen-Farbnamen (sonst fällt Theme.qml still auf Ersatzfarben zurück)."""
+        import matugen_render
+        import paletten
+        pals = paletten.load()
+        self.assertIn(paletten.STANDARD, pals)
+        for name, p in pals.items():
+            self.assertEqual(set(p["colors"]), set(matugen_render.COLOR_NAMES), name)
+            # Material garantiert lesbare Paare – sonst ist die Palette falsch erzeugt
+            c = {k: qs_bild.hex_rgb(v) for k, v in p["colors"].items()}
+            self.assertGreater(qs_bild.contrast(c["surface"], c["on_surface"]), 7, name)
+            self.assertGreater(qs_bild.contrast(c["primary_container"], c["on_primary_container"]), 4.5, name)
+
+
 @unittest.skipIf(WHY, WHY or "")
 class Shot(unittest.TestCase):
     def test_bar_on_screen(self):
@@ -62,6 +86,31 @@ class Shot(unittest.TestCase):
             # Leiste gezeichnet: oben andere Farben als der leere Hintergrund
             colors = {img.pixelColor(x, 20).name() for x in range(0, 1920, 7)}
             self.assertGreater(len(colors - {QColor(qs_bild.BACKDROP).name()}), 3)
+
+    def test_detects_layout_errors(self):
+        """Gegenprobe: ein Text, der in einer zu schmalen clip-Fläche steckt, und einer, der aus seiner Karte
+        ragt (eingebaut in den gemeinsamen Panel-Rahmen), müssen als Layout-Fehler auffallen."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "qs"
+            shutil.copytree(qs_lint.QS, src, symlinks=True)
+            dp = src / "components/DropPanel.qml"
+            text = dp.read_text()
+            anchor = "spacing: 12\n        }"
+            self.assertIn(anchor, text)
+            dp.write_text(text.replace(anchor, """spacing: 12
+            Rectangle { Layout.preferredWidth: 60; Layout.preferredHeight: 20; clip: true; color: "red"
+                Text { text: "Dieser Text passt nicht hinein" } }
+            Rectangle { Layout.preferredWidth: 40; Layout.preferredHeight: 20; color: "blue"
+                Text { text: "ragt aus der Karte" } }
+            Text { text: "blass auf der Karte"; color: Theme.surfaceContainerHigh }
+        }""", 1))
+            r = subprocess.run([sys.executable, str(SIM), "--src", str(src), "--klicken", "--bilder", tmp + "/b",
+                                "--nur", "panels toggle quick$"], capture_output=True, text=True, timeout=300)
+            msgs = "\n".join(json.loads(ln).get("msg", "") for ln in r.stdout.splitlines() if ln.startswith("{"))
+        self.assertEqual(r.returncode, 1, msgs)
+        self.assertRegex(msgs, r"components/DropPanel.qml: „Dieser Text passt nicht hinein“ wird abgeschnitten")
+        self.assertRegex(msgs, r"components/DropPanel.qml: „ragt aus der Karte“ ragt aus seiner Karte")
+        self.assertRegex(msgs, r"components/DropPanel.qml: „blass auf der Karte“ ist kaum lesbar \(Kontrast 1\.\d:1")
 
 
 if __name__ == "__main__":
