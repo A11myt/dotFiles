@@ -64,8 +64,8 @@ magick                  imagemagick
 npm                     npm
 node                    nodejs          npm
 go                      go
-java                    jdk21-openjdk
-dotnet                  dotnet-sdk
+java                    java-runtime-common jdk21-openjdk
+dotnet                  dotnet-host     dotnet-sdk
 tree-sitter             tree-sitter-cli
 cc                      gcc             base-devel
 make                    make            base-devel
