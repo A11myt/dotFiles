@@ -239,6 +239,9 @@ def apply_mixin(text: str, mixin: str) -> str:
     return "\n".join(keep) + "\n" + body.rstrip() + "\n}\n"
 
 
+WINDOWS_VISIBLE = {"PanelWindow", "FloatingWindow", "XPanelWindow"}
+
+
 def render(reg: Registry, comp: dict, imports: list[str]) -> str:
     singleton = bool(comp.get("isSingleton"))
     item = reg.is_item(comp)
@@ -253,8 +256,11 @@ def render(reg: Registry, comp: dict, imports: list[str]) -> str:
     if not item:
         if window:
             # Fenster: Inhalt in einem echten Item, damit `parent`/`anchors.fill: parent` funktionieren
-            lines.append("    property Item contentItem: Item { id: qsSimContent; width: 1920; height: 1080 }")
+            # (Rectangle: tests/qs_bild.py legt es auf den Bildschirm und färbt es mit der Fensterfarbe)
+            lines.append('    property Item contentItem: Rectangle { id: qsSimContent; width: 1920; height: 1080; color: "transparent" }')
             lines.append("    default property alias data: qsSimContent.data")
+            lines.append("    Component.onCompleted: QsSim.windows.push(this)")
+            lines.append("    Component.onDestruction: QsSim.windows = QsSim.windows.filter(w => w !== this)")
         else:
             lines.append("    default property list<QtObject> qsSimChildren")
     for e in comp.get("Enum", []):
@@ -266,6 +272,8 @@ def render(reg: Registry, comp: dict, imports: list[str]) -> str:
         d = prop_decl(reg, p, singleton, item, comp.get("_module") or "")
         if window and p["name"] in ("data", "contentItem"):
             continue
+        if window and p["name"] == "visible" and comp["_qml"] in WINDOWS_VISIBLE:
+            d = "property bool visible: true"   # wie Quickshell: Fenster sind sichtbar, außer QML sagt anderes
         if d:
             names.add(p["name"])
             lines.append(f"    {d}")
