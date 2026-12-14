@@ -38,6 +38,9 @@ zsh fehlt ebenfalls (sonst wird der zsh-Teil von `tests/test_werkzeuge.py` über
 dann `ZSH_BIN=/tmp/zshdl/root/usr/bin/zsh ZSH_MODULE_PATH=/tmp/zshdl/root/usr/lib/x86_64-linux-gnu/zsh/5.9` setzen.
 Einzelne Tests: `python3 -m unittest discover -s tests -v`. Die Tests laufen fest in `Europe/Berlin` (Sommerzeit-Fälle).
 
-Nicht automatisch prüfbar (braucht das echte System): Aussehen und echtes Verhalten der Quickshell-Oberfläche (Lint und
-Start mit Attrappen prüfen `tests/qs_lint.py`/`tests/qs_sim.py`), Hyprland-Laufzeit, systemd-Units,
+Aussehen der Quickshell-Oberfläche: `python3 tests/qs_sim.py --zustand belebt --klicken --bilder /tmp/qs-bilder`
+fotografiert jede Ansicht (Bilder mit dem Read-Tool ansehen) und prüft Layout/Kontrast; alle Größen und Farbschemata:
+`python3 tests/qs_bilder.py /tmp/qs-bilder` (einige Minuten, nur bei größeren QML-Änderungen).
+Nicht automatisch prüfbar (braucht das echte System): echtes Verhalten und Feinheiten des Aussehens der
+Quickshell-Oberfläche (echte Schriften/Symbole, Unschärfe, Animationen), Hyprland-Laufzeit, systemd-Units,
 `install.sh --system`. Solche Änderungen im PR als „nicht getestet“ markieren.

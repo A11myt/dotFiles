@@ -92,6 +92,16 @@ case $rc in
     *) grep '"t": "error"' <<<"$out"; bad "QML-Prüfstand (Details: python3 tests/qs_sim.py)" ;;
 esac
 
+# ── Bild-Prüfstand: Oberfläche fotografieren, Layout und Kontrast prüfen (1920×1080, monochrome-dunkel) ─
+bilder=$(mktemp -d)
+out=$(python3 tests/qs_bilder.py "$bilder" --schnell 2>&1); rc=$?
+case $rc in
+    0) ok "Bild-Prüfstand: $(grep -m1 -oE '[0-9]+ Bilder, 0 Fehler.*' <<<"$out") (alle Größen/Farbschemata: qs-check --bilder)" ;;
+    2) skip "Bild-Prüfstand: $(grep -m1 -E 'nicht|fehlt' <<<"$out")" ;;
+    *) grep -E '^(✗|    )' <<<"$out"; bad "Bild-Prüfstand (Bilder: python3 tests/qs_bilder.py /tmp/qs-bilder --schnell)" ;;
+esac
+rm -rf "$bilder"
+
 # ── Neovim-Probe: Config wie auf einem frischen Rechner starten (Plugins aus lazy-lock.json, Netz beim 1. Lauf) ──
 out=$(python3 tests/nvim_probe.py 2>&1); rc=$?
 case $rc in

@@ -171,6 +171,18 @@ frage = "Wechseln Klick und Mausrad auf die Arbeitsflächen in der Leiste?"
 dateien = ["quickshell", "bin/.local/bin/qs-check"]
 
 [[pruefung]]
+id = "qs-bilder"
+name = "Bild-Prüfstand passt zum echten Bildschirm"
+bereich = "Oberfläche"
+hinweis = """Erzeugt Bilder aller Ansichten (einige Minuten). Danach ~/.cache/qs-bilder/index.html öffnen und ein paar
+Ansichten (Leiste, Quick Settings, Dashboard, Einstellungen) mit dem echten Bildschirm vergleichen: gleiche Größen und
+Anordnung? Abweichungen (Fensterplatzierung, Schrift) bitte im PR „Bild-Prüfstand“ melden."""
+befehl = "qs-check --bilder"
+max_sekunden = 900
+frage = "Stimmen Größe und Anordnung der Bilder mit dem echten Bildschirm überein?"
+dateien = ["tests/qs_bild.py", "tests/qs_bilder.py", "tests/paletten.json"]
+
+[[pruefung]]
 id = "matugen-wallpaper"
 name = "Wallpaper über Matugen setzen"
 bereich = "Oberfläche"
