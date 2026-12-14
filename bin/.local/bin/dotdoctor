@@ -31,7 +31,7 @@
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
                        Hardware (fehlende Treiber, Umzug auf neue Hardware),
-                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und (höchstens wöchentlich)
+                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und Nacharbeiten, (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift), hängende Fernmeldung prüfen und NEUE Probleme per
                        Benachrichtigung melden – und per fernmeldung aufs Handy ([melden] wache in
                        ~/.config/fernmeldung/config.toml: nur ✗, auch ⚠ oder aus); ohne Ausgabe, Exit-Code immer 0
@@ -119,6 +119,7 @@ AKTIONEN: dict[str, dict] = {
     "dotdrift":        {"titel": "Abweichungen ansehen", "cmd": ["dotdrift", "{arg}"], "art": "terminal",
                         "arg": r"pakete|etc|dienste|home"},
     "abnahme":         {"titel": "Abnahme durchgehen", "cmd": ["abnahme", "lauf"], "art": "terminal"},
+    "nacharbeit":      {"titel": "Nacharbeiten erledigen", "cmd": ["nacharbeit", "lauf"], "art": "terminal"},
     "bootstrap":       {"titel": "Neuaufbau fortsetzen", "cmd": ["@REPO@/bootstrap.sh"], "art": "terminal"},
     "fern-einrichten": {"titel": "Fernmeldung einrichten", "cmd": ["fernmeldung", "einrichten"], "art": "terminal"},
     "fern-nachsenden": {"titel": "Meldungen nachsenden", "cmd": ["fernmeldung", "nachsenden"], "art": "sicher"},
@@ -167,6 +168,7 @@ REGELN: list[tuple[str, str, str]] = [
     ("Neuaufbau", r"noch nicht geprüft → nach backup run", "backup-verify"),
     ("Abweichungen Rechner ↔ Repo", r"→ dotdrift (?P<arg>\w+)$", "dotdrift"),
     ("Abnahme", r"^Abnahme", "abnahme"),
+    ("Nacharbeiten", r"^Nacharbeiten: \d+ (offen|fehlgeschlagen)", "nacharbeit"),
     ("Hardware", r"kein gespeichertes Hardware-Profil", "hwprofil"),
     ("Hardware", r"Hardware hat sich .* geändert|Pakete für diese Hardware fehlen", "install-system"),
     ("Fernmeldung", r"nicht eingerichtet", "fern-einrichten"),
@@ -1427,6 +1429,49 @@ def check_abnahme(nur_fehler: bool = False) -> None:
         report(state, msg, detail)
 
 
+# ── Nacharbeiten nach Updates (nacharbeit, nacharbeiten/) ──────────────────
+NACHARBEIT = Path(__file__).resolve().parent / "nacharbeit"
+
+
+def nacharbeit_findings(zeilen: list[dict], nur_fehler: bool = False) -> list[tuple[str, str, str]]:
+    """Übersicht aus `nacharbeit` (uebersicht()) → Befunde. nur_fehler (Wache): nur fehlgeschlagene."""
+    if not zeilen:
+        return []
+    fehler = [z for z in zeilen if z["status"] == "fehler"]
+    offen = [z for z in zeilen if z["status"] in ("offen", "von-hand")]
+    out = []
+    if fehler:
+        out.append(("fail", f"Nacharbeiten: {len(fehler)} fehlgeschlagen → nacharbeit zeige <id>",
+                    "\n".join(f"{z['id']}: {z['titel']}" for z in fehler)))
+    if nur_fehler:
+        return out
+    if offen:
+        out.append(("warn", f"Nacharbeiten: {len(offen)} offen → nacharbeit lauf",
+                    "\n".join(f"{z['id']}: {z['titel']}" + (" (sudo)" if z["sudo"] else "")
+                              + (" – von Hand" if z["status"] == "von-hand" else "") for z in offen)))
+    if not out:
+        out.append(("ok", f"Nacharbeiten: alle {len(zeilen)} erledigt oder nicht nötig", ""))
+    return out
+
+
+def check_nacharbeiten(nur_fehler: bool = False) -> None:
+    section("Nacharbeiten")
+    try:
+        from importlib.machinery import SourceFileLoader
+        import importlib.util
+        loader = SourceFileLoader("nacharbeit", str(NACHARBEIT))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("nacharbeit", loader))
+        loader.exec_module(mod)
+        mod.DOTFILES, mod.ORDNER = DOTFILES, DOTFILES / "nacharbeiten"
+        zeilen = mod.uebersicht(mod.lade(), mod.lade_stand())
+    except (OSError, ImportError, SystemExit, ValueError) as e:
+        if not nur_fehler:
+            report("warn", "nacharbeit lief nicht – Stand der Nacharbeiten unbekannt", str(e))
+        return
+    for state, msg, detail in nacharbeit_findings(zeilen, nur_fehler):
+        report(state, msg, detail)
+
+
 # ── Zugänge (zugaenge, docs/zugaenge.toml) ─────────────────────────────────
 ZUGAENGE = Path(__file__).resolve().parent / "zugaenge"
 ZUGAENGE_DOPPELT = ("git-credentials", "netrc")      # meldet schon der Abschnitt „Sicherheit“ (Klartext-Dateien)
@@ -1790,6 +1835,7 @@ def watch() -> int:
     report(*firewall_finding(active_firewalls(lambda u: sh(f"systemctl is-active --quiet {u}")[0] == 0)))
     check_audit()
     check_abnahme(nur_fehler=True)
+    check_nacharbeiten(nur_fehler=True)      # nach einem Update fehlgeschlagene Nacharbeit
     check_fernmeldung(nur_stoerungen=True)   # kaputte Fernmeldung (Token, Server weg) wenigstens hier melden
     check_zugaenge(nur_wache=True)           # GPG läuft ab, vergessene Schlüssel bei GitHub
     geheilt = heilen(RESULTS, heilen_erlaubt(), time.time(), aktionen_verlauf(), _heil_runner)
@@ -1979,6 +2025,7 @@ ABSCHNITTE: dict[str, tuple] = {
     "hyprland":    (lambda o: check_hyprland(), "fail"),
     "toolkits":    (lambda o: check_toolkits(), "fail"),
     "dotfiles":    (lambda o: check_dotfiles(), "fail"),
+    "nacharbeiten": (lambda o: check_nacharbeiten(), "fail"),
     "system":      (lambda o: check_system(o["updates"]), "fail"),
     "sysupdate":   (lambda o: check_sysupdate(), "fail"),
     "backup":      (lambda o: check_backup(), "fail"),
