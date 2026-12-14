@@ -131,6 +131,19 @@ befehl = 'bin/fernmeldung status --json$'
 ausgabe = '''{"art":"ntfy","eingerichtet":true,"puls_eingerichtet":true,"warteschlange":1,"aelteste":1797116400,"letzter_erfolg":1797112800,"letzter_fehler":{"time":1797116400,"msg":"offline: Connection refused"},"puls":{"backup":{"time":1797112800,"art":"ok"}},"wache":"fail","details":true}'''
 kaputt = 'o.fm.eingerichtet === undefined'
 
+[werkzeuge]
+# ~/.local/bin/werkzeuge --json → panels/Launcher.qml (befehle, „>“ im Suchfeld)
+befehl = 'bin/werkzeuge --json$'
+ausgabe = '''{"format":1,"befehle":[
+ {"name":"dotdoctor","kurz":"findet stille Brüche im Setup","exit":{"0":"kein ✗","1":"mindestens ein ✗","2":"Aufruf falsch"},
+  "exit_text":"0 = kein ✗, 1 = mindestens ein ✗, 2 = Aufruf falsch.","aufrufe":[
+  {"syntax":"dotdoctor","text":"alle Checks","pfad":[],"optionen":{},"werte":[],"optionstexte":{}},
+  {"syntax":"dotdoctor --nur a,b","text":"nur diese Abschnitte","pfad":[],"optionen":{"--nur":["a,b"]},"werte":[],"optionstexte":{}}]},
+ {"name":"akku","kurz":"Akku-Ladegrenzen (ThinkPad)","exit":{"0":"in Ordnung"},"exit_text":"0 = in Ordnung.","aufrufe":[
+  {"syntax":"akku voll","text":"bis 100 % laden","pfad":["voll"],"optionen":{},"werte":[],"optionstexte":{}}]}]}'''
+pruefe = 'o.befehle.length === 2 && o.befehle[0].aufrufe[1].optionen["--nur"][0] === "a,b" && o.results.some(r => r.title === "dotdoctor --nur a,b")'
+kaputt = 'o.befehle.length === 0'
+
 # ── Konten (Zustand „belebt“, Schritt „Konten“: ein Postfach, zwei Twitch-Kanäle) ──
 
 [mail]

@@ -158,6 +158,14 @@ class ContractTest(unittest.TestCase):
         self.env["FAKE_SECRET"] = "https://ntfy.example.org/thema"
         self.check("fernmeldung", self.run_script(self.home / ".local/bin/fernmeldung", "status", "--json"))
 
+    def test_werkzeuge_json(self):
+        """Felder, die der Launcher liest, liefert werkzeuge --json mit denselben Namen (Inhalte hängen von den Hilfen ab)."""
+        real = self.run_script(self.home / ".local/bin/werkzeuge", "--json")
+        smp = sample_json("werkzeuge")
+        self.assertEqual(real["format"], smp["format"])
+        self.assertEqual(set(real["befehle"][0]), set(smp["befehle"][0]))
+        self.assertEqual(set(real["befehle"][0]["aufrufe"][0]), set(smp["befehle"][0]["aufrufe"][0]))
+
     def test_news(self):
         rss = self.tmp / "feed.xml"
         rss.write_text('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>Neu</title>'
