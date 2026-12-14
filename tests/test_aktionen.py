@@ -91,6 +91,22 @@ def echte_meldungen() -> list[tuple[str, str, str]]:
     out.append(("Sicherheit", "2 Pakete mit bekannter Sicherheitslücke, Update verfügbar (1 kritisch/hoch)", ""))
     out.append(("Hardware", "Hardware hat sich seit dem letzten Hyprland-Start geändert (neu: nvidia)", ""))
     out.append(("Dienste", "fehlgeschlagene Dienste", ""))
+    # Neovim: Meldungen kommen aus nvimpflege
+    nvp_src = _env.ROOT / "bin/.local/bin/nvimpflege"
+    lo = importlib.machinery.SourceFileLoader("nvimpflege_aktionen", str(nvp_src))
+    nvp = importlib.util.module_from_spec(importlib.util.spec_from_loader("nvimpflege_aktionen", lo))
+    lo.exec_module(nvp)
+    with tempfile.TemporaryDirectory() as d:
+        cfg = Path(d) / "nvim"
+        cfg.mkdir()
+        (cfg / "lazy-lock.json").write_text('{"a.nvim": {"commit": "x"}}')
+        (Path(d) / "data/lazy/b.nvim").mkdir(parents=True)
+        s = nvp.stand(cfg, Path(d) / "data", Path(d))
+    s["nvim"] = True
+    lock = "lazy-lock.json im Repo geändert, nicht committet"
+    assert lock in nvp_src.read_text()
+    s["hinweise"].append(lock + " (:Lazy update?)")
+    out += [("Neovim", m, det) for _, m, det in dd.nvim_findings(s)]
     return out
 
 

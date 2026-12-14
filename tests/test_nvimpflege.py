@@ -190,6 +190,27 @@ class RestoreTest(unittest.TestCase):
         self.assertIn("de", out.getvalue())
 
 
+class DotdoctorTest(unittest.TestCase):
+    """Abschnitt „Neovim“ in dotdoctor: alles nur ⚠, Zusammenfassung bei gutem Stand."""
+
+    @classmethod
+    def setUpClass(cls):
+        lo = importlib.machinery.SourceFileLoader("dotdoctor_nvim", str(_env.ROOT / "bin/.local/bin/dotdoctor"))
+        cls.dd = importlib.util.module_from_spec(importlib.util.spec_from_loader("dotdoctor_nvim", lo))
+        lo.exec_module(cls.dd)
+
+    def test_befunde_und_zusammenfassung(self):
+        gut = {"nvim": True, "befunde": [], "hinweise": [], "plugins": {"ok": 62},
+               "mason": {"soll": ["a", "b"], "fehlt": []}, "rechtschreibung": {"soll": ["de", "en"], "fehlt": []}}
+        self.assertEqual(self.dd.nvim_findings(gut),
+                         [("ok", "Neovim: 62 Plugins auf dem Lock-Stand, Mason 2/2, Rechtschreibung de, en", "")])
+        schlecht = dict(gut, befunde=["2 Plugins fehlen: x, y → nvimpflege restore"], hinweise=["Mason …"])
+        f = self.dd.nvim_findings(schlecht)
+        self.assertEqual([z[0] for z in f], ["warn", "warn"])
+        self.assertEqual(self.dd.aktion_fuer("Neovim", f[0][1]), "nvim-restore")
+        self.assertEqual(self.dd.nvim_findings({"nvim": False})[0][0], "ok")
+
+
 class CliTest(unittest.TestCase):
     def test_aufrufe(self):
         for argv, rc in ((["--help"], 0), (["--falsch"], 2), (["restore", "--json"], 2), (["weg"], 2),
