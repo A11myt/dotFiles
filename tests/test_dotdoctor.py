@@ -1161,3 +1161,221 @@ class Neuaufbau(unittest.TestCase):
 def datetime_ts(iso: str) -> float:
     from datetime import datetime
     return datetime.fromisoformat(iso).timestamp()
+
+
+class Abschnitte(unittest.TestCase):
+    """Registry ABSCHNITTE: --nur, Exit-Regeln, Laufzeiten, abgestürzte Prüfung, Zeitlimit für Befehle."""
+
+    def setUp(self):
+        dotdoctor.RESULTS.clear()
+        dotdoctor.ZEITEN.clear()
+        self.addCleanup(dotdoctor.RESULTS.clear)
+        self.addCleanup(dotdoctor.ZEITEN.clear)
+        for name in ("failures", "JSON", "ABSCHNITTE"):
+            self.addCleanup(setattr, dotdoctor, name, getattr(dotdoctor, name))
+        dotdoctor.failures, dotdoctor.JSON = 0, True
+
+    def fake(self, **checks):
+        """Abschnitte durch Attrappen ersetzen: name → (Liste von (state, msg), Exit-Regel)."""
+        def make(name, found):
+            def fn(_opts):
+                dotdoctor.section(name.title())
+                for state, msg in found:
+                    dotdoctor.report(state, msg)
+            return fn
+        dotdoctor.ABSCHNITTE = {n: (make(n, f), regel) for n, (f, regel) in checks.items()}
+
+    def test_parse_nur(self):
+        self.assertEqual(dotdoctor.parse_nur("sicherheit,backup"), ["sicherheit", "backup"])
+        self.assertEqual(dotdoctor.parse_nur("sich, back,sich"), ["sicherheit", "backup"])   # Präfix, doppelt
+        self.assertEqual(dotdoctor.parse_nur("system"), ["system"])      # exakter Name schlägt Präfix (sysupdate)
+        for bad in ("s", "gibtsnicht", "", None):
+            with self.assertRaises(ValueError):
+                dotdoctor.parse_nur(bad)
+
+    def test_einzelflags_sind_abschnitte(self):
+        self.assertLessEqual(set(dotdoctor.EINZELFLAGS), set(dotdoctor.ABSCHNITTE))
+
+    def test_nur_laeuft_in_fester_reihenfolge_mit_zeiten(self):
+        self.fake(a=([("ok", "a1")], "fail"), b=([("warn", "b1"), ("ok", "b2")], "fail"), c=([], "fail"))
+        n = dotdoctor.run_all(False, ["c", "a"])
+        self.assertEqual(n, 0)
+        self.assertEqual([z["id"] for z in dotdoctor.ZEITEN], ["a", "c"])
+        self.assertTrue(all(isinstance(z["dauer_ms"], int) for z in dotdoctor.ZEITEN))
+        self.assertEqual([(r["abschnitt"], r["msg"]) for r in dotdoctor.RESULTS], [("a", "a1")])
+
+    def test_exit_regeln(self):
+        self.fake(streng=([("warn", "w")], "befund"), normal=([("warn", "w")], "fail"), still=([("fail", "f")], "nie"))
+        for nur, rc in ((["normal"], 0), (["streng"], 1), (["still"], 0), (["normal", "streng"], 1)):
+            with self.subTest(nur=nur):
+                dotdoctor.RESULTS.clear(), dotdoctor.ZEITEN.clear()
+                dotdoctor.failures = 0
+                dotdoctor.run_all(False, nur)
+                self.assertEqual(dotdoctor.exit_code(nur), rc)
+        dotdoctor.failures = 1                       # Gesamtlauf: nur ✗ zählt, egal in welchem Abschnitt
+        self.assertEqual(dotdoctor.exit_code(None), 1)
+
+    def test_abgestuerzte_pruefung_wird_befund(self):
+        def kaputt(_opts):
+            raise KeyError("x")
+        self.fake(davor=([("ok", "läuft")], "fail"), danach=([("ok", "läuft auch")], "fail"))
+        dotdoctor.ABSCHNITTE = {"davor": dotdoctor.ABSCHNITTE["davor"], "kaputt": (kaputt, "fail"),
+                                "danach": dotdoctor.ABSCHNITTE["danach"]}
+        dotdoctor.run_all(False)
+        self.assertEqual([(r["section"], r["state"]) for r in dotdoctor.RESULTS],
+                         [("Davor", "ok"), ("kaputt", "fail"), ("Danach", "ok")])
+        self.assertIn("KeyError", dotdoctor.RESULTS[1]["msg"])
+        self.assertEqual(dotdoctor.failures, 1)
+
+    def test_haengender_befehl_bricht_ab(self):
+        dotdoctor.section("Test")
+        with mock.patch.object(dotdoctor, "SH_TIMEOUT", 0.3):
+            t = time.monotonic()
+            rc, out = dotdoctor.sh("sleep 5 | cat")       # Pipe: auch das Kind von bash muss weg
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertEqual((rc, out), (dotdoctor.TIMEOUT_RC, ""))
+        self.assertEqual(dotdoctor.RESULTS[-1]["state"], "warn")
+        self.assertIn("Befehl hängt", dotdoctor.RESULTS[-1]["msg"])
+
+    def langsam(self, dauer: dict[str, float]):
+        """Abschnitte, die unterschiedlich lange brauchen und zwischendurch melden (verschränkt in Threads)."""
+        def make(name, sek):
+            def fn(_opts):
+                dotdoctor.section(name.title())
+                dotdoctor.report("ok", f"{name} vorher")
+                time.sleep(sek)
+                dotdoctor.report("warn" if name == "b" else "ok", f"{name} nachher", "Detail")
+            return fn
+        dotdoctor.ABSCHNITTE = {n: (make(n, s), "fail") for n, s in dauer.items()}
+
+    def test_parallel_schneller_und_in_fester_reihenfolge(self):
+        self.addCleanup(setattr, dotdoctor, "PARALLEL", dotdoctor.PARALLEL)
+        dotdoctor.PARALLEL = True
+        self.langsam({"a": 0.6, "b": 0.1, "c": 0.4, "d": 0.0})      # a wird zuletzt fertig
+        t = time.monotonic()
+        n = dotdoctor.run_all(False)
+        self.assertLess(time.monotonic() - t, 1.0)                    # seriell: 1,1 s
+        self.assertEqual(n, 1)
+        self.assertEqual([(r["section"], r["abschnitt"], r["msg"]) for r in dotdoctor.RESULTS],
+                         [(n.title(), n, f"{n} {w}") for n in "abcd" for w in ("vorher", "nachher")])
+        self.assertEqual([z["id"] for z in dotdoctor.ZEITEN], list("abcd"))
+        self.assertGreaterEqual(dotdoctor.ZEITEN[0]["dauer_ms"], 550)
+        self.assertLess(dotdoctor.DAUER_MS, 1000)
+
+    def test_parallel_und_seriell_gleiche_ausgabe(self):
+        import contextlib
+        import io
+        self.addCleanup(setattr, dotdoctor, "PARALLEL", dotdoctor.PARALLEL)
+        dotdoctor.JSON = False
+        out = {}
+        for parallel in (True, False):
+            dotdoctor.RESULTS.clear(), dotdoctor.ZEITEN.clear()
+            dotdoctor.PARALLEL = parallel
+            self.langsam({"a": 0.2, "b": 0.0, "c": 0.1})
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                dotdoctor.run_all(False)
+            out[parallel] = (buf.getvalue(), list(dotdoctor.RESULTS))
+        self.assertEqual(out[True], out[False])
+        self.assertIn("\033[1mB\033[0m\n  \033[32m✓\033[0m b vorher", out[True][0])
+
+    def test_abschnitt_aendert_globale_listen_erst_beim_zusammenfuehren(self):
+        self.fake(a=([("fail", "kaputt")], "fail"))
+        buf = dotdoctor.run_section("a", {})
+        self.assertEqual((dotdoctor.RESULTS, dotdoctor.failures), ([], 0))
+        self.assertEqual(dotdoctor._merge(buf), 1)
+        self.assertEqual((len(dotdoctor.RESULTS), dotdoctor.failures), (1, 1))
+
+    def test_zeiten_text(self):
+        text = dotdoctor.zeiten_text([{"id": "a", "dauer_ms": 100, "befunde": 0},
+                                      {"id": "b", "dauer_ms": 2500, "befunde": 1}], 2510)
+        zeilen = text.splitlines()
+        self.assertIn("b", zeilen[1])                  # langsamster zuerst
+        self.assertIn("2.60 s  Summe", zeilen[-2])
+        self.assertIn("2.51 s  gesamt", zeilen[-1])
+
+    def test_cli_nur_und_liste(self):
+        dd = str(_env.ROOT / "bin/.local/bin/dotdoctor")
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "HOME": d, "XDG_STATE_HOME": d}
+            r = subprocess.run([sys.executable, dd, "--nur", "backup,matugen", "--json"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            data = json.loads(r.stdout)
+            self.assertEqual([z["id"] for z in data["abschnitte"]], ["matugen", "backup"])
+            self.assertEqual({r["abschnitt"] for r in data["results"]}, {"matugen", "backup"})
+            r = subprocess.run([sys.executable, dd, "--nur", "quatsch"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--liste", r.stderr)
+            r = subprocess.run([sys.executable, dd, "--liste"], env=env, capture_output=True, text=True)
+            self.assertEqual([l.split()[0] for l in r.stdout.splitlines()], list(dotdoctor.ABSCHNITTE))
+
+
+class Verlauf(unittest.TestCase):
+    """Befund-Verlauf: seit wann offen, wann behoben – nur für Abschnitte, die gelaufen sind."""
+
+    def r(self, abschnitt, msg, state="warn"):
+        return {"section": abschnitt.title(), "abschnitt": abschnitt, "state": state, "msg": msg, "detail": []}
+
+    def test_seit_bleibt_und_behoben_nur_wenn_abschnitt_lief(self):
+        v = {"offen": {}, "behoben": []}
+        v = dotdoctor.verlauf_aktualisieren(v, [self.r("backup", "letztes Backup vor 4 Tagen"),
+                                                self.r("sicherheit", "keine Firewall aktiv"),
+                                                self.r("system", "Kernel 6.1", "ok")], {"backup", "sicherheit"}, NOW)
+        self.assertEqual(len(v["offen"]), 2)
+        # Tag 2: Backup ist ✗ geworden (andere Zahl, gleicher Befund), Sicherheit lief nicht mit (--nur backup)
+        v = dotdoctor.verlauf_aktualisieren(v, [self.r("backup", "letztes Backup vor 15 Tagen", "fail")], {"backup"},
+                                            NOW + DAY)
+        e = v["offen"]["backup|letztes Backup vor # Tagen"]
+        self.assertEqual((e["seit"], e["zuletzt"], e["state"]), (NOW, NOW + DAY, "fail"))
+        self.assertIn("sicherheit|keine Firewall aktiv", v["offen"])
+        self.assertEqual(v["behoben"], [])
+        # Tag 3: alles lief, beides weg → behoben mit Zeitraum
+        v = dotdoctor.verlauf_aktualisieren(v, [], {"backup", "sicherheit"}, NOW + 2 * DAY)
+        self.assertEqual(v["offen"], {})
+        self.assertEqual(sorted((e["abschnitt"], e["seit"], e["bis"]) for e in v["behoben"]),
+                         [("backup", NOW, NOW + 2 * DAY), ("sicherheit", NOW, NOW + 2 * DAY)])
+
+    def test_behoben_ist_begrenzt(self):
+        v = {"offen": {f"a|m{i}": {"abschnitt": "a", "section": "A", "state": "warn", "msg": f"m{i}", "seit": 1,
+                                  "zuletzt": 1} for i in range(80)}, "behoben": []}
+        v = dotdoctor.verlauf_aktualisieren(v, [], {"a"}, NOW)
+        self.assertEqual(len(v["behoben"]), dotdoctor.VERLAUF_BEHOBEN_MAX)
+
+    def test_kaputte_datei(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "verlauf.json"
+            for inhalt in ("", "[]", '{"offen": 1}', "kein json"):
+                p.write_text(inhalt)
+                self.assertEqual(dotdoctor.verlauf_laden(p), {"offen": {}, "behoben": []})
+
+    def test_report_ergaenzt_seit_und_bericht_nennt_alter(self):
+        self.addCleanup(setattr, dotdoctor, "VERLAUF_OFFEN", {})
+        self.addCleanup(dotdoctor.RESULTS.clear)
+        self.addCleanup(setattr, dotdoctor, "failures", dotdoctor.failures)
+        self.addCleanup(setattr, dotdoctor, "SECTION", dotdoctor.SECTION)
+        dotdoctor.VERLAUF_OFFEN = {"Backup|letztes Backup vor # Tagen": {"seit": NOW - 5 * DAY}}
+        with mock.patch.object(dotdoctor, "JSON", True):
+            dotdoctor.section("Backup")
+            dotdoctor.report("warn", "letztes Backup vor 6 Tagen")
+            dotdoctor.report("warn", "ganz neu")
+        self.assertEqual([r.get("seit") for r in dotdoctor.RESULTS], [NOW - 5 * DAY, None])
+        _, text, _ = dotdoctor.report_message(dotdoctor.RESULTS, "t470", NOW)
+        self.assertIn("Backup: letztes Backup vor 6 Tagen (seit 5 Tagen)", text)
+        self.assertIn("Backup: ganz neu\n", text + "\n")
+
+    def test_dauer(self):
+        self.assertEqual([dotdoctor._dauer(s) for s in (5, 600, 7200, DAY, 3 * DAY)],
+                         ["1 min", "10 min", "2 h", "1 Tag", "3 Tagen"])
+
+    def test_cli_schreibt_verlauf_und_zeigt_ihn(self):
+        dd = str(_env.ROOT / "bin/.local/bin/dotdoctor")
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "HOME": d, "XDG_STATE_HOME": d}
+            run = lambda *a: subprocess.run([sys.executable, dd, *a], env=env, capture_output=True, text=True,  # noqa: E731
+                                            timeout=60)
+            run("--nur", "backup")
+            v = json.loads(run("--verlauf", "--json").stdout)
+            self.assertEqual([e["abschnitt"] for e in v["offen"].values()], ["backup"])
+            first = json.loads(run("--nur", "backup", "--json").stdout)["results"]
+            self.assertTrue(all("seit" in r for r in first if r["state"] != "ok"), first)
+            self.assertIn("kein Backup", run("--verlauf").stdout)

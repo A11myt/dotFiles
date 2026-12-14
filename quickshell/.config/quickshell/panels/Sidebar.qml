@@ -525,7 +525,8 @@ PanelWindow {
                             : win.problems.length + (win.problems.length === 1 ? " Hinweis" : " Hinweise")
                         color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 14; font.bold: true
                     }
-                    Small { text: win.healthRunning ? "prüfe …" : win.health.time ? "geprüft " + win.ago(win.health.time) + " · " + (win.health.doctor?.length ?? 0) + " Prüfungen" : "" }
+                    Small { text: win.healthRunning ? "prüfe …" : win.health.time ? "geprüft " + win.ago(win.health.time) + " · " + (win.health.doctor?.length ?? 0) + " Prüfungen"
+                            + (win.health.doctorMs ? " · " + (win.health.doctorMs / 1000).toFixed(1).replace(".", ",") + " s" : "") : "" }
                 }
                 Text {
                     text: "󰑓"; color: hRef.containsMouse ? Theme.primary : Theme.fgMuted
@@ -546,6 +547,13 @@ PanelWindow {
                         Layout.fillWidth: true; spacing: 0
                         Text { Layout.fillWidth: true; text: modelData.msg; color: Theme.fg; font.family: Theme.fontUi; font.pixelSize: 12; wrapMode: Text.WordWrap }
                         Small { Layout.fillWidth: true; visible: text !== ""; text: (modelData.detail ?? []).slice(0, 2).join(" · "); elide: Text.ElideRight }
+                        Small {
+                            // aus dotdoctors Verlauf: länger als einen Tag offen → Alter zeigen
+                            readonly property int tage: modelData.seit ? Math.floor((Date.now() / 1000 - modelData.seit) / 86400) : 0
+                            visible: tage >= 1
+                            text: "offen seit " + (tage === 1 ? "1 Tag" : tage + " Tagen")
+                            color: modelData.state === "fail" ? Theme.error : Theme.tertiary
+                        }
                         Small {
                             readonly property var rc: modelData.aktion ? win.fixResult[modelData.aktion.id] : undefined
                             visible: rc !== undefined && rc !== 0
