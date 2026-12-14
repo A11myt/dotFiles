@@ -366,3 +366,43 @@ bereich = "Neuaufbau"
 todo = "b57918"
 frage = "Stimmt die Anleitung Schritt für Schritt (VM oder Ersatzhardware)?"
 dateien = ["docs/WIEDERHERSTELLUNG.md"]
+
+[[pruefung]]
+id = "zugaenge-inventar"
+name = "zugaenge: Inventar stimmt mit dem Rechner überein"
+bereich = "Sicherheit"
+befehl = "zugaenge"
+verboten = ["✗"]
+frage = """Stimmt das Inventar mit dem Rechner überein (Postfächer, SSH-/GPG-Schlüssel mit Passphrase im Schlüsselbund,
+gh-Token im Schlüsselbund)? Fehlt ein Zugang, den das Setup nutzt? → Eintrag in docs/zugaenge.toml"""
+dateien = ["bin/.local/bin/zugaenge", "docs/zugaenge.toml"]
+
+[[pruefung]]
+id = "zugaenge-github"
+name = "zugaenge github: Laptop-Schlüssel bei GitHub gefunden, fremde Schlüssel bekannt"
+bereich = "Sicherheit"
+befehl = "zugaenge github --frisch"
+erwartet = ["Schlüssel dieses Geräts", "bei GitHub"]
+frage = "Gehören alle Schlüssel unter „Bei GitHub, aber nicht auf diesem Gerät“ zu Geräten, die du noch nutzt?"
+dateien = ["bin/.local/bin/zugaenge"]
+
+[[pruefung]]
+id = "zugaenge-notfallkarte"
+name = "Notfallkarte erzeugen, ablegen und bestätigen"
+bereich = "Sicherheit"
+hinweis = """Danach: ausdrucken oder in den Passwortmanager legen, dann `zugaenge bestaetigt notfallkarte` und
+`zugaenge bestaetigt restic` (wenn das restic-Passwort im Passwortmanager liegt)."""
+befehl = "zugaenge notfall"
+erwartet = ["Sofort sperren", "Zum Wiederherstellen"]
+frage = "Ist die Karte vollständig (alle Konten, Laptop-Schlüssel mit GitHub-id) und ohne Passwörter?"
+dateien = ["bin/.local/bin/zugaenge", "docs/zugaenge.toml"]
+
+[[pruefung]]
+id = "zugaenge-erneuern-probe"
+name = "Schlüsselwechsel: Probe findet den alten Schlüssel bei GitHub"
+bereich = "Sicherheit"
+hinweis = "Den echten Wechsel (`zugaenge erneuern ssh`) nur machen, wenn du ihn willst – die Probe ändert nichts."
+befehl = "zugaenge erneuern ssh --probe"
+erwartet = ["nur Probe", '\(id \d+\)']
+verboten = ["nicht abrufbar", "nicht bei GitHub gefunden"]
+dateien = ["bin/.local/bin/zugaenge", "bin/.local/bin/ssh-askpass-keyring.sh"]

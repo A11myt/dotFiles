@@ -491,6 +491,9 @@ class DotdoctorAbschnitt(unittest.TestCase):
                                 "Restic: noch nie bestätigt → zugaenge bestaetigt restic",
                                 "Ssh: id_rsa: RSA 2048",
                                 "GitHub: Anmelde-Schlüssel „Alt“"])
+        wache = self.dd.zugaenge_findings(inv + [self.z("gpg", "gpg", e("warn", "ich: läuft in 3 Tagen ab"))], None,
+                                          ab, nur_wache=True)
+        self.assertEqual([m for _, m, _ in wache], ["Gpg: ich: läuft in 3 Tagen ab", "GitHub: Anmelde-Schlüssel „Alt“"])
         ok = self.dd.zugaenge_findings([self.z("gh", "gh", e("ok", "x"))], {"state": "ok", "msg": "", "detail": ""}, [])
         self.assertEqual(ok, [("ok", "Zugänge: 1 auf diesem Gerät, nichts offen, Notfallkarte aktuell", "")])
 

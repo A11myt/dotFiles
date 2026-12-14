@@ -32,6 +32,10 @@ committen. Die dotdoctor-Wache meldet neue Abweichungen von selbst (höchstens e
   (siehe `backup/.config/backup/config.example`)
 - Login-Passwort, das du wieder verwenden willst (es entsperrt später den Schlüsselbund)
 
+Die persönliche Liste dazu – was sperren, was mitbringen – erzeugt `zugaenge notfall` auf dem alten Gerät
+(siehe [SICHERHEIT.md](SICHERHEIT.md#zugänge-im-blick-zugaenge)); `zugaenge bestaetigt restic` vermerkt, dass das
+restic-Passwort wirklich außerhalb liegt.
+
 ---
 
 ## 1. Neuinstallation von Null

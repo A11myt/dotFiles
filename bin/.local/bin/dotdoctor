@@ -1421,9 +1421,18 @@ ZUGAENGE_DOPPELT = ("git-credentials", "netrc")      # meldet schon der Abschnit
 KEYRING_ZU = "Schlüsselbund nicht erreichbar"
 
 
-def zugaenge_findings(inv: list[dict], karte: dict | None, abgleich: list[dict]) -> list[tuple[str, str, str]]:
-    """Inventar aus `zugaenge` → Befunde. Nur was zu tun ist; Passphrasen fehlen → schon im Abschnitt Sicherheit."""
+def zugaenge_findings(inv: list[dict], karte: dict | None, abgleich: list[dict],
+                      nur_wache: bool = False) -> list[tuple[str, str, str]]:
+    """Inventar aus `zugaenge` → Befunde. Nur was zu tun ist; Passphrasen fehlen → schon im Abschnitt Sicherheit.
+
+    nur_wache: nur, was sich unbemerkt ändert – GPG-Schlüssel läuft ab, vergessene Schlüssel bei GitHub."""
     out = []
+    if nur_wache:
+        out += [("warn", f"{z['name']}: {e['msg']}", e["detail"]) for z in inv if z["art"] == "gpg"
+                for e in z["eintraege"] if e["state"] == "warn"]
+        out += [("warn", f"GitHub: {e['msg']}", e["detail"]) for e in abgleich
+                if e["gruppe"] == "fremd" and e["state"] == "warn"]
+        return out
     if any(KEYRING_ZU in e["msg"] for z in inv for e in z["eintraege"]):
         out.append(("warn", f"Zugänge: {KEYRING_ZU} – Einträge nicht prüfbar",
                     "gesperrt oder secret-tool (libsecret) fehlt; nach dem Anmelden erneut prüfen"))
@@ -1451,7 +1460,7 @@ def zugaenge_findings(inv: list[dict], karte: dict | None, abgleich: list[dict])
     return out
 
 
-def check_zugaenge() -> None:
+def check_zugaenge(nur_wache: bool = False) -> None:
     section("Zugänge")
     try:
         import copy
@@ -1462,15 +1471,19 @@ def check_zugaenge() -> None:
         loader.exec_module(mod)
         kat = mod.katalog_laden(DOTFILES / "docs/zugaenge.toml")
         now = time.time()
+        if nur_wache:                                   # Wache: nur GPG und GitHub, GitHub höchstens 1×/Tag fragen
+            kat = [z for z in kat if z["art"] in ("ssh", "gpg")]
+            mod.github_daten(mod.GITHUB_EVERY)
         basis = mod.inventar(kat, now)
-        gh = mod.github_cache()                         # kein Netz: GitHub fragt `zugaenge github` (1×/Tag)
+        gh = mod.github_cache()                         # sonst kein Netz: GitHub fragt `zugaenge github` (1×/Tag)
         karte = mod.karten_eintrag(mod.notfallkarte(basis, kat, gh, now), mod.bestaetigt_laden(), now)
         inv = mod.mit_aussen(copy.deepcopy(basis), mod.bestaetigt_laden(), now)
         abgleich = mod.github_abgleich(inv, gh, now) if gh else []
     except (OSError, ImportError, SystemExit, ValueError, KeyError) as e:
-        report("warn", "zugaenge lief nicht – Zugänge unbekannt", str(e))
+        if not nur_wache:
+            report("warn", "zugaenge lief nicht – Zugänge unbekannt", str(e))
         return
-    for state, msg, detail in zugaenge_findings(inv, karte, abgleich):
+    for state, msg, detail in zugaenge_findings(inv, karte, abgleich, nur_wache):
         report(state, msg, detail)
 
 
@@ -1684,6 +1697,7 @@ def watch() -> int:
     check_audit()
     check_abnahme(nur_fehler=True)
     check_fernmeldung(nur_stoerungen=True)   # kaputte Fernmeldung (Token, Server weg) wenigstens hier melden
+    check_zugaenge(nur_wache=True)           # GPG läuft ab, vergessene Schlüssel bei GitHub
     geheilt = heilen(RESULTS, heilen_erlaubt(), time.time(), aktionen_verlauf(), _heil_runner)
     behoben = [r for r, rc in geheilt if rc == 0]
     if behoben:         # erst beim nächsten Lauf geprüft: bleibt es, meldet die Wache es dann als neu
