@@ -1,8 +1,8 @@
 # dotdoctor – Abschnitte, Exit-Codes, JSON-Vertrag
 
 `dotdoctor` prüft das ganze Setup und ist die Quelle für das Gesundheits-Widget (SUPER+B), die Wache
-(`dotdoctor-watch.timer`), den Wochenbericht und den Knopf „Beheben“. Aufrufe und Optionen: `dotdoctor --help` gibt es
-nicht – der Kopf von `bin/.local/bin/dotdoctor` ist die Hilfe; Überblick im README.
+(`dotdoctor-watch.timer`), den Wochenbericht und den Knopf „Beheben“. Aufrufe und Optionen: `dotdoctor --help`
+(auch im Handbuch [WERKZEUGE.md](WERKZEUGE.md#dotdoctor)).
 
 ## Abschnitte
 
@@ -43,6 +43,22 @@ Ohne `--nur` gilt: Exit 1, sobald irgendwo ein ✗ steht. `--sicherheit`, `--har
   Abschnitte laufen weiter.
 - **Laufzeiten**: `dotdoctor --zeiten` (langsamste zuerst, Summe und echte Gesamtzeit), im JSON `abschnitte` und
   `dauer_ms`, im Widget hinter „geprüft vor …“.
+
+## Dashboard, Wache, Selbstheilung
+
+- **Dashboard** (Widget „Gesundheit“, SUPER+B): Befunde mit hinterlegter Aktion haben einen Knopf „Beheben“
+  (󰖷 läuft direkt und prüft danach neu, 󰆍 öffnet ein Terminal) – auch die aus dem Abschnitt „Zugänge“.
+- **Wache** (`dotdoctor --notify`, `dotdoctor-watch.timer`): meldet nur **neue** Probleme per Benachrichtigung und
+  per `fernmeldung` aufs Handy; Befunde mit Aktion bekommen in der Benachrichtigung einen Knopf „Beheben“ und in der
+  Handy-Meldung den Befehl. Abweichungen Rechner ↔ Repo höchstens wöchentlich; aus „Zugänge“ nur GPG-Ablauf und
+  vergessene GitHub-Schlüssel (GitHub wird dafür höchstens einmal am Tag gefragt, sonst nur der Cache von
+  `zugaenge github`).
+- **Selbstheilung**: In `~/.config/dotdoctor/heilen.toml` freigegebene sichere Aktionen
+  (`[heilen] aktionen = ["fern-nachsenden", "hwprofil", "dienst-neustart"]`, Vorgabe: keine) führt die Wache selbst
+  aus – je Aktion höchstens 1×/Tag, nach einem Fehlschlag 3 Tage Pause, dann wird gemeldet. Von Hand: `dotdoctor --heilen`.
+- **Sicherheit** im Detail: Rechte von `~/.ssh`/`~/.gnupg`/Kontodateien (`--rechte` schließt sie), SSH-Schlüssel ohne
+  Passphrase, Grafik ohne Kerneltreiber oder mit nouveau (Abschnitt Hardware), `arch-audit`: ✗ bei kritisch/hoch mit
+  verfügbarem Update. Anleitung: [SICHERHEIT.md](SICHERHEIT.md).
 
 ## Verlauf
 

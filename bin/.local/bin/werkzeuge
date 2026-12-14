@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""werkzeuge – Übersicht und Hilfe zu den eigenen Befehlen in ~/.local/bin, gelesen aus deren --help.
+
+Jeder eigene Befehl beschreibt sich in seiner Hilfe mit Aufrufzeilen („  befehl unterbefehl [--option]  was er tut“).
+Daraus entstehen hier die Übersicht, die zsh-Vervollständigung und das Handbuch – es gibt nur eine Quelle.
+
+  werkzeuge                  alle Befehle mit Kurzbeschreibung
+  werkzeuge zeige <befehl>   Hilfe eines Befehls (wie <befehl> --help)
+  werkzeuge woerter <befehl> [wort …]
+                             mögliche nächste Wörter (Unterbefehle, Optionen, Werte) als „wort:beschreibung“;
+                             so fragt die zsh-Vervollständigung (zsh/.config/zsh/completions/_werkzeuge)
+  werkzeuge --json           alle Befehle mit Aufrufzeilen als JSON
+  werkzeuge handbuch [--pruefen]
+                             docs/WERKZEUGE.md im Repo aus den Hilfetexten neu schreiben; --pruefen ändert nichts
+                             und meldet nur, ob es veraltet ist (Exit 1, so prüft es ./check.sh)
+
+Hilfetexte werden in ~/.cache/werkzeuge/ zwischengespeichert, bis sich der Befehl ändert.
+Exit-Code: 0 = in Ordnung, 1 = Handbuch veraltet (--pruefen), 2 = Aufruf falsch.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "werkzeuge"
+# Platzhalter, die Dateien meinen → zsh bietet Dateien an
+DATEI_PLATZHALTER = re.compile(r"^<(bild|datei|pfad|ziel)>$", re.I)
+# Werte, die sich nur zur Laufzeit ergeben: (befehl, wort davor) → Befehl, dessen Ausgabe die Werte liefert
+DYNAMISCH = {
+    ("dotdoctor", "--nur"): (["dotdoctor", "--liste"], "spalte"),
+    ("abnahme", "zeige"): (["abnahme", "liste", "--json"], "abnahme"),
+    ("abnahme", "setze"): (["abnahme", "liste", "--json"], "abnahme"),
+    ("abnahme", "lauf"): (["abnahme", "liste", "--json"], "abnahme-bereiche"),
+    ("zugaenge", "zeige"): (["zugaenge", "liste", "--json"], "zugaenge"),
+    ("zugaenge", "bestaetigt"): (["zugaenge", "liste", "--json"], "zugaenge"),
+    ("fontgen", "use"): (["fontgen", "list"], "fontgen"),
+}
+
+
+def befehle() -> list[str]:
+    return sorted(p.name for p in BIN.iterdir() if p.is_file() and os.access(p, os.X_OK))
+
+
+def hilfe(name: str, cache: Path | None = CACHE) -> str:
+    """Ausgabe von `name --help`; zwischengespeichert, solange sich die Datei nicht ändert."""
+    pfad = (BIN / name).resolve()
+    st = pfad.stat()
+    marke = f"{st.st_mtime_ns}-{st.st_size}"
+    datei = cache / f"{name}.txt" if cache else None
+    if datei and datei.is_file():
+        kopf, _, text = datei.read_text(encoding="utf-8").partition("\n")
+        if kopf == marke:
+            return text
+    r = subprocess.run([str(pfad), "--help"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+    text = r.stdout if r.returncode == 0 else ""
+    if datei and text:
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        tmp = datei.with_suffix(".tmp")
+        tmp.write_text(f"{marke}\n{text}", encoding="utf-8")
+        tmp.replace(datei)
+    return text
+
+
+def kurz(name: str, text: str) -> str:
+    """Kurzbeschreibung: erste Zeile ohne „name – “."""
+    erste = next((z.strip() for z in text.splitlines() if z.strip()), "")
+    return re.sub(rf"^{re.escape(name)}\s*[–-]\s*", "", erste)
+
+
+def zerlege(syntax: str) -> list[str]:
+    """Aufrufsyntax in Wörter teilen; […] und <…> bleiben ganz (auch mit Leerzeichen darin)."""
+    teile, tiefe, wort = [], 0, ""
+    for ch in syntax:
+        if ch in "[<":
+            tiefe += 1
+        elif ch in "]>" and tiefe:
+            tiefe -= 1
+        if ch.isspace() and not tiefe:
+            if wort:
+                teile.append(wort)
+            wort = ""
+        else:
+            wort += ch
+    if wort:
+        teile.append(wort)
+    return teile
+
+
+def aufrufe(name: str, text: str) -> list[dict]:
+    """Aufrufzeilen der Hilfe: {"syntax", "text", "pfad" (Unterbefehle), "optionen", "werte"}.
+
+    Eine Aufrufzeile beginnt eingerückt mit dem Befehlsnamen; die Beschreibung steht nach zwei Leerzeichen dahinter
+    oder in den stärker eingerückten Folgezeilen.
+    """
+    zeilen = text.splitlines()
+    ergebnis: list[dict] = []
+    muster = re.compile(rf"^(\s+){re.escape(name)}(?=\s|$)(.*)$")
+    i = 0
+    while i < len(zeilen):
+        m = muster.match(zeilen[i])
+        i += 1
+        if not m:
+            continue
+        # „  befehl          Beschreibung“: zwei Leerzeichen direkt nach dem Namen → keine Argumente
+        stuecke = re.split(r"\s{2,}", m.group(2).strip(), maxsplit=1) if not re.match(r"\s{2,}", m.group(2)) \
+            else ["", m.group(2).strip()]
+        syntax, beschreibung = stuecke[0], (stuecke[1] if len(stuecke) > 1 else "")
+        einzug = len(m.group(1))
+        folge, opt_zeilen = [], []
+        while i < len(zeilen) and zeilen[i].strip() and len(zeilen[i]) - len(zeilen[i].lstrip()) > einzug + 2 \
+                and not muster.match(zeilen[i]):
+            z = zeilen[i].strip()
+            # eingerückte Optionszeilen gehören zum Aufruf darüber („       --alle   auch bestandene Prüfungen“)
+            (opt_zeilen if z.startswith("-") else folge).append(z)
+            i += 1
+        beschreibung = " ".join([beschreibung, *folge]).strip()
+        aufruf = {"syntax": f"{name} {syntax}".strip(), "text": beschreibung, **struktur(zerlege(syntax)),
+                  "optionstexte": {}}
+        for z in opt_zeilen:
+            o_syntax, _, o_text = z.partition("  ")
+            for o, werte in struktur(zerlege(o_syntax.strip()))["optionen"].items():
+                aufruf["optionen"].setdefault(o, werte)
+                aufruf["optionstexte"][o] = o_text.strip()
+        ergebnis.append(aufruf)
+    return ergebnis
+
+
+def knapp(text: str, laenge: int = 90) -> str:
+    """Beschreibung für die Vervollständigung: erster Satzteil, höchstens `laenge` Zeichen."""
+    t = re.split(r"(?<=;)\s|(?<=[a-zäöüß)]{5}\.)\s(?=[A-ZÄÖÜ])", text, maxsplit=1)[0].rstrip(".;")
+    return t if len(t) <= laenge else t[:laenge - 1].rsplit(" ", 1)[0] + "…"
+
+
+def struktur(woerter: list[str]) -> dict:
+    """Unterbefehls-Pfad (feste Wörter am Anfang), Optionen (mit Werten) und Positionswerte einer Aufrufzeile."""
+    pfad: list[str] = []
+    optionen: dict[str, list[str]] = {}
+    werte: list[str] = []          # Auswahl/Platzhalter nach dem Pfad, z. B. [status|voll|schonen], <id>
+    vorige = None
+    fest = True
+    for w in woerter:
+        innen = w[1:-1] if w[:1] in "[<" and w[-1:] in "]>" else w
+        if re.fullmatch(r"[a-z][a-z0-9-]*", w) and fest:
+            pfad.append(w)
+            vorige = None
+            continue
+        fest = False
+        for teil in zerlege(innen) if w.startswith("[") else [w]:
+            if teil.startswith("-"):
+                opt, _, wert = teil.partition("=")
+                for o in opt.split("|"):
+                    optionen.setdefault(o, [])
+                vorige = opt.split("|")[-1]
+                if wert:
+                    optionen[vorige].append(wert)
+            elif vorige and vorige in optionen and not optionen[vorige]:
+                optionen[vorige].append(teil)
+                vorige = None
+            else:
+                werte.append(teil)
+                vorige = None
+    return {"pfad": pfad, "optionen": optionen, "werte": werte}
+
+
+def auswahl(wert: str) -> list[str]:
+    """Feste Wörter eines Werts: „[status|voll|schonen]“, „dark|light“, „<0-3|auto>“ → Wörter ohne Platzhalter."""
+    innen = wert.strip("[]<>")
+    if "|" not in innen:
+        return []
+    return [w for w in innen.split("|") if re.fullmatch(r"[a-z][a-z0-9-]*", w)]
+
+
+def platzhalter(wert: str) -> bool:
+    """<id>, N, NAME, TEXT … stehen für einen freien Wert, nicht für ein festes Wort."""
+    return wert.startswith("<") or bool(re.fullmatch(r"[A-Z][A-Z0-9_]*…?", wert))
+
+
+def dynamisch(name: str, vorige: str) -> list[tuple[str, str]]:
+    eintrag = DYNAMISCH.get((name, vorige))
+    if not eintrag:
+        return []
+    cmd, art = eintrag
+    try:
+        r = subprocess.run([str(BIN / cmd[0]), *cmd[1:]], capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = r.stdout
+    try:
+        if art == "spalte":
+            return [(z.split()[0], " ".join(z.split()[1:])) for z in out.splitlines() if z.strip()]
+        if art in ("abnahme", "abnahme-bereiche"):
+            p = json.loads(out).get("pruefungen", [])
+            ids = [(x["id"], x.get("name", "")) for x in p]
+            if art == "abnahme-bereiche":
+                ids += [(x["bereich"], "Bereich") for x in p if x.get("bereich")]
+            return ids
+        if art == "zugaenge":
+            return [(x["id"], x.get("name", "")) for x in json.loads(out).get("zugaenge", [])]
+        if art == "fontgen":
+            return [(m.group(1), "Profil") for m in re.finditer(r"^\s*[*●○ ]*\s*([\w-]+)", out, re.M)]
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return []
+    return []
+
+
+def woerter(name: str, getippt: list[str], text: str) -> list[tuple[str, str]]:
+    """Mögliche nächste Wörter nach `name getippt…` (ohne das gerade begonnene Wort)."""
+    liste = aufrufe(name, text)
+    alle_opt = {o: v for a in liste for o, v in a["optionen"].items()}
+    # Pfad = getippte Wörter ohne Optionen und deren Werte
+    pfad: list[str] = []
+    rest = list(getippt)
+    vorige = None
+    while rest:
+        w = rest.pop(0)
+        if w.startswith("-"):
+            vorige = w if alle_opt.get(w) else None
+            continue
+        if vorige:
+            vorige = None
+            continue
+        pfad.append(w)
+    letztes = getippt[-1] if getippt else None
+    # Wert einer Option erwartet?
+    if letztes and letztes.startswith("-") and alle_opt.get(letztes):
+        werte = alle_opt[letztes]
+        dyn = dynamisch(name, letztes)
+        if dyn:
+            return dyn
+        if any(DATEI_PLATZHALTER.match(w) for w in werte):
+            return [("@dateien", "")]
+        return [(x, "") for w in werte for x in auswahl(w) or ([] if platzhalter(w) else [w])] or [("@nichts", "")]
+    vorschlaege: dict[str, str] = {}
+    for a in liste:
+        p = a["pfad"]
+        if p[:len(pfad)] == pfad and len(p) > len(pfad):
+            vorschlaege.setdefault(p[len(pfad)], a["text"] if len(p) == len(pfad) + 1 else "")
+    passend = [a for a in liste if a["pfad"] == pfad]
+    if not passend and pfad:
+        # nach Platzhaltern (z. B. Bilddatei) gelten die Optionen der Zeilen, deren Pfad passt
+        passend = [a for a in liste if a["pfad"] and pfad[:len(a["pfad"])] == a["pfad"]] or \
+                  [a for a in liste if not a["pfad"]]
+    for a in passend:
+        for o in a["optionen"]:
+            if o not in getippt:
+                vorschlaege.setdefault(o, a["optionstexte"].get(o) or a["text"])
+        frei = len(pfad) - len(a["pfad"])
+        if frei == 0 and a["werte"]:
+            w = a["werte"][0]
+            for x in auswahl(w):
+                vorschlaege.setdefault(x, a["text"])
+            if DATEI_PLATZHALTER.match(w):
+                vorschlaege.setdefault("@dateien", "")
+    # Unterbefehl erwartet eine Id o. Ä. (abnahme zeige <id>): Werte aus dem Befehl selbst
+    if pfad and any(a["pfad"] == pfad and a["werte"] for a in liste):
+        for x in dynamisch(name, pfad[-1]):
+            vorschlaege.setdefault(*x)
+    return sorted(vorschlaege.items(), key=lambda kv: (kv[0].startswith("-"), kv[0]))
+
+
+HANDBUCH = BIN.parent.parent.parent / "docs/WERKZEUGE.md"
+
+
+def handbuch(cache: Path | None = None) -> str:
+    """Markdown mit Übersicht und der vollständigen Hilfe jedes Befehls (ohne Zwischenspeicher: immer frisch)."""
+    alle = [(n, hilfe(n, cache)) for n in befehle()]
+    zeilen = [
+        "# Eigene Befehle",
+        "",
+        "<!-- Erzeugt mit `werkzeuge handbuch` aus den --help-Texten der Befehle in bin/.local/bin – nicht von Hand",
+        "     ändern, sondern die Hilfe im Befehl; ./check.sh meldet, wenn diese Datei veraltet ist. -->",
+        "",
+        "Alle Befehle liegen nach `install.sh` in `~/.local/bin`. Jeder zeigt mit `--help` genau diesen Text, in der zsh",
+        "vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet sie im Terminal.",
+        "",
+        "| Befehl | Wofür |",
+        "|---|---|",
+        *(f"| [`{n}`](#{anker(n)}) | {zelle(kurz(n, t))} |" for n, t in alle),
+        "",
+    ]
+    for n, t in alle:
+        zeilen += [f"## {n}", "", "```text", t.rstrip(), "```", ""]
+    return "\n".join(zeilen)
+
+
+def zelle(text: str) -> str:
+    return text.replace("|", r"\|").replace("`", r"\`")
+
+
+def anker(name: str) -> str:
+    """GitHub-Anker einer Überschrift „## name“ (Kleinbuchstaben, Punkte fallen weg)."""
+    return re.sub(r"[^a-z0-9_ -]", "", name.lower()).replace(" ", "-")
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    cmd = argv[0] if argv else "liste"
+    if cmd in ("liste", "--json"):
+        alle = befehle()
+        if cmd == "--json":
+            daten = []
+            for n in alle:
+                t = hilfe(n)
+                daten.append({"name": n, "kurz": kurz(n, t), "aufrufe": aufrufe(n, t)})
+            print(json.dumps(daten, ensure_ascii=False, indent=1))
+            return 0
+        breite = max(map(len, alle))
+        for n in alle:
+            print(f"  {n:<{breite}}  {kurz(n, hilfe(n))}")
+        return 0
+    if cmd == "zeige" and len(argv) == 2 and argv[1] in befehle():
+        print(hilfe(argv[1]).rstrip())
+        return 0
+    if cmd == "woerter" and len(argv) >= 2:
+        args = argv[1:]
+        if args[0] == "--":
+            args = args[1:]
+        if not args or args[0] not in befehle():
+            return 2
+        for w, t in woerter(args[0], args[1:], hilfe(args[0])):
+            print(w.replace(":", r"\:") + (f":{knapp(t)}" if t else ""))
+        return 0
+    if cmd == "handbuch" and argv[1:] in ([], ["--pruefen"]):
+        neu = handbuch()
+        alt = HANDBUCH.read_text(encoding="utf-8") if HANDBUCH.is_file() else ""
+        if argv[1:] == ["--pruefen"]:
+            if neu != alt:
+                print(f"{HANDBUCH.name} ist veraltet – neu schreiben: werkzeuge handbuch", file=sys.stderr)
+                return 1
+            return 0
+        if neu != alt:
+            HANDBUCH.write_text(neu, encoding="utf-8")
+            print(f"{HANDBUCH} geschrieben")
+        else:
+            print(f"{HANDBUCH} ist aktuell")
+        return 0
+    if cmd.startswith("-"):
+        print(f"werkzeuge: unbekannte Option: {cmd} (werkzeuge --help)", file=sys.stderr)
+    else:
+        print(f"werkzeuge: unbekannter Aufruf: {' '.join(argv)} (werkzeuge --help)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
