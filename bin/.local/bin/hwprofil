@@ -22,6 +22,10 @@ Merkmale:
   helligkeit                         regelbare Hintergrundbeleuchtung (/sys/class/backlight)
   thinkpad                           Lenovo ThinkPad
 
+Wer nutzt das Profil: install.sh --packages installiert packages/hw/<merkmal>.txt (Microcode, Grafiktreiber);
+Hyprland (hypr/hw.lua: VA-API-/NVIDIA-Umgebung, eingebauter Bildschirm, Helligkeitstasten), Quickshell
+(services/Hardware.qml: Helligkeitsregler, Akku-Namen) und dotdoctor --hardware lesen das gespeicherte Profil.
+
 Von Hand ändern (z. B. Grafikkarte, die hwprofil nicht erkennt): ~/.config/hwprofil/merkmale,
 eine Zeile pro Merkmal, „+merkmal“ setzt, „-merkmal“ entfernt, # leitet Kommentare ein.
 
@@ -260,6 +264,9 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0
     cmd = args[0] if args else "zeige"
+    if cmd not in ("zeige", "merkmale", "hat", "pakete", "speichern"):
+        print(f"hwprofil: unbekannter Aufruf: {' '.join(args)} (hwprofil --help)", file=sys.stderr)
+        return 2
     prof = detect()
     if cmd == "zeige" and len(args) <= 1:
         if as_json:
@@ -285,7 +292,7 @@ def main(argv: list[str]) -> int:
     if cmd == "speichern" and len(args) == 1:
         print(save(prof))
         return 0
-    print(__doc__.strip(), file=sys.stderr)
+    print(f"hwprofil: unbekannter Aufruf: {' '.join(args)} (hwprofil --help)", file=sys.stderr)
     return 2
 
 

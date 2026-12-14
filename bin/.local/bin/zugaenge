@@ -3,7 +3,10 @@
 
 Die Dotfiles sind öffentlich, die Geheimnisse liegen verstreut: im GNOME-Schlüsselbund, in ~/.ssh, ~/.gnupg,
 bei gh und in privaten Dateien. zugaenge listet sie aus dem Katalog docs/zugaenge.toml auf – nur ob sie da sind
-und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
+und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte: Schlüsselbund-Einträge (restic, Backup-Ziel,
+Postfächer aus mail.json, Twitch, Fernmeldung), SSH-Schlüssel (Typ, Fingerabdruck, Passphrase, Alter), GPG-Schlüssel
+(Ablauf ⚠ ab 30 Tagen), gh-Anmeldung (Token im Klartext?), Kalender-Adressen, Klartext-Dateien (~/.git-credentials,
+~/.netrc).
 
   zugaenge                 Inventar: was ist da, was fehlt, was ist schwach (Exit 1 bei ✗)
   zugaenge liste [--json]  dasselbe (mit --json für dotdoctor und das Dashboard)
@@ -26,6 +29,9 @@ und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
                            vermerken, dass ein Zugang mit „aussen“ (restic-Passwort, Backup-Ziel) auch außerhalb des
                            Geräts liegt bzw. dass die aktuelle Notfallkarte abgelegt ist. Ohne Bestätigung, nach
                            einem Jahr oder wenn sich die Karte ändert: ⚠
+
+github zeigt je Schlüssel, wann er zuletzt benutzt wurde; ⚠ auch, wenn ein Schlüssel seit 90 Tagen nie benutzt
+wurde. Entfernen (auch auf der Notfallkarte): gh ssh-key delete <id>.
 
 Exit-Code: 0 = in Ordnung (auch mit ⚠), 1 = mindestens ein ✗, 2 = Aufruf oder Katalog falsch.
 """

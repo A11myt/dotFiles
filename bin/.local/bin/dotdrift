@@ -5,7 +5,8 @@ Das Repo soll den Rechner vollständig beschreiben (Neuaufbau per install.sh). A
 existiert, fehlt nach einem Plattentod; alles, was nur im Repo steht, ist veraltet. dotdrift zeigt beides.
 
   dotdrift                  alle Bereiche prüfen
-  dotdrift pakete etc       nur diese Bereiche
+  dotdrift [pakete|etc|dienste|home] …
+                            nur diese Bereiche
   dotdrift <bereich> --write  Stand dieses Rechners ins Repo übernehmen (danach: git diff)
   dotdrift --json           Ergebnis als JSON (für dotdoctor/Dashboard), ohne Farbausgabe
 
@@ -603,12 +604,13 @@ def print_text(results: list[dict]) -> None:
 def main(argv: list[str]) -> int:
     areas = [a for a in argv if not a.startswith("-")]
     flags = {a for a in argv if a.startswith("-")}
-    if flags - {"--json", "--write", "-h", "--help"} or set(areas) - set(AREAS):
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
     if flags & {"-h", "--help"}:
         print(__doc__.strip())
         return 0
+    falsch = sorted(flags - {"--json", "--write"}) + [f"Bereich {a}" for a in areas if a not in AREAS]
+    if falsch:
+        print(f"dotdrift: unbekannt: {', '.join(falsch)} (Bereiche: {' '.join(AREAS)}; dotdrift --help)", file=sys.stderr)
+        return 2
     write = "--write" in flags
     if write and len(areas) != 1:
         print("--write geht nur mit genau einem Bereich, z. B.: dotdrift pakete --write", file=sys.stderr)

@@ -7,8 +7,9 @@
   sysupdate --ja       nicht nachfragen (pacman/yay fragen trotzdem selbst)
   sysupdate --gelesen  angezeigte Arch-News mit „manual intervention“ als gelesen merken
   sysupdate --trotzdem trotz Blocker (✗) aktualisieren
-  sysupdate pacnew     .pacnew/.pacsave unter /etc einzeln abgleichen (Diff, übernehmen, behalten, zusammenführen);
-                       Dateien aus system/MANIFEST gegen die Repo-Version, damit das Repo die Quelle bleibt
+  sysupdate pacnew     .pacnew/.pacsave unter /etc einzeln abgleichen (Diff, übernehmen, behalten, mit nvim -d
+                       zusammenführen); Dateien aus system/MANIFEST gegen die Repo-Version (Repo bleibt oder
+                       Paketversion ins Repo holen), damit das Repo die Quelle bleibt
   sysupdate pacnew --liste  nur auflisten (Exit 1, wenn welche offen sind)
   sysupdate verlauf [n] [--json]   die letzten n (5) pacman-Transaktionen: wann, Befehl, was von → nach
   sysupdate zurueck <paket …>      Pakete auf die Version vor ihrem letzten Upgrade zurücksetzen (aus dem Paket-Cache)
@@ -17,7 +18,9 @@
 Vorabprüfung: pacman-Sperre, Netzteil/Akku, freier Platz auf / und /boot, Arch-News seit dem letzten Update (✗ bei
 „manual intervention“, bis als gelesen gemerkt), Timeshift-Snapshot vor dem Update (timeshift-autosnap), noch offener
 Neustart. Danach: neue .pacnew/.pacsave-Dateien, Neustart nötig, fehlgeschlagene Dienste.
-Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json (liest dotdoctor).
+Ergebnis des letzten Laufs: ~/.local/state/sysupdate/last.json. dotdoctor zeigt im Abschnitt „Systemupdate“ das
+Alter des letzten Updates (⚠ ab 30 Tagen) und einen fehlgeschlagenen Lauf (✗, bis ein späteres Update durchläuft);
+die Wache meldet ihn. Klick auf die Update-Anzeige in der Leiste startet sysupdate im Terminal.
 """
 import difflib
 import importlib.util

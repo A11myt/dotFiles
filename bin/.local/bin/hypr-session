@@ -1,7 +1,16 @@
 #!/bin/sh
+# hypr-session – Hyprland-Sitzung mit Protokoll starten (Session-Befehl für greetd)
+#
+#   hypr-session   Hyprland starten, Log nach ~/.logs/hypr-session/
+#
 # Startet Hyprland über start-hyprland und schreibt alles mit, was sonst verloren geht
 # (Konsolenausgabe von Hyprland, Meldungen des Watchdogs, Exit-Code).
 # Wird von greetd als Session-Befehl aufgerufen: agreety --cmd ~/.local/bin/hypr-session (absolut eintragen)
+case ${1:-} in
+    -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+    "") ;;
+    *) echo "hypr-session: unbekannte Option: $1 (hypr-session --help)" >&2; exit 2 ;;
+esac
 LOG="$HOME/.logs/hypr-session/$(date +%Y-%m-%d_%H-%M-%S).log"
 mkdir -p "${LOG%/*}"
 {

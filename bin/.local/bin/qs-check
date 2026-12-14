@@ -4,7 +4,8 @@
   qs-check             qmllint mit den installierten Quickshell-Typen (+ JS, das Qt nicht kennt) und
                        Prüfstand (Start, alle Panels/IPC-Funktionen im Zustand „belebt“ mit Beispieldaten
                        aus tests/qs_ausgaben.toml und mit falschen Antworten) – braucht pyside6
-  qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und dotupdate es auf)
+  qs-check --schnell   nur qmllint (ein paar Sekunden; so rufen qs-restart und – wenn sich quickshell/ geändert
+                       hat – dotupdate es auf)
   qs-check --alle      zusätzlich alle qmllint-Hinweise (Stil) zeigen
 
 Exit 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt).
@@ -32,6 +33,10 @@ def main(argv: list[str]) -> int:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0
+    falsch = [a for a in argv if a not in ("--schnell", "--alle")]
+    if falsch:
+        print(f"qs-check: unbekannte Option: {falsch[0]} (qs-check --help)", file=sys.stderr)
+        return 2
     repo = find_repo()
     tests = repo / "tests"
     if not (tests / "qs_lint.py").exists():

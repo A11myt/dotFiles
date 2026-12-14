@@ -175,9 +175,15 @@ class Run(BackupTest):
         self.assertFalse((self.home / ".local/state/backup/last-success").exists())
         self.assertIn("Backup fehlgeschlagen", self.notifications())
 
-    def test_unbekannter_befehl_zeigt_hilfe(self):
+    def test_unbekannter_befehl(self):
         r = self.run_backup("quatsch")
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("unbekannter Befehl: quatsch", r.stderr)
+        self.assertIn("backup --help", r.stderr)
+
+    def test_hilfe(self):
+        r = self.run_backup("--help")
+        self.assertEqual(r.returncode, 0)
         self.assertIn("backup verify", r.stdout)
 
 

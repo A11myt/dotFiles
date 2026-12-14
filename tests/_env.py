@@ -5,6 +5,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Tests laden die Werkzeuge aus bin/.local/bin als Module – ohne das landete dort ein __pycache__, den stow
+# nach ~/.local/bin verlinkt
+sys.dont_write_bytecode = True
 
 
 def setup() -> None:

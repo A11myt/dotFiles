@@ -3,27 +3,30 @@
 
   dotdoctor            alle Checks
   dotdoctor --json     Ergebnis als JSON (für das Dashboard), ohne Farbausgabe; "abschnitte" = Laufzeit je Abschnitt
-  dotdoctor --nur a,b  nur diese Abschnitte (Kurznamen, eindeutiger Anfang reicht: --nur sich,back); --liste zeigt sie
-                       samt Exit-Regel. --sicherheit, --hardware, --programme, --abnahme, --neuaufbau = --nur <abschnitt>
+  dotdoctor --nur a,b  nur diese Abschnitte (Kurznamen, eindeutiger Anfang reicht: --nur sich,back).
+                       --sicherheit, --hardware, --programme, --abnahme, --neuaufbau = --nur <abschnitt>
+  dotdoctor --liste    alle Abschnitte mit Kurzname und Exit-Regel (für --nur)
   dotdoctor --zeiten   am Ende die Laufzeit je Abschnitt (langsamste zuerst), Summe und echte Gesamtzeit
   dotdoctor --seriell  Abschnitte nacheinander statt parallel (Fehlersuche; Ausgabe ist in beiden Fällen gleich)
   dotdoctor --verlauf  offene Befunde mit „seit wann“ und die zuletzt behobenen (aus ~/.local/state/dotdoctor/verlauf.json,
                        fortgeschrieben von jedem Lauf außer der Wache; Befunde älter als ein Tag zeigen „seit …“, auch im Dashboard
                        und im Wochenbericht); --json
   dotdoctor --neuaufbau  nur die offenen Handgriffe nach einem Neuaufbau per bootstrap.sh (Exit 1, solange etwas offen)
-  dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht)
+  dotdoctor --programme  nur prüfen, ob alle Programme aus packages/befehle.txt da sind (Exit 1, wenn nicht; fehlende
+                       mit pacman-/yay-Installationsbefehl)
   dotdoctor --sicherheit  nur den Abschnitt Sicherheit (Firewall, offene Ports, sshd, Verschlüsselung, Rechte,
                        SSH-Schlüssel, bekannte Lücken in installierten Paketen per arch-audit)
   dotdoctor --aktionen  offene Befunde mit hinterlegter Aktion (Befehl, der sie behebt); --json fürs Dashboard
   dotdoctor --beheben <aktion>  Aktion ausführen (z. B. backup-run, dotdrift:pakete); Aktionen mit Rückfrage/sudo
-                       öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander
+                       öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander.
+                       Katalog: AKTIONEN/REGELN in dotdoctor, Verlauf: ~/.local/state/dotdoctor/aktionen.jsonl
   dotdoctor --heilen   freigegebene sichere Aktionen ([heilen] aktionen in ~/.config/dotdoctor/heilen.toml) für offene
                        Befunde selbst ausführen – macht auch die Wache; je Aktion höchstens 1×/Tag, nach Fehlschlag 3 Tage Pause
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
   dotdoctor --hardware  nur den Abschnitt Hardware (hwprofil: Treiber/Microcode aus packages/hw/ installiert, Grafik
                        ohne Treiber, VA-API-Treiber fehlt, Hardware seit dem letzten Hyprland-Start geändert)
   dotdoctor --abnahme  nur den Abschnitt Abnahme (Prüfungen aus docs/abnahme.toml: offen, fehlgeschlagen, veraltet)
-  dotdoctor --bericht  Wochenbericht (dotdoctor-bericht.timer): alle Checks still, Ergebnis per fernmeldung aufs Handy
+  dotdoctor --bericht  Wochenbericht (dotdoctor-bericht.timer, sonntags): alle Checks still, Ergebnis per fernmeldung aufs Handy
                        („alles grün“ oder die Probleme + Backup/Systemupdate) – Lebenszeichen auch ohne Ausfall
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
@@ -2231,7 +2234,36 @@ def _arg(flag: str) -> str | None:
     return sys.argv[i + 1] if i + 1 < len(sys.argv) else None
 
 
+OPTIONEN = ("--json", "--nur", "--liste", "--zeiten", "--seriell", "--verlauf", "--aktionen", "--beheben", "--heilen",
+            "--rechte", "--bericht", "--updates", "--notify", *(f"--{f}" for f in EINZELFLAGS))
+MIT_WERT = ("--nur", "--beheben")
+
+
+def pruefe_aufruf(argv: list[str]) -> str | None:
+    """Fehlermeldung für unbekannte Optionen/Argumente (Tippfehler sollen nicht still alles prüfen), sonst None."""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in MIT_WERT:
+            i += 2
+            continue
+        if a not in OPTIONEN:
+            import difflib
+            nah = difflib.get_close_matches(a, OPTIONEN, 1)
+            return (f"unbekannte Option: {a}" if a.startswith("-") else f"unerwartetes Argument: {a}") \
+                + (f" – meintest du {nah[0]}?" if nah else "") + " (dotdoctor --help)"
+        i += 1
+    return None
+
+
 def main() -> int:
+    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+        print(__doc__.strip())
+        return 0
+    fehler = pruefe_aufruf(sys.argv[1:])
+    if fehler:
+        print(f"dotdoctor: {fehler}", file=sys.stderr)
+        return 2
     if "--heilen" in sys.argv:
         return cmd_heilen()
     if "--beheben" in sys.argv:
