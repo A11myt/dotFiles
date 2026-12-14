@@ -25,6 +25,8 @@ STAENDE = ("ok", "teilweise", "fehler")
 
 
 def ordner() -> Path:
+    if os.environ.get("QS_QUELLEN_DIR"):          # nur für Tests (tests/_env.py)
+        return Path(os.environ["QS_QUELLEN_DIR"])
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
     return Path(base) / "quickshell/quellen"
 

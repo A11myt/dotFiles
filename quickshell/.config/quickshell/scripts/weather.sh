@@ -10,8 +10,8 @@ CACHE="/tmp/qs-weather.json"
 stand() { python3 -I "$(dirname "$0")/quelle.py" setze wetter "$@" 2>/dev/null || true; }
 URL="https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current_weather=true"
 
-# Cache jünger als 9 min → kein Netzabruf (Intervall im Widget: 10 min)
-if [[ -f "$CACHE" && -n "$(find "$CACHE" -mmin -9 2>/dev/null)" ]]; then
+# Cache jünger als 9 min → kein Netzabruf (Intervall im Widget: 10 min); --refresh (quellen pruefe) ruft immer ab
+if [[ ${1:-} != --refresh && -f "$CACHE" && -n "$(find "$CACHE" -mmin -9 2>/dev/null)" ]]; then
   cat "$CACHE"
   exit 0
 fi

@@ -3,11 +3,15 @@
 
 Wetter, Vorhersage, Nachrichten, Mail, Twitch, Kalender und die Wallhaven-Suche holen ihre Daten aus dem Netz.
 Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (scripts/quelle.py) nach
-~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf).
+~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf) –
+außer `pruefe`, das das Skript der Quelle startet.
 
   quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), ruht
   quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
   quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
+  quellen pruefe <quelle>  Quelle jetzt abrufen (ohne Cache, wie das Widget mit ~/.config/quickshell/config.json),
+                           Dauer messen und die Ursache einer Störung samt Abhilfe nennen (kein Netz, DNS,
+                           Zeitüberschreitung, Passwort fehlt im Schlüsselbund, Anmeldung abgelehnt …)
 
 Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
 länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt.
@@ -16,6 +20,9 @@ Exit-Code: 0 = alle Quellen in Ordnung oder ruhend, 1 = mindestens eine gestört
 """
 import json
 import os
+import re
+import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -31,9 +38,30 @@ QUELLEN = {
     "wallhaven": ("Wallhaven", "wallhaven.py", "Launcher, Wallpaper online suchen"),
 }
 RUHT_NACH_S = 24 * 3600
+PRUEFE_TIMEOUT_S = 60
+# Server je Quelle – für die Netzprobe in `pruefe` (Name auflösbar? Port 443 offen?)
+SERVER = {"wetter": "api.open-meteo.com", "vorhersage": "api.open-meteo.com", "twitch": "api.twitch.tv",
+          "wallhaven": "wallhaven.cc"}
+# Meldung (Regex) → Ursache und Abhilfe. Erste passende Zeile gewinnt.
+HINWEISE = [
+    (r"kein Passwort im Schlüsselbund", "Passwort fehlt im Schlüsselbund",
+     "secret-tool store --label 'Mail <name>' service qs-mail account <name> (Name wie in "
+     "~/.local/share/quickshell/mail.json)"),
+    (r"Anmeldung fehlgeschlagen", "Server lehnt die Anmeldung ab",
+     "Benutzername/App-Passwort prüfen (bei Gmail & Co. ein App-Passwort statt des Kontopassworts)"),
+    (r"HTTPError", "Server antwortet mit einem Fehler (HTTP 4xx/5xx)",
+     "Adresse/Zugangsdaten prüfen; bei Twitch: Client-ID/Secret im Schlüsselbund (Dienst qs-twitch)"),
+    (r"timeout|timed out|Timeout", "Zeitüberschreitung", "Server langsam oder Netz sehr schlecht – später erneut"),
+    (r"unverständlich|JSONDecodeError|ParseError|KeyError|ValueError", "Antwort hat ein unerwartetes Format",
+     "Der Dienst hat sein Format geändert – Skript in quickshell/scripts anpassen"),
+    (r"nicht erreichbar|URLError|OSError|gaierror|curl|ConnectionError", "Server nicht erreichbar",
+     "Netz prüfen (siehe Netzprobe), sonst ist der Dienst gerade weg"),
+]
 
 
 def ordner() -> Path:
+    if os.environ.get("QS_QUELLEN_DIR"):          # nur für Tests (tests/_env.py)
+        return Path(os.environ["QS_QUELLEN_DIR"])
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "quickshell/quellen"
 
 
@@ -80,6 +108,95 @@ def bewerte(name: str, d: dict | None, jetzt: float) -> dict:
 def alle(jetzt: float | None = None) -> list[dict]:
     jetzt = time.time() if jetzt is None else jetzt
     return [bewerte(n, lies(n), jetzt) for n in QUELLEN]
+
+
+def skripte() -> Path:
+    """Ordner mit den Skripten der Oberfläche: im Repo neben bin/ (~/.local/bin/quellen ist ein stow-Link)."""
+    if os.environ.get("QUELLEN_SKRIPTE"):        # nur für Tests
+        return Path(os.environ["QUELLEN_SKRIPTE"])
+    return Path(__file__).resolve().parents[3] / "quickshell/.config/quickshell/scripts"
+
+
+def oberflaeche_config() -> dict:
+    p = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quickshell/config.json"
+    try:
+        d = json.loads(p.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def befehl(name: str, ordner: Path, cfg: dict) -> list[str]:
+    """Aufruf wie im Widget, aber ohne Cache."""
+    s = str(ordner / QUELLEN[name][1])
+    return {
+        "wetter": ["bash", s, "--refresh"],
+        "vorhersage": ["bash", s, "--refresh"],
+        "nachrichten": ["python3", "-I", s, json.dumps(cfg.get("feeds") or []), "--refresh"],
+        "mail": ["python3", "-I", s, "--refresh"],
+        "twitch": ["python3", "-I", s, json.dumps(cfg.get("twitch") or []), "--refresh"],
+        "kalender": ["python3", "-I", s, "--refresh"],
+        "wallhaven": ["python3", "-I", s, "search", "", "1"],
+    }[name]
+
+
+def ursache(meldung: str) -> tuple[str, str] | None:
+    for muster, was, abhilfe in HINWEISE:
+        if re.search(muster, meldung):
+            return was, abhilfe
+    return None
+
+
+def netzprobe(host: str, timeout: float = 3) -> str:
+    """Kurzer Befund: Name auflösbar? Verbindung zu Port 443?"""
+    try:
+        addr = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[0][4]
+    except OSError:
+        return f"{host}: Name nicht auflösbar – kein Netz oder DNS gestört"
+    try:
+        socket.create_connection((addr[0], 443), timeout=timeout).close()
+    except OSError as e:
+        return f"{host}: auflösbar, aber keine Verbindung ({type(e).__name__}) – Firewall/Proxy oder Server weg"
+    return f"{host}: erreichbar"
+
+
+def pruefe(name: str, run=subprocess.run, probe=netzprobe) -> int:
+    datei = ordner() / f"{name}.json"
+    vorher = datei.stat().st_mtime_ns if datei.exists() else None
+    cmd = befehl(name, skripte(), oberflaeche_config())
+    print(f"{QUELLEN[name][0]}: rufe {Path(cmd[2] if cmd[1] == '-I' else cmd[1]).name} ohne Cache ab …", flush=True)
+    start = time.monotonic()
+    try:
+        r = run(cmd, capture_output=True, text=True, timeout=PRUEFE_TIMEOUT_S, stdin=subprocess.DEVNULL)
+        rc, fehlertext = r.returncode, (r.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        rc, fehlertext = None, ""
+    except OSError as e:
+        rc, fehlertext = -1, str(e)
+    sek = time.monotonic() - start
+    jetzt = time.time()
+    if rc is None:
+        print(f"✗ keine Antwort nach {PRUEFE_TIMEOUT_S} s – Skript hängt (Netz? Schlüsselbund gesperrt?)")
+        return 1
+    d = lies(name)
+    if d is None or datei.stat().st_mtime_ns == vorher:
+        print(f"✗ Skript lief {sek:.1f} s (Exit {rc}), hat aber keinen Stand gemeldet")
+        if fehlertext:
+            print("  " + "\n  ".join(fehlertext.splitlines()[-5:]))
+        return 1
+    q = bewerte(name, d, jetzt)
+    print(f"{ZEICHEN[q['bewertung']]} {q['text']}  ({sek:.1f} s)")
+    if not q["problem"]:
+        return 0
+    u = ursache(q["meldung"])
+    if u:
+        print(f"  Ursache: {u[0]}")
+        print(f"  Abhilfe: {u[1]}")
+    if name in SERVER and (u is None or u[0] in ("Server nicht erreichbar", "Zeitüberschreitung")):
+        print(f"  Netzprobe: {probe(SERVER[name])}")
+    if fehlertext:
+        print("  stderr: " + " | ".join(fehlertext.splitlines()[-3:]))
+    return 1
 
 
 ZEICHEN = {"ok": "✓", "teilweise": "!", "fehler": "✗", "ruht": "·", "nie": "·"}
@@ -133,6 +250,11 @@ def main(argv: list[str]) -> int:
         else:
             zeige_eine(q, jetzt)
         return 1 if q["problem"] else 0
+    if args[0] == "pruefe" and len(args) == 2 and args[1] in QUELLEN and not as_json:
+        return pruefe(args[1])
+    if args[0] == "pruefe" and len(args) == 2 and args[1] not in QUELLEN:
+        print(f"quellen: unbekannte Quelle „{args[1]}“ (bekannt: {', '.join(QUELLEN)})", file=sys.stderr)
+        return 2
     print(f"quellen: unbekannter Aufruf: {' '.join(args)} (quellen --help)", file=sys.stderr)
     return 2
 

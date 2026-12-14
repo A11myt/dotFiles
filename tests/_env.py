@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Tests laden die Werkzeuge aus bin/.local/bin als Module – ohne das landete dort ein __pycache__, den stow
 # nach ~/.local/bin verlinkt
 sys.dont_write_bytecode = True
-# Skripte der Oberfläche melden ihren Stand nach $XDG_STATE_HOME/quickshell/quellen (scripts/quelle.py) –
-# Tests sollen den echten Stand nie überschreiben
-os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="dotfiles-test-state-")
+# Skripte der Oberfläche melden ihren Stand nach ~/.local/state/quickshell/quellen (scripts/quelle.py) –
+# Tests sollen den echten Stand nie überschreiben (eigene Variable: XDG_STATE_HOME erben sonst andere Tests)
+os.environ["QS_QUELLEN_DIR"] = tempfile.mkdtemp(prefix="dotfiles-test-quellen-")
 
 
 def setup() -> None:

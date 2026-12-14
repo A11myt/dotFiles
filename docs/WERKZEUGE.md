@@ -404,11 +404,15 @@ quellen – Stand der Datenquellen der Oberfläche: Warum ist ein Widget leer, s
 
 Wetter, Vorhersage, Nachrichten, Mail, Twitch, Kalender und die Wallhaven-Suche holen ihre Daten aus dem Netz.
 Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (scripts/quelle.py) nach
-~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf).
+~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf) –
+außer `pruefe`, das das Skript der Quelle startet.
 
   quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), ruht
   quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
   quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
+  quellen pruefe <quelle>  Quelle jetzt abrufen (ohne Cache, wie das Widget mit ~/.config/quickshell/config.json),
+                           Dauer messen und die Ursache einer Störung samt Abhilfe nennen (kein Netz, DNS,
+                           Zeitüberschreitung, Passwort fehlt im Schlüsselbund, Anmeldung abgelehnt …)
 
 Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
 länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt.

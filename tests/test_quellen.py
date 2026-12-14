@@ -33,6 +33,7 @@ class QuelleTest(unittest.TestCase):
         self.state = tempfile.mkdtemp()
         p = mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.state})
         p.start()
+        os.environ.pop("QS_QUELLEN_DIR", None)          # hier den echten Pfad unter XDG_STATE_HOME prüfen
         self.addCleanup(p.stop)
 
     def test_fehler_behaelt_letzten_erfolg(self):
@@ -108,6 +109,45 @@ class QuelleTest(unittest.TestCase):
         quelle.setze("mail", "ok", jetzt=T)
         self.assertEqual(dotdoctor.quellen_findings(quellen.alle(T), T),
                          [("ok", "Datenquellen: 1 ok, 1 kurz gestört, 1 ruhen", "")])
+
+    def pruefe(self, name, stand=None, meldung="", rc=0, probe="api.open-meteo.com: erreichbar"):
+        aufrufe = []
+
+        def run(cmd, **kw):
+            aufrufe.append(cmd)
+            if stand:
+                quelle.setze(name, stand, meldung)
+            return subprocess.CompletedProcess(cmd, rc, "", "")
+        with mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+            code = quellen.pruefe(name, run=run, probe=lambda host: probe)
+        return code, out.getvalue(), aufrufe
+
+    def test_pruefe(self):
+        code, out, aufrufe = self.pruefe("wetter", "ok")
+        self.assertEqual(code, 0)
+        self.assertEqual(aufrufe[0][0::2], ["bash", "--refresh"])          # ohne Cache
+        code, out, _ = self.pruefe("mail", "fehler", "privat: kein Passwort im Schlüsselbund")
+        self.assertEqual(code, 1)
+        self.assertIn("Ursache: Passwort fehlt im Schlüsselbund", out)
+        self.assertNotIn("Netzprobe", out)                                  # Mail hat keinen festen Server
+        code, out, _ = self.pruefe("vorhersage", "fehler", "Open-Meteo nicht erreichbar", probe="kein DNS")
+        self.assertIn("Ursache: Server nicht erreichbar", out)
+        self.assertIn("Netzprobe: kein DNS", out)
+        code, out, _ = self.pruefe("twitch", None, rc=1)                    # Skript meldet nichts
+        self.assertEqual(code, 1)
+        self.assertIn("keinen Stand gemeldet", out)
+
+    def test_pruefe_nutzt_oberflaechen_config(self):
+        cfg = Path(self.state) / "cfg/quickshell"
+        cfg.mkdir(parents=True)
+        (cfg / "config.json").write_text(json.dumps({"feeds": [{"name": "a", "url": "u"}], "twitch": ["x"]}))
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(cfg.parent)}):
+            c = quellen.oberflaeche_config()
+        self.assertEqual(json.loads(quellen.befehl("nachrichten", Path("/s"), c)[3]), [{"name": "a", "url": "u"}])
+        self.assertEqual(quellen.befehl("twitch", Path("/s"), c)[2:], ["/s/twitch.py", '["x"]', "--refresh"])
+        for name in quellen.QUELLEN:                                         # jedes Skript gibt es
+            self.assertTrue(Path(quellen.befehl(name, quellen.skripte(), {})[1 if name in ("wetter", "vorhersage")
+                                                                                 else 2]).is_file(), name)
 
     def test_jede_quelle_hat_ihr_skript(self):
         """Die Namen in bin/quellen und in den Skripten (setze("<name>" …)) müssen zusammenpassen."""
