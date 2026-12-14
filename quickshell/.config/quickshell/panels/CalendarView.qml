@@ -33,8 +33,9 @@ PanelWindow {
     WlrLayershell.namespace: "qs-calendar-view"
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     color: "transparent"
-    implicitWidth: 1180
-    implicitHeight: 780
+    // höchstens so groß wie der Bildschirm (1366×768 auf dem T470 mit HD-Panel – Bild-Prüfstand --groesse)
+    implicitWidth: Math.min(1180, (screen?.width ?? 1920) - 40)
+    implicitHeight: Math.min(780, (screen?.height ?? 1080) - 60)
 
     IpcHandler {
         target: "calendar"

@@ -274,6 +274,8 @@ def render(reg: Registry, comp: dict, imports: list[str]) -> str:
             continue
         if window and p["name"] == "visible" and comp["_qml"] in WINDOWS_VISIBLE:
             d = "property bool visible: true"   # wie Quickshell: Fenster sind sichtbar, außer QML sagt anderes
+        if window and p["name"] == "screen" and comp["_module"] == "Quickshell":
+            d = "property var screen: Quickshell.qsSimScreen"   # wie Quickshell: ohne Angabe der erste Bildschirm
         if d:
             names.add(p["name"])
             lines.append(f"    {d}")
