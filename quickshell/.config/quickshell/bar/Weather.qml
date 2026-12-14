@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs
 import qs.components
+import qs.services
 
 // gleiches Skript wie bisher (nutzt einen 9-Minuten-Cache), alle 10 Minuten
 Pill {
@@ -10,7 +11,7 @@ Pill {
     property string txt: "?"
     property string tip: "lädt …"
     BarText { text: p.txt; accent: p.hovered }
-    Tooltip { target: p; show: p.hovered; text: p.tip }
+    Tooltip { target: p; show: p.hovered; text: p.tip + (Quellen.hinweis("wetter") ? "\n" + Quellen.hinweis("wetter") : "") }
 
     Process {
         id: proc

@@ -352,6 +352,7 @@ PanelWindow {
     Component {
         id: weatherW
         Card {
+            QuellenHinweis { quelle: "vorhersage" }
             Small { visible: win.wx.current === undefined; text: "Wetter wird geladen …" }
             RowLayout {
                 visible: win.wx.current !== undefined
@@ -419,6 +420,7 @@ PanelWindow {
     Component {
         id: newsW
         Card {
+            QuellenHinweis { quelle: "nachrichten" }
             RowLayout {
                 Layout.fillWidth: true
                 Small { text: "󰎕  Nachrichten"; color: Theme.fgMuted; Layout.fillWidth: true }
@@ -645,6 +647,7 @@ PanelWindow {
     Component {
         id: mailW
         Card {
+            QuellenHinweis { quelle: "mail" }
             RowLayout {
                 Layout.fillWidth: true
                 Small { text: "󰇮  E-Mail" + (Accounts.mail.unread ? "  ·  " + Accounts.mail.unread + " ungelesen" : ""); color: Theme.fgMuted; Layout.fillWidth: true }
@@ -711,6 +714,7 @@ PanelWindow {
         Card {
             id: tw
             readonly property var chans: Accounts.twitch.channels ?? []
+            QuellenHinweis { quelle: "twitch" }
             RowLayout {
                 Layout.fillWidth: true
                 Small { text: "󰕃  Twitch" + (Accounts.liveCount ? "  ·  " + Accounts.liveCount + " live" : ""); color: Theme.fgMuted; Layout.fillWidth: true }
@@ -771,6 +775,7 @@ PanelWindow {
     Component {
         id: agendaW
         Card {
+            QuellenHinweis { quelle: "kalender" }
             id: ag
             // nächste 7 Tage, nach Tag gruppiert; laufende Termine von heute zählen mit
             readonly property var days: {
@@ -964,6 +969,17 @@ PanelWindow {
 
     // ═════════════════════════ Bausteine ═════════════════════════
     component Small: Text { color: Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11 }
+    // Stand der Datenquelle (services/Quellen.qml) – nur sichtbar, wenn sie gestört oder offline ist
+    component QuellenHinweis: Small {
+        property string quelle
+        text: Quellen.hinweis(quelle)
+        visible: text !== ""
+        color: Theme.error
+        wrapMode: Text.WordWrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+        Layout.fillWidth: true
+    }
 
     component Card: Rectangle {
         default property alias content: inner.data
