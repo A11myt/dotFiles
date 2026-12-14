@@ -182,8 +182,17 @@ s_daten() {
 }
 
 s_abschluss() {
-    if (( PROBE )); then note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return; fi
-    local doc=$DIR/bin/.local/bin/dotdoctor
+    local doc=$DIR/bin/.local/bin/dotdoctor nvp=$DIR/bin/.local/bin/nvimpflege
+    if (( PROBE )); then
+        if [[ -x $nvp ]] && command -v nvim >/dev/null; then "$nvp" restore --probe || true; fi
+        note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return
+    fi
+    # Neovim-Plugins genau auf den Stand von lazy-lock.json (statt beim ersten Start „irgendwas aktuelles“),
+    # Rechtschreibdatei und Mason-Werkzeuge – ein Fehler hier hält den Neuaufbau nicht auf (dotdoctor meldet es)
+    if [[ -x $nvp ]] && command -v nvim >/dev/null; then
+        log "Neovim: nvimpflege restore"
+        "$nvp" restore || note "⚠ nvimpflege restore unvollständig – später erneut (dotdoctor, Abschnitt Neovim)"
+    fi
     merken abschluss   # schon jetzt, damit dotdoctor den Schritt nicht als offen zählt
     [[ -x $doc ]] || return 0
     log "dotdoctor"

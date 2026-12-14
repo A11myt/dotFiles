@@ -1,0 +1,202 @@
+"""nvimpflege: Plugins gegen lazy-lock.json, Mason, Rechtschreibung (bin/.local/bin/nvimpflege).
+
+Wichtig ist, dass ein abweichender oder fehlender Plugin-Stand als Befund kommt (sonst startet der frische Rechner
+mit anderen Plugins als das Repo), der Vertreter von darknord kein Fehlalarm ist und restore eine kaputte
+Rechtschreib-Antwort nicht als .spl ablegt.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import _env
+
+TOOL = _env.ROOT / "bin/.local/bin/nvimpflege"
+_loader = importlib.machinery.SourceFileLoader("nvimpflege", str(TOOL))
+nvimpflege = importlib.util.module_from_spec(importlib.util.spec_from_loader("nvimpflege", _loader))
+_loader.exec_module(nvimpflege)
+
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+def plugin(lazy: Path, name: str, commit: str, als_ref: bool = False, packed: bool = False) -> None:
+    git = lazy / name / ".git"
+    git.mkdir(parents=True)
+    if not als_ref:
+        (git / "HEAD").write_text(commit + "\n")
+        return
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    if packed:
+        (git / "packed-refs").write_text(f"# pack-refs\n{commit} refs/heads/main\n")
+    else:
+        (git / "refs/heads").mkdir(parents=True)
+        (git / "refs/heads/main").write_text(commit + "\n")
+
+
+class StandTest(unittest.TestCase):
+    def setUp(self):
+        t = Path(tempfile.mkdtemp())
+        self.config, self.data, self.repo = t / "config/nvim", t / "data/nvim", t / "repo"
+        (self.config / "lua/plugins").mkdir(parents=True)
+        (self.config / "ftplugin").mkdir()
+        self.repo.mkdir()
+        self.lock({"lazy.nvim": A, "darknord.nvim": B, "nord.nvim": C, "foo.nvim": B})
+        (self.config / "lua/plugins/mason.lua").write_text(
+            'return { opts = { ensure_installed = {\n  "lua-language-server",\n  -- "stylua",\n  "gopls", -- Go\n} } }\n')
+        (self.config / "ftplugin/markdown.lua").write_text('vim.opt_local.spelllang = "de,en"\n')
+        # Rechtschreibung aus dem nvim-Runtime nicht mitzählen
+        p = mock.patch.object(nvimpflege, "spell_orte", lambda c, d: [d / "site/spell"])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def lock(self, eintraege):
+        (self.config / "lazy-lock.json").write_text(json.dumps(
+            {n: {"branch": "main", "commit": c} for n, c in eintraege.items()}))
+
+    def stand(self):
+        return nvimpflege.stand(self.config, self.data, self.repo)
+
+    def test_alles_auf_dem_lock_stand(self):
+        lazy = self.data / "lazy"
+        plugin(lazy, "lazy.nvim", A)
+        plugin(lazy, "nord.nvim", C, als_ref=True)          # darknord fehlt, Vertreter ist da → kein Befund
+        plugin(lazy, "foo.nvim", B, als_ref=True, packed=True)
+        for m in ("lua-language-server", "gopls"):
+            (self.data / "mason/packages" / m).mkdir(parents=True)
+        for s in ("de", "en"):
+            (self.data / "site/spell").mkdir(parents=True, exist_ok=True)
+            (self.data / f"site/spell/{s}.utf-8.spl").write_bytes(b"VIMspell")
+        s = self.stand()
+        self.assertTrue(s["ok"], s["befunde"])
+        self.assertEqual(s["plugins"]["ok"], 3)
+        self.assertEqual(s["hinweise"], [])
+        self.assertEqual(s["mason"]["soll"], ["lua-language-server", "gopls"])   # auskommentiertes stylua nicht
+
+    def test_fehlend_und_abweichend_sind_befunde(self):
+        lazy = self.data / "lazy"
+        plugin(lazy, "lazy.nvim", B)                        # anderer Commit
+        plugin(lazy, "darknord.nvim", B)
+        s = self.stand()
+        self.assertFalse(s["ok"])
+        text = "\n".join(s["befunde"])
+        self.assertIn("1 Plugins fehlen: foo.nvim", text)
+        self.assertIn(f"lazy.nvim {B[:7]} statt {A[:7]}", text)
+        self.assertNotIn("nord.nvim,", text)
+
+    def test_nichts_installiert(self):
+        s = self.stand()
+        self.assertEqual(s["befunde"], ["Plugins noch nicht installiert → nvimpflege restore"])
+        self.assertFalse(any("Mason" in h for h in s["hinweise"]))     # Mason erst nach den Plugins anmahnen
+        self.assertTrue(any("de.utf-8.spl, en.utf-8.spl" in h for h in s["hinweise"]))
+
+    def test_ohne_lock(self):
+        (self.config / "lazy-lock.json").unlink()
+        s = self.stand()
+        self.assertFalse(s["ok"])
+        self.assertIn("keine lazy-lock.json", s["befunde"][0])
+
+    def test_lock_im_repo_geaendert(self):
+        # Config als stow-Link ins Repo: Änderung am Lock (Lazy update) ist ein Hinweis, kein Befund
+        cfg = self.repo / "nvim/.config/nvim"
+        cfg.parent.mkdir(parents=True)
+        os.rename(self.config, cfg)
+        self.config.symlink_to(cfg)
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git[:3] + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-qm", "x"], check=True)
+        self.assertFalse(self.stand()["lock_geaendert"])
+        self.lock({"lazy.nvim": B})
+        plugin(self.data / "lazy", "lazy.nvim", B)
+        s = self.stand()
+        self.assertTrue(s["ok"])
+        self.assertTrue(s["lock_geaendert"])
+        self.assertTrue(any("nicht committet" in h for h in s["hinweise"]))
+
+
+class AntwortAttrappe(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+class RestoreTest(unittest.TestCase):
+    def setUp(self):
+        t = Path(tempfile.mkdtemp())
+        self.config, self.data = t / "config/nvim", t / "data/nvim"
+        self.config.mkdir(parents=True)
+        (self.config / "lazy-lock.json").write_text(json.dumps({"lazy.nvim": {"commit": A}}))
+        (self.config / "ftplugin").mkdir()
+        (self.config / "ftplugin/markdown.lua").write_text('vim.opt_local.spelllang = "de"\n')
+        p = mock.patch.dict(os.environ, {"NVIMPFLEGE_CONFIG": str(self.config), "NVIMPFLEGE_DATA": str(self.data)})
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(nvimpflege, "spell_orte", lambda c, d: [d / "site/spell"])
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(nvimpflege.shutil, "which", lambda n: "/usr/bin/" + n)
+        p.start()
+        self.addCleanup(p.stop)
+        self.aufrufe = []
+
+    def run_fake(self, cmd, **kw):
+        self.aufrufe.append((cmd, kw["env"]))
+        if "+Lazy! restore" in cmd:
+            plugin(self.data / "lazy", "lazy.nvim", A)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def test_restore_holt_plugins_und_spell(self):
+        url = []
+
+        def oeffne(u, timeout):
+            url.append(u)
+            return AntwortAttrappe(b"VIMspell\x32rest")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = nvimpflege.restore(False, True, self.run_fake, oeffne)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(url, ["https://ftp.nluug.nl/pub/vim/runtime/spell/de.utf-8.spl"])
+        self.assertTrue((self.data / "site/spell/de.utf-8.spl").read_bytes().startswith(b"VIMspell"))
+        cmd, env = self.aufrufe[0]
+        self.assertIn("let g:loaded_spellfile_plugin = 1", cmd)      # headless darf nie auf „Download? [y/N]“ warten
+        self.assertEqual(env["NVIM_PROBE"], "1")                     # Mason/Treesitter nicht nebenbei
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_kaputte_spell_antwort_wird_nicht_abgelegt(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = nvimpflege.restore(False, True, self.run_fake, lambda u, timeout: AntwortAttrappe(b"<html>"))
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.data / "site/spell/de.utf-8.spl").exists())
+        spell = self.data / "site/spell"
+        self.assertEqual(list(spell.iterdir()) if spell.exists() else [], [])   # keine Reste
+
+    def test_probe_aendert_nichts(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = nvimpflege.restore(True, False, self.run_fake, None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.aufrufe, [])
+        self.assertIn("[probe] Plugins auf den Stand", out.getvalue())
+        self.assertIn("de", out.getvalue())
+
+
+class CliTest(unittest.TestCase):
+    def test_aufrufe(self):
+        for argv, rc in ((["--help"], 0), (["--falsch"], 2), (["restore", "--json"], 2), (["weg"], 2),
+                         (["--probe"], 2)):
+            with self.subTest(argv=argv), redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(nvimpflege.main(argv), rc)
+
+
+if __name__ == "__main__":
+    unittest.main()
