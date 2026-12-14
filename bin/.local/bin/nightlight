@@ -11,6 +11,8 @@
 Automatisch: ab 30 min vor Sonnenuntergang über 90 min wärmer, morgens ab 60 min vor
 Sonnenaufgang zurück. Sonnenzeiten und Standort wie bei `wallthemes` ([auto] in
 ~/.config/matugen/wallthemes.toml), Einstellungen in [nightlight] derselben Datei.
+
+Exit-Code: 0 = in Ordnung, 2 = Aufruf falsch; sonst der von hyprctl hyprsunset.
 """
 import sys
 sys.dont_write_bytecode = True   # wallthemes wird als Modul geladen – kein __pycache__ in ~/.local/bin
@@ -37,6 +39,14 @@ def load_wallthemes():
     return mod
 
 
+BEFEHLE = ("on", "off", "toggle", "auto", "disable", "temp", "state", "apply")
+# vor dem teuren Teil (gi/wallthemes), nur als Programm – nicht, wenn ein Test das Modul lädt
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip())
+    sys.exit(0)
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] not in BEFEHLE:
+    print(f"nightlight: unbekannter Befehl: {sys.argv[1]} (nightlight --help)", file=sys.stderr)
+    sys.exit(2)
 wt = load_wallthemes()
 
 
@@ -143,7 +153,7 @@ def main(argv: list[str]) -> int:
     elif cmd == "state":
         return state()
     elif cmd != "apply":
-        print(__doc__.strip(), file=sys.stderr)
+        print(f"nightlight: falsche Argumente für {cmd} (nightlight --help)", file=sys.stderr)
         return 2
     return apply_temp(wanted(datetime.now().astimezone())[0])
 

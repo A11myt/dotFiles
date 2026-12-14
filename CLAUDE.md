@@ -10,6 +10,11 @@ Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/
 - Formate ohne `~`-Auflösung (qt5ct/qt6ct, Timeshift) nutzen `@HOME@`; `install.sh` ersetzt es (`home-templates/` wird
   nur angelegt, wenn die Datei fehlt – fontgen und qt5ct schreiben danach hinein).
 - Hyprland-Lua nutzt die globale `hl`-API (siehe `.luacheckrc`).
+- Eigene Befehle in `bin/.local/bin`: Die `--help` ist die einzige Quelle für Doku, zsh-Vervollständigung und
+  Launcher. Aufrufzeilen in der Form `  befehl unterbefehl [--option]  Beschreibung`, eine Zeile `Exit-Code: 0 = …`,
+  `-h`/`--help` ohne Nebenwirkungen, unbekannte Optionen → Exit 2 (`tests/test_werkzeuge_cli.py`).
+  `docs/WERKZEUGE.md` ist erzeugt: nach Änderungen an einer Hilfe `bin/.local/bin/werkzeuge handbuch`.
+  `tests/doku_abgleich.py` prüft Aufrufe in Doku/Units/Skripten gegen die Hilfen.
 
 ## Verify
 
@@ -28,6 +33,9 @@ Echtes GNU stow fehlt ebenfalls; ohne Build nachrüsten: Quelltext von ftp.gnu.o
 `lib/Stow.pm.in`, `lib/Stow/Util.pm.in` `@PERL@`→`/usr/bin/perl`, `@VERSION@`→Version, `@USE_LIB_PMDIR@`→`use lib "<ziel>/lib";`
 ersetzen und als `<ziel>/bin/stow`, `<ziel>/lib/…` ablegen; dann `STOW=<ziel>/bin/stow` oder auf den PATH (sonst werden
 `tests/test_install_stow.py` und der stow-Teil von `check.sh` übersprungen).
+zsh fehlt ebenfalls (sonst wird der zsh-Teil von `tests/test_werkzeuge.py` übersprungen):
+`mkdir -p /tmp/zshdl/deb && cd /tmp/zshdl/deb && apt-get download zsh zsh-common && for f in *.deb; do dpkg -x $f /tmp/zshdl/root; done`,
+dann `ZSH_BIN=/tmp/zshdl/root/usr/bin/zsh ZSH_MODULE_PATH=/tmp/zshdl/root/usr/lib/x86_64-linux-gnu/zsh/5.9` setzen.
 Einzelne Tests: `python3 -m unittest discover -s tests -v`. Die Tests laufen fest in `Europe/Berlin` (Sommerzeit-Fälle).
 
 Nicht automatisch prüfbar (braucht das echte System): Aussehen und echtes Verhalten der Quickshell-Oberfläche (Lint und

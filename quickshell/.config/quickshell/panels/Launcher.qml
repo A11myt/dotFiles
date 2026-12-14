@@ -11,6 +11,8 @@ import qs.services
 // Apps: unscharfe Suche, häufig genutzte zuerst. Außerdem im selben Suchfeld:
 //   12*3+4 → Rechner (Enter kopiert)     :herz → Emoji (Enter kopiert)
 //   >htop  → Befehl im Terminal           g suchbegriff → Websuche
+//   >      → eigene Befehle aus ~/.local/bin mit ihren Aufrufen (werkzeuge --json): Enter übernimmt einen Aufruf
+//            (bis zum ersten Platzhalter) ins Suchfeld, Enter auf der ersten Zeile führt ihn im Terminal aus
 //   Schnellaktionen: sperren, neustart, ausschalten, abmelden, wallpaper, einstellungen, übersicht
 // Reiter „Online“: Wallpaper von wallhaven.cc suchen, Klick lädt und färbt ein.
 // ↑/↓ bzw. Pfeiltasten wählen, Enter startet, Esc schließt, Tab wechselt Apps → Wallpaper → Online.
@@ -82,10 +84,52 @@ PanelWindow {
         preload: false
     }
     // außerhalb der results-Bindung laden, sonst Bindungsschleife
-    onQueryChanged: { if (query.trim().startsWith(":")) loadEmojis(); if (mode === "online") onlineDebounce.restart() }
+    onQueryChanged: {
+        if (query.trim().startsWith(":")) loadEmojis()
+        if (query.trim().startsWith(">") && !befehle.length && !werkzeugeProc.running) werkzeugeProc.running = true
+        if (mode === "online") onlineDebounce.restart()
+    }
     function loadEmojis() {
         if (emojis.length) return
         emojis = emojiFile.text().split("\n").filter(Boolean).map(l => { const [e, n, k] = l.split("\t"); return { e, n, k: (n + " " + (k ?? "")).toLowerCase() } })
+    }
+
+    // ── Eigene Befehle (werkzeuge --json: Aufrufzeilen aus den --help-Texten, einmal laden, wenn „>“ getippt wird) ──
+    property var befehle: []
+    Process {
+        id: werkzeugeProc
+        command: [Quickshell.env("HOME") + "/.local/bin/werkzeuge", "--json"]
+        stdout: StdioCollector {
+            onStreamFinished: { try { win.befehle = JSON.parse(text).befehle ?? [] } catch (e) { win.befehle = [] } }
+        }
+    }
+    function runCmd(cmd) { Quickshell.execDetached(["alacritty", "--hold", "-e", "bash", "-c", cmd]) }
+    // Aufrufe, die zum Getippten passen; ohne Eingabe alle Befehle mit Kurzbeschreibung
+    function befehlVorschlaege(cmd) {
+        const q = cmd.toLowerCase(), teile = q.split(/\s+/).filter(Boolean)
+        const rows = []
+        for (const b of befehle) {
+            if (!teile.length) {
+                rows.push({ key: "wz:" + b.name, glyph: "󰘳", title: b.name, sub: b.kurz ?? "", fill: b.name + " " })
+                continue
+            }
+            if (!b.name.startsWith(teile[0])) continue
+            for (const a of b.aufrufe ?? []) {
+                const woerter = a.syntax.toLowerCase().split(/\s+/).map(w => w.replace(/^[\[<]/, ""))
+                if (!teile.every(t => woerter.some(w => w.startsWith(t)))) continue
+                const fest = a.syntax.replace(/\s*\[[^\]]*\]/g, "")          // optionale Teile weglassen
+                let platz = fest.search(/\s(?:<|[A-Z]{2,}\b|\S*\||\S*…)/)      // erster Platzhalter …
+                for (const [o, werte] of Object.entries(a.optionen ?? {})) {   // … oder Wert nach einer Option (--nur a,b)
+                    const i = fest.indexOf(o + " ")
+                    if (werte.length && i >= 0 && (platz < 0 || i + o.length < platz)) platz = i + o.length
+                }
+                rows.push({ key: "wz:" + a.syntax, glyph: platz < 0 ? "󰆍" : "󰏫", title: a.syntax,
+                            sub: (a.text ?? "").split(/;\s/)[0], fill: platz < 0 ? fest : fest.slice(0, platz) + " " })
+            }
+        }
+        // Enter übernimmt den Aufruf ins Suchfeld (bis zum ersten Platzhalter); ausgeführt wird erst die fertige Zeile
+        return rows.slice(0, 40).map(r => ({ key: r.key, glyph: r.glyph, title: r.title, sub: r.sub, keep: true,
+            run: () => { search.text = ">" + r.fill } }))
     }
 
     // Emoji-Daten sind englisch → gängige deutsche Suchbegriffe übersetzen
@@ -148,7 +192,8 @@ PanelWindow {
         }
         if (raw.startsWith(">")) {                             // Befehl
             const cmd = raw.slice(1).trim()
-            return cmd ? [{ key: "cmd", glyph: "󰆍", title: cmd, sub: "Im Terminal ausführen", run: () => Quickshell.execDetached(["alacritty", "--hold", "-e", "bash", "-c", cmd]) }] : []
+            const eigen = befehlVorschlaege(cmd).filter(r => r.title !== cmd)
+            return (cmd ? [{ key: "cmd", glyph: "󰆍", title: cmd, sub: "Im Terminal ausführen", run: () => win.runCmd(cmd) }] : []).concat(eigen)
         }
         if (q.startsWith("g ") && q.length > 2) {              // Websuche
             const s = raw.slice(2).trim()

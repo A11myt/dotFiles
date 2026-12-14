@@ -7,6 +7,8 @@ fi
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="powerlevel10k/powerlevel10k"
 plugins=(git zsh-autosuggestions zsh-syntax-highlighting)
+# eigene Vervollständigungen (vor oh-my-zsh, das compinit aufruft): _werkzeuge für die Befehle aus bin/
+fpath=(~/.config/zsh/completions $fpath)
 source $ZSH/oh-my-zsh.sh
 
 # ── Prompt ───────────────────────────────────────────────────────────────────

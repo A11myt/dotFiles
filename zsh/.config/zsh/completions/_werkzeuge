@@ -1,0 +1,19 @@
+#compdef abnahme akku backup dotdoctor dotdrift dotupdate dropdown fernmeldung fontgen godot-nvim hwprofil hypr-session hyprlog-mirror lock logrun nightlight qs-check session ssh-askpass-keyring.sh sysupdate unit-failed wallthemes werkzeuge zugaenge
+# Vervollständigung für die eigenen Befehle in ~/.local/bin. Unterbefehle, Optionen und Werte kommen aus deren
+# --help (über `werkzeuge woerter`) – neue Optionen brauchen hier also keine Pflege. Die Liste in #compdef prüft
+# tests/test_werkzeuge.py gegen bin/.local/bin.
+local werkzeuge=${commands[werkzeuge]:-$HOME/.local/bin/werkzeuge}
+local -a zeilen vorschlaege
+local zeile dateien=0
+zeilen=("${(@f)$("$werkzeuge" woerter -- "$service" "${(@)words[2,CURRENT-1]}" 2>/dev/null)}")
+for zeile in "${zeilen[@]}"; do
+  case $zeile in
+    @dateien) dateien=1 ;;
+    @nichts|'') ;;
+    *) vorschlaege+=("$zeile") ;;
+  esac
+done
+local ret=1
+(( ${#vorschlaege} )) && _describe -t werte "$service" vorschlaege && ret=0
+(( dateien )) && _files && ret=0
+return ret

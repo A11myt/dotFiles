@@ -1,7 +1,15 @@
 #!/bin/sh
-# logrun <name> <befehl …> – Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen.
+# logrun – Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen
+#
+#   logrun <name> <befehl …>
+#
 # Ist das Log größer als 1 MB, wird es vorher zu <name>.log.1 (eine alte Kopie bleibt, mehr nicht).
 # Jeder Start beginnt mit einer Zeile „── <datum> logrun: <befehl> ──“.
+#
+# Exit-Code: der des Befehls (exec); 2 = Aufruf falsch.
+case ${1:-} in
+    -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+esac
 [ $# -ge 2 ] || { echo "logrun <name> <befehl …>" >&2; exit 2; }
 name=$1; shift
 dir="$HOME/.logs"; log="$dir/$name.log"

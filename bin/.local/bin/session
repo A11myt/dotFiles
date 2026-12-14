@@ -13,6 +13,8 @@ Firefox würde sonst z. B. die URL wieder öffnen, mit der es gestartet wurde) u
 ihre Fenster/Tabs selbst wieder her; session schiebt sie danach auf ihre Arbeitsflächen.
 
 Ignorieren: Fensterklassen zeilenweise in ~/.config/session/ignore
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler beim Speichern/Wiederherstellen, 2 = Aufruf falsch.
 """
 import json
 import os
@@ -22,7 +24,16 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import gi
+BEFEHLE = ("save", "restore", "show", "clear")
+# vor dem teuren Teil (gi/wallthemes), nur als Programm – nicht, wenn ein Test das Modul lädt
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip())
+    sys.exit(0)
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] not in BEFEHLE:
+    print(f"session: unbekannter Befehl: {sys.argv[1]} (session --help)", file=sys.stderr)
+    sys.exit(2)
+
+import gi  # noqa: E402
 
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402

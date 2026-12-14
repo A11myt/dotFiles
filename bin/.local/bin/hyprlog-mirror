@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # hyprlog-mirror – Hyprland-Protokoll laufend nach ~/.logs/hyprland/ spiegeln.
+#
+#   hyprlog-mirror   läuft dauerhaft (hyprlog-mirror.service)
+#
 # Hyprland schreibt nach /run/user/…/hypr/<instanz>/hyprland.log – das ist nach einem Neustart weg.
 # Hier landet jede Hyprland-Sitzung in einer eigenen Datei (die letzten 5 bleiben), current.log zeigt auf die laufende.
 # Läuft als systemd-Benutzerdienst (hyprlog-mirror.service) – unabhängig von Hyprland, übersteht also dessen Absturz.
+#
+# Exit-Code: läuft dauerhaft; 2 = Aufruf falsch.
 set -u
+case ${1:-} in
+    -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+    "") ;;
+    *) echo "hyprlog-mirror: unbekannte Option: $1 (hyprlog-mirror --help)" >&2; exit 2 ;;
+esac
 src="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr"
 dst="$HOME/.logs/hyprland"
 mkdir -p "$dst"

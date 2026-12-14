@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
-# Drop-down-Terminal (SUPER+`): blendet das Scratchpad-Terminal ein/aus.
+# dropdown – Drop-down-Terminal (SUPER+`) ein-/ausblenden
+#
+#   dropdown      Scratchpad-Terminal ein- bzw. ausblenden
+#
 # Beim ersten Aufruf wird es gestartet; darin läuft die tmux-Sitzung "dropdown",
 # die auch ein versehentlich geschlossenes Fenster überlebt.
+#
+# Exit-Code: 0 = umgeschaltet, 2 = Aufruf falsch; sonst der von hyprctl.
+case ${1:-} in
+    -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+    "") ;;
+    *) echo "dropdown: unbekannte Option: $1 (dropdown --help)" >&2; exit 2 ;;
+esac
 if ! hyprctl clients -j | jq -e 'any(.[]; .class == "dropdown")' >/dev/null; then
     # Regel in rules.lua legt das Fenster schwebend oben auf special:dropdown (unsichtbar)
     hyprctl dispatch 'hl.dsp.exec_cmd("alacritty --class dropdown -e tmux new-session -A -s dropdown")' >/dev/null

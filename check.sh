@@ -72,6 +72,10 @@ if python3 -c 'import dateutil' 2>/dev/null; then
     else echo "$out"; bad "Unit-Tests"; fi
 else skip "Unit-Tests: python-dateutil fehlt"; fi
 
+# ── Handbuch: docs/WERKZEUGE.md entsteht aus den --help-Texten von bin/ (werkzeuge handbuch) ──
+if out=$(bin/.local/bin/werkzeuge handbuch --pruefen 2>&1); then ok "docs/WERKZEUGE.md passt zu den --help-Texten"
+else echo "$out"; bad "docs/WERKZEUGE.md veraltet – neu: bin/.local/bin/werkzeuge handbuch"; fi
+
 # ── Quickshell-QML (qmllint mit den echten Quickshell-Typen) ─────
 out=$(python3 tests/qs_lint.py 2>&1); rc=$?
 case $rc in

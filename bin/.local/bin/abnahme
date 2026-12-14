@@ -8,18 +8,23 @@ eine Frage an den Menschen. `abnahme lauf` geht sie der Reihe nach durch und mer
 
   abnahme                 Übersicht: was ist offen, fehlgeschlagen, veraltet (Exit 1 bei ✗)
   abnahme liste [--json]  dasselbe (mit --json für dotdoctor und das Dashboard)
-  abnahme lauf [auswahl…] offene, fehlgeschlagene und veraltete Prüfungen durchgehen; auswahl = id oder Bereich
+  abnahme lauf [auswahl…]  offene, fehlgeschlagene und veraltete Prüfungen durchgehen; auswahl = id oder Bereich
        --alle             auch schon bestandene Prüfungen
        --ja               nicht nachfragen: nur Prüfungen ohne Frage, ohne sudo und ohne Änderung am System
   abnahme zeige <id>      Prüfung mit Befehl, Kriterien und letztem Ergebnis (inkl. Ausgabe)
-  abnahme kurz            eine Zeile, falls Prüfungen fehlgeschlagen oder wieder offen sind (für dotupdate), sonst nichts
+  abnahme kurz            eine Zeile, falls Prüfungen fehlgeschlagen oder wieder offen sind (zeigt dotupdate nach dem
+                          Update), sonst nichts
   abnahme setze <id> ok|fehler|offen [notiz]   Ergebnis von Hand setzen (z. B. nach einer Prüfung ohne Befehl)
   abnahme bericht [--ausgabe]   Markdown-Bericht zum Einfügen in PR/Dashboard (mit TODO-ERLEDIGT-Zeilen);
                           --ausgabe hängt die letzten Ausgabezeilen fehlgeschlagener Prüfungen an (vorher lesen:
                           das Repo ist öffentlich)
 
+Exit-Code: 0 = in Ordnung, 1 = Prüfung fehlgeschlagen (liste/lauf) bzw. Fehler, 2 = Aufruf falsch.
+
 Stand: ~/.local/state/abnahme/stand.json. Prüfungen mit `aendert = true` (verändern das System, z. B. ein Update)
 laufen nur nach ausdrücklicher Bestätigung, nie mit --ja. Befehle laufen in bash im Repo-Ordner.
+abnahme-auto.timer lässt die unbedenklichen Prüfungen (--ja) wöchentlich neu laufen; neue Fehlschläge meldet die
+dotdoctor-Wache. Anleitung: docs/ABNAHME.md
 """
 import hashlib
 import json
@@ -393,13 +398,23 @@ def zeige(p: dict, eintrag: dict | None, echo=print) -> None:
 
 # ── Hauptprogramm ──────────────────────────────────────────────────
 
+OPTIONEN = {"liste": {"--json"}, "lauf": {"--alle", "--ja"}, "bericht": {"--ausgabe"}}
+
+
 def main(argv: list[str]) -> int:
-    flags = {a for a in argv if a.startswith("--")}
-    args = [a for a in argv if not a.startswith("--")]
-    cmd = args.pop(0) if args else "liste"
-    if cmd in ("-h", "hilfe"):
-        print(__doc__)
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
         return 0
+    flags = {a for a in argv if a.startswith("-")}
+    args = [a for a in argv if not a.startswith("-")]
+    cmd = args.pop(0) if args else "liste"
+    if cmd == "hilfe":
+        print(__doc__.strip())
+        return 0
+    falsch = sorted(flags - OPTIONEN.get(cmd, set()))
+    if falsch:
+        print(f"abnahme: unbekannte Option für „{cmd}“: {falsch[0]} (abnahme --help)", file=sys.stderr)
+        return 2
     katalog = lade_katalog()
     stand = lade_stand()
     if cmd == "liste":
@@ -440,7 +455,8 @@ def main(argv: list[str]) -> int:
         speichere_stand(stand)
         print(f"{p['id']}: {TEXT['offen' if wert == 'offen' else wert]}")
         return 0
-    raise SystemExit(f"unbekannter Befehl: {cmd} (abnahme hilfe)")
+    print(f"abnahme: unbekannter Befehl: {cmd} (abnahme --help)", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

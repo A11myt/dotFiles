@@ -18,6 +18,8 @@ Konfiguration: ~/.config/fontgen/config.toml
 
 Platzhalter in Templates, INI-Werten und Hooks: {{fonts.ui}}, {{fonts.mono}}, {{fonts.accent}},
 {{fonts.ui_size}}, {{fonts.mono_size}}, {{fonts.ui_px}}, {{fonts.mono_px}}
+
+Exit-Code: 0 = in Ordnung, 1 = Fehler (Profil/Schrift fehlt, Datei nicht schreibbar), 2 = Aufruf falsch.
 """
 import json
 import os
@@ -250,6 +252,9 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
+    if argv and argv[0] not in ("use", "list", "state", "size", "define"):
+        print(f"fontgen: unbekannter Befehl: {argv[0]} (fontgen --help)", file=sys.stderr)
+        return 2
     cfg = tomllib.loads(CONFIG.read_text())
     if not argv:
         return apply(cfg)
@@ -263,8 +268,8 @@ def main(argv: list[str]) -> int:
         return size(argv[1], argv[2])
     if argv[0] == "define" and len(argv) == 7:
         return define(*argv[1:])
-    print(__doc__.strip(), file=sys.stderr)
-    return 1
+    print(f"fontgen: falsche Argumente für {argv[0]} (fontgen --help)", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

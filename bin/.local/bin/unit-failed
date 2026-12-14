@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Meldet einen fehlgeschlagenen systemd-User-Dienst per Benachrichtigung (mit den letzten Log-Zeilen).
+# unit-failed – meldet einen fehlgeschlagenen systemd-User-Dienst per Benachrichtigung (mit den letzten Log-Zeilen).
 # Wird über OnFailure=notify-failure@%n.service von allen eigenen Diensten aufgerufen:
 #   unit-failed <unit>      z. B. unit-failed backup.service
+#
+# Exit-Code: 0 (Benachrichtigung und Fernmeldung sind best effort); 1 = keine Unit angegeben.
 set -uo pipefail
+case ${1:-} in
+    -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+esac
 LOG_TOOL=unit-failed source "$HOME/.config/scripts/log.sh"
 
 unit="${1:?unit-failed <unit>}"
