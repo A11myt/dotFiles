@@ -19,6 +19,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parent))   # python3 -I legt den Skript-Ordner nicht in sys.path
+import quelle  # noqa: E402  (Stand für `quellen`/dotdoctor)
 
 CACHE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "qs-mail.json"
 CACHE_S = 180
@@ -84,6 +86,7 @@ def main() -> int:
     out = {"key": key, "time": int(time.time()), "accounts": res, "unread": sum(a["unread"] for a in res)}
     CACHE.write_text(json.dumps(out))
     CACHE.chmod(0o600)
+    quelle.setze("mail", *quelle.aus_fehlern([(a.get("name", "?"), a.get("error")) for a in res]))
     print(json.dumps(out))
     return 0
 

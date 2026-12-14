@@ -26,6 +26,7 @@ vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet
 | [`logrun`](#logrun) | Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen |
 | [`nightlight`](#nightlight) | Blaulichtfilter (hyprsunset) nach Sonnenstand. |
 | [`qs-check`](#qs-check) | Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geht. |
+| [`quellen`](#quellen) | Stand der Datenquellen der Oberfläche: Warum ist ein Widget leer, seit wann zeigt es alte Daten? |
 | [`session`](#session) | offene Programme merken und nach dem Login wiederherstellen (Hyprland). |
 | [`ssh-askpass-keyring.sh`](#ssh-askpass-keyringsh) | $SSH_ASKPASS für ssh-add: Passphrase aus dem GNOME-Keyring, Fallback Zenity-Prompt. |
 | [`sysupdate`](#sysupdate) | Arch-Systemupdate mit Vorabprüfung und Nachher-Bericht. |
@@ -394,6 +395,30 @@ qs-check – Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geh
 
 Exit-Code: 0 = keine Fehler, 1 = Fehler gefunden, 2 = nicht prüfbar (qmllint fehlt) oder Aufruf falsch.
 Details zu den Prüfungen: tests/qs_lint.py und tests/qs_sim.py im Repo.
+```
+
+## quellen
+
+```text
+quellen – Stand der Datenquellen der Oberfläche: Warum ist ein Widget leer, seit wann zeigt es alte Daten?
+
+Wetter, Vorhersage, Nachrichten, Mail, Twitch, Kalender und die Wallhaven-Suche holen ihre Daten aus dem Netz.
+Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (scripts/quelle.py) nach
+~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf) –
+außer `pruefe`, das das Skript der Quelle startet.
+
+  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), offline, ruht
+  quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
+  quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
+  quellen pruefe <quelle>  Quelle jetzt abrufen (ohne Cache, wie das Widget mit ~/.config/quickshell/config.json),
+                           Dauer messen und die Ursache einer Störung samt Abhilfe nennen (kein Netz, DNS,
+                           Zeitüberschreitung, Passwort fehlt im Schlüsselbund, Anmeldung abgelehnt …)
+
+Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
+länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt. Scheiterte der
+letzte Abruf ohne Netz (keine Default-Route), heißt sie „offline“ – ebenfalls keine Störung.
+
+Exit-Code: 0 = alle Quellen in Ordnung oder ruhend, 1 = mindestens eine gestört oder teilweise gestört, 2 = Aufruf falsch.
 ```
 
 ## session

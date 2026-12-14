@@ -22,6 +22,8 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parent))   # python3 -I legt den Skript-Ordner nicht in sys.path
+import quelle  # noqa: E402  (Stand für `quellen`/dotdoctor)
 
 CACHE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "qs-twitch.json"
 TOKEN = Path.home() / ".cache/quickshell/twitch-token.json"
@@ -121,6 +123,11 @@ def main() -> int:
     out["channels"].sort(key=lambda c: (not c["live"], -c["viewers"], c["login"]))
     if "error" not in out:
         CACHE.write_text(json.dumps(out))
+    if "error" in out:
+        quelle.setze("twitch", "fehler", f"{out['source'] or 'Abruf'}: {out['error']}")
+    else:   # decapi: Kanäle, deren Abfrage scheiterte, heißen „unknown“
+        quelle.setze("twitch", *quelle.aus_fehlern([(c["login"], "nicht abfragbar" if c.get("unknown") else None)
+                                                    for c in out["channels"]]))
     print(json.dumps(out))
     return 0
 

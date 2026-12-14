@@ -6,10 +6,12 @@ LAT="49.66"
 LON="9.00"
 
 CACHE="/tmp/qs-weather.json"
+# Stand für `quellen`/dotdoctor (scripts/quelle.py); $1 = Stand, Rest = Meldung
+stand() { python3 -I "$(dirname "$0")/quelle.py" setze wetter "$@" 2>/dev/null || true; }
 URL="https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current_weather=true"
 
-# Cache jünger als 9 min → kein Netzabruf (Intervall im Widget: 10 min)
-if [[ -f "$CACHE" && -n "$(find "$CACHE" -mmin -9 2>/dev/null)" ]]; then
+# Cache jünger als 9 min → kein Netzabruf (Intervall im Widget: 10 min); --refresh (quellen pruefe) ruft immer ab
+if [[ ${1:-} != --refresh && -f "$CACHE" && -n "$(find "$CACHE" -mmin -9 2>/dev/null)" ]]; then
   cat "$CACHE"
   exit 0
 fi
@@ -19,6 +21,8 @@ RC=$?
 
 if [[ $RC -ne 0 || -z "$JSON" ]]; then
   log_error "curl failed (exit $RC) — using cache or placeholder"
+  if [[ -f "$CACHE" ]]; then stand fehler "Open-Meteo nicht erreichbar (curl $RC)" --aus-cache
+  else stand fehler "Open-Meteo nicht erreichbar (curl $RC)"; fi
   [[ -f "$CACHE" ]] && cat "$CACHE" || echo '{"text":"?","tooltip":"weather unavailable"}'
   exit 0
 fi
@@ -29,6 +33,7 @@ is_day="$(echo "$JSON" | jq -r '.current_weather.is_day // 1')"
 
 if [[ -z "$temp" || -z "$code" ]]; then
   log_error "jq parse failed — temp='$temp' code='$code'"
+  stand fehler "Antwort von Open-Meteo unverständlich"
   [[ -f "$CACHE" ]] && cat "$CACHE" || echo '{"text":"?","tooltip":"parse error"}'
   exit 0
 fi
@@ -65,4 +70,5 @@ OUT="$(jq -nc \
   '{text:$text, tooltip:$tooltip}')"
 
 echo "$OUT" > "$CACHE"
+stand ok
 cat "$CACHE"

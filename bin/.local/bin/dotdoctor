@@ -1494,6 +1494,50 @@ def check_zugaenge(nur_wache: bool = False) -> None:
         report(state, msg, detail)
 
 
+# ── Datenquellen der Oberfläche (quellen, quickshell/scripts/quelle.py) ───────
+QUELLEN = Path(__file__).resolve().parent / "quellen"
+QUELLE_GNADE_S = 3600     # einzelne Aussetzer (WLAN kurz weg, Server hakt) nicht melden – erst nach 1 h ohne Erfolg
+
+
+def quellen_findings(liste: list[dict], jetzt: float) -> list[tuple[str, str, str]]:
+    """Bewertete Quellen aus `quellen` → Befunde. Gestört erst ab QUELLE_GNADE_S ohne Erfolg (⚠, nie ✗: das Netz
+    liegt nicht in der Hand der Dotfiles); teilweise gestörte, offline und ruhende Quellen nur in der Zusammenfassung."""
+    out = []
+    for q in liste:
+        if q["bewertung"] != "fehler":
+            continue
+        erfolg = q.get("letzter_erfolg")
+        if erfolg and jetzt - erfolg < QUELLE_GNADE_S:
+            continue
+        detail = f"{q['ort']} · {q['meldung'] or 'ohne Meldung'}\nEinzelheiten: quellen zeige {q['quelle']}"
+        out.append(("warn", f"{q['titel']}: {q['text'].split(' · ')[0]}" + (" (zeigt alte Daten)" if q["aus_cache"] else ""),
+                    detail))
+    if not out:
+        n = {b: sum(1 for q in liste if q["bewertung"] == b) for b in ("ok", "teilweise", "fehler", "offline", "ruht")}
+        teile = [f"{n['ok']} ok"] + [f"{n[b]} {t}" for b, t in (("teilweise", "teilweise gestört"),
+                                                                    ("fehler", "kurz gestört"), ("offline", "offline"),
+                                                                    ("ruht", "ruhen")) if n[b]]
+        out.append(("ok", "Datenquellen: " + ", ".join(teile), ""))
+    return out
+
+
+def check_quellen() -> None:
+    section("Datenquellen")
+    try:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("quellen", str(QUELLEN))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("quellen", loader))
+        loader.exec_module(mod)
+        jetzt = time.time()
+        liste = mod.alle(jetzt)
+    except (OSError, ImportError, ValueError, KeyError) as e:
+        report("warn", "quellen lief nicht – Stand der Datenquellen unbekannt", str(e))
+        return
+    for state, msg, detail in quellen_findings(liste, jetzt):
+        report(state, msg, detail)
+
+
 # ── Programme (packages/befehle.txt) ──────────────────────────────────────
 def read_befehle(path: Path) -> dict[str, tuple[str, str]]:
     """{befehl: (paket, über)} – Format wie tests/befehle.py (befehl paket [über], # Kommentare)."""
@@ -1903,6 +1947,7 @@ ABSCHNITTE: dict[str, tuple] = {
     "fernmeldung": (lambda o: check_fernmeldung(), "fail"),
     "abnahme":     (lambda o: check_abnahme(), "nie"),
     "zugaenge":    (lambda o: check_zugaenge(), "fail"),
+    "quellen":     (lambda o: check_quellen(), "fail"),
 }
 # Frühere Einzelflags (--sicherheit …) = --nur <abschnitt>
 EINZELFLAGS = ("neuaufbau", "sicherheit", "abnahme", "hardware", "programme")

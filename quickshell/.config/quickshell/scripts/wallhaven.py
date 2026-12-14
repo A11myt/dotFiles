@@ -13,6 +13,8 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parent))   # python3 -I legt den Skript-Ordner nicht in sys.path
+import quelle  # noqa: E402  (Stand für `quellen`/dotdoctor)
 
 API = "https://wallhaven.cc/api/v1/search"
 DEST = Path.home() / "Pictures/wallpapers"
@@ -43,6 +45,7 @@ def search(query: str, page: int) -> int:
         out = {"items": items, "page": d["meta"]["current_page"], "lastPage": d["meta"]["last_page"]}
     except Exception as e:
         out = {"items": [], "error": type(e).__name__}
+    quelle.setze("wallhaven", "fehler" if "error" in out else "ok", f"Suche: {out['error']}" if "error" in out else "")
     print(json.dumps(out))
     return 0
 
