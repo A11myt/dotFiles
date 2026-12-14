@@ -20,6 +20,7 @@ Ausgabe: {"t": "error"|"warning"|"info", "file": "quickshell/…", "line": n, "m
 """
 import importlib
 import json
+import time
 import os
 import re
 import sys
@@ -191,6 +192,18 @@ def write_hwprofil(sysroot: Path, state: Path) -> None:
                    capture_output=True)
 
 
+def write_quellen(state: Path) -> None:
+    """Stand der Datenquellen wie von scripts/quelle.py: Mail gestört (seit 2 h, alte Daten), Wetter in Ordnung."""
+    d = state / "quickshell/quellen"
+    d.mkdir(parents=True, exist_ok=True)
+    jetzt = int(time.time())
+    (d / "mail.json").write_text(json.dumps({"quelle": "mail", "stand": "fehler", "zeit": jetzt - 60,
+                                             "letzter_erfolg": jetzt - 7200, "meldung": "Privat: Anmeldung fehlgeschlagen",
+                                             "aus_cache": True}))
+    (d / "wetter.json").write_text(json.dumps({"quelle": "wetter", "stand": "ok", "zeit": jetzt, "letzter_erfolg": jetzt,
+                                               "meldung": "", "aus_cache": False}))
+
+
 def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
     """Attrappen + qs-Modulbaum nach tmp; Rückgabe (Pfad der shell.qml-Kopie, {Kopie: Original})."""
     types, _ = qs_lint.quickshell_types()
@@ -203,6 +216,7 @@ def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:
            "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"}
     write_theme(home / ".config/quickshell")
     write_hwprofil(tmp / "sys", home / ".local/state")
+    write_quellen(home / ".local/state")
     (home / ".config/hypr").symlink_to(ROOT / "hypr/.config/hypr")   # keybinds.py liest die echte Config
     qs_stubgen.generate(types, tmp / "stubs", OVERRIDES, {
         "SHELLDIR": str(tmp / "tree/qs"), "HOME": str(home), "ENV": json.dumps(env)})
@@ -449,6 +463,9 @@ STATES = {
         if (!Theme.c || Object.keys(Theme.c).length < 10) fail.push("colors.json nicht geladen")
         if (Hardware.backlight !== "intel_backlight" || !Hardware.has("thinkpad")) fail.push("hwprofil-Profil nicht geladen (Hardware)")
         if (Hardware.batteryLabel("BAT1", 2) !== "Wechselakku" || Hardware.batteryLabel("BAT0", 1) !== "Akku") fail.push("Hardware.batteryLabel")
+        if (Quellen.hinweis("mail").indexOf("gestört seit 2 h · zeigt alte Daten · Privat: Anmeldung") < 0
+            || Quellen.hinweis("wetter") !== "" || Quellen.hinweis("twitch") !== "")
+            fail.push("Stand der Datenquellen nicht angekommen (Quellen.hinweis: " + Quellen.hinweis("mail") + ")")
         if (fail.length) throw new Error("Zustand belebt: " + fail.join(", "))"""),
     ],
 }
