@@ -193,15 +193,23 @@ def write_hwprofil(sysroot: Path, state: Path) -> None:
 
 
 def write_quellen(state: Path) -> None:
-    """Stand der Datenquellen wie von scripts/quelle.py: Mail gestört (seit 2 h, alte Daten), Wetter in Ordnung."""
-    d = state / "quickshell/quellen"
-    d.mkdir(parents=True, exist_ok=True)
-    jetzt = int(time.time())
-    (d / "mail.json").write_text(json.dumps({"quelle": "mail", "stand": "fehler", "zeit": jetzt - 60,
-                                             "letzter_erfolg": jetzt - 7200, "meldung": "Privat: Anmeldung fehlgeschlagen",
-                                             "aus_cache": True}))
-    (d / "wetter.json").write_text(json.dumps({"quelle": "wetter", "stand": "ok", "zeit": jetzt, "letzter_erfolg": jetzt,
-                                               "meldung": "", "aus_cache": False}))
+    """Stand der Datenquellen mit dem echten Schreiber (scripts/quelle.py), damit das Format nicht abweicht:
+    Mail gestört (seit 2 h, alte Daten), Wetter in Ordnung."""
+    sys.path.insert(0, str(QS / "scripts"))
+    import quelle
+    alt = {k: os.environ.get(k) for k in ("QS_QUELLEN_DIR", "QS_NETZ")}
+    os.environ.update(QS_QUELLEN_DIR=str(state / "quickshell/quellen"), QS_NETZ="online")
+    try:
+        jetzt = int(time.time())
+        quelle.setze("mail", "ok", jetzt=jetzt - 7200)
+        quelle.setze("mail", "fehler", "Privat: Anmeldung fehlgeschlagen", aus_cache=True, jetzt=jetzt - 60)
+        quelle.setze("wetter", "ok", jetzt=jetzt)
+    finally:
+        for k, v in alt.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def prepare(tmp: Path, src: Path = QS) -> tuple[Path, dict]:

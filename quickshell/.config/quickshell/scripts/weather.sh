@@ -5,7 +5,8 @@ source "$HOME/.config/scripts/log.sh"
 LAT="49.66"
 LON="9.00"
 
-CACHE="/tmp/qs-weather.json"
+# fester Pfad: lock/LockContent.qml liest ihn (QS_WEATHER_CACHE nur für Tests)
+CACHE="${QS_WEATHER_CACHE:-/tmp/qs-weather.json}"
 # Stand für `quellen`/dotdoctor (scripts/quelle.py); $1 = Stand, Rest = Meldung
 stand() { python3 -I "$(dirname "$0")/quelle.py" setze wetter "$@" 2>/dev/null || true; }
 URL="https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current_weather=true"
