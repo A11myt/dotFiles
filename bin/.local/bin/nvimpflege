@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""nvimpflege – Neovim auf dem Stand des Repos halten: Plugins gegen lazy-lock.json, Mason-Werkzeuge, Rechtschreibung.
+
+Liest nur Dateien (kein Netz, startet nvim nicht): Plugin-Ordner in ~/.local/share/nvim/lazy gegen
+~/.config/nvim/lazy-lock.json (stow-Link ins Repo), Mason-Pakete gegen ensure_installed in lua/plugins/mason.lua,
+Rechtschreibdateien gegen spelllang in ftplugin/*.lua. Die Probe der ganzen Config (Startfehler) macht
+tests/nvim_probe.py im Repo.
+
+  nvimpflege                     Stand: Plugins auf dem Lock-Stand? Lock im Repo geändert? Mason, Rechtschreibung
+  nvimpflege --json              dasselbe als JSON (für dotdoctor und das Dashboard)
+  nvimpflege restore             Plugins auf den Stand von lazy-lock.json bringen (Lazy! restore), fehlende
+                                 Rechtschreibdateien von ftp.nluug.nl holen, Mason-Werkzeuge installieren
+  nvimpflege restore --probe     nur zeigen, was restore tun würde
+  nvimpflege restore --ohne-mason  Mason auslassen (lädt sonst bis zu ~2 GB; nvim holt sie auch beim nächsten Start)
+  nvimpflege update              Plugins in einer Kopie aktualisieren (:Lazy update), dort die Neovim-Probe starten
+                                 (tests/nvim_probe.py) und lazy-lock.json erst danach übernehmen; der alte Lock kommt
+                                 nach ~/.local/state/nvimpflege/locks/, danach restore. Committen bleibt Handarbeit.
+  nvimpflege update --probe      nur aktualisieren und prüfen, lazy-lock.json bleibt wie es ist
+  nvimpflege zurueck             zuletzt gesicherten Lock zurückholen und die Plugins darauf zurücksetzen
+  nvimpflege zurueck --probe     nur zeigen, welche Plugins zurückgingen
+
+Befunde: Plugins fehlen, Plugins stehen auf einem anderen Commit als im Lock, Plugins noch gar nicht installiert.
+Hinweise: lazy-lock.json im Repo geändert und nicht committet (`:Lazy update` auf diesem Rechner), Mason-Werkzeuge
+fehlen, Programme fehlen, ohne die Mason sie nicht installieren kann (npm, go, java, dotnet) oder Treesitter keine
+Parser baut (tree-sitter, cc), Rechtschreibdatei fehlt (nvim fragt sonst beim ersten Markdown-Öffnen).
+
+Ein Update, dessen Probe scheitert, wird nicht übernommen (der verworfene Lock liegt zum Nachsehen unter
+~/.local/state/nvimpflege/abgelehnt-<zeit>.json).
+
+Exit-Code: 0 = Plugins auf dem Lock-Stand bzw. Befehl erfolgreich, 1 = Befund bzw. Befehl gescheitert, 2 = Aufruf falsch.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+# Plugins, die sich gegenseitig vertreten (lua/community.lua: darknord privat → nord.nvim): einer reicht
+VERTRETER = {"darknord.nvim", "nord.nvim"}
+SPELL_URL = "https://ftp.nluug.nl/pub/vim/runtime/spell"   # wie nvims spellfile.lua (g:spellfile_URL)
+SPELL_MAGIC = b"VIMspell"
+# Was Mason zum Installieren braucht (Werkzeug → Befehl); ohne Eintrag: fertiges Binary, nur curl/unzip/tar.
+# Pakete dazu stehen in packages/befehle.txt (Abschnitt Neovim).
+MASON_BRAUCHT = {
+    **dict.fromkeys(("astro-language-server", "bash-language-server", "eslint-lsp", "html-lsp", "json-lsp",
+                     "mdx-analyzer", "svelte-language-server", "tailwindcss-language-server",
+                     "typescript-language-server", "prettier", "firefox-debug-adapter", "css-lsp", "yaml-language-server",
+                     "pyright", "vtsls"), "npm"),
+    "gopls": "go", "omnisharp": "dotnet",
+    **dict.fromkeys(("jdtls", "java-debug-adapter", "java-test", "google-java-format"), "java"),
+}
+GRUNDWERKZEUGE = ("git", "curl", "unzip", "tar", "gzip")     # Mason und lazy.nvim allgemein
+# Treesitter (nvim-treesitter, Zweig main) baut Parser mit der tree-sitter-CLI und einem C-Compiler
+TREESITTER_BRAUCHT = ("tree-sitter", "cc")
+RESTORE_TIMEOUT_S = 900
+MASON_TIMEOUT_S = 3600
+
+
+def _xdg(var: str, standard: str) -> Path:
+    return Path(os.environ.get(var) or Path.home() / standard)
+
+
+def config_dir() -> Path:
+    return Path(os.environ["NVIMPFLEGE_CONFIG"]) if os.environ.get("NVIMPFLEGE_CONFIG") \
+        else _xdg("XDG_CONFIG_HOME", ".config") / "nvim"
+
+
+def data_dir() -> Path:
+    return Path(os.environ["NVIMPFLEGE_DATA"]) if os.environ.get("NVIMPFLEGE_DATA") \
+        else _xdg("XDG_DATA_HOME", ".local/share") / "nvim"
+
+
+def repo_dir() -> Path:
+    """Repo neben bin/ (~/.local/bin/nvimpflege ist ein stow-Link)."""
+    return Path(os.environ.get("NVIMPFLEGE_REPO") or Path(__file__).resolve().parents[3])
+
+
+def state_dir() -> Path:
+    return Path(os.environ["NVIMPFLEGE_STATE"]) if os.environ.get("NVIMPFLEGE_STATE") \
+        else _xdg("XDG_STATE_HOME", ".local/state") / "nvimpflege"
+
+
+def lies_lock(pfad: Path) -> dict[str, str]:
+    return {name: (e or {}).get("commit", "") for name, e in json.loads(pfad.read_text(encoding="utf-8")).items()}
+
+
+def kopf(plugin: Path) -> str | None:
+    """Commit, auf dem ein Plugin-Ordner steht – direkt aus .git gelesen (62 Plugins ohne 62 git-Aufrufe)."""
+    git = plugin / ".git"
+    try:
+        if git.is_file():                                   # Worktree/Submodul: "gitdir: …"
+            git = (plugin / git.read_text().split(":", 1)[1].strip()).resolve()
+        head = (git / "HEAD").read_text().strip()
+    except (OSError, IndexError):
+        return None
+    if re.fullmatch(r"[0-9a-f]{40}", head):
+        return head
+    if not head.startswith("ref: "):
+        return None
+    ref = head[5:]
+    try:
+        return (git / ref).read_text().strip()
+    except OSError:
+        pass
+    try:
+        for zeile in (git / "packed-refs").read_text().splitlines():
+            teile = zeile.split()
+            if len(teile) == 2 and teile[1] == ref:
+                return teile[0]
+    except OSError:
+        pass
+    return None
+
+
+def mason_soll(config: Path) -> list[str]:
+    """ensure_installed aus lua/plugins/mason.lua (ohne auskommentierte Zeilen)."""
+    try:
+        text = (config / "lua/plugins/mason.lua").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    text = re.sub(r"--[^\n]*", "", text)
+    m = re.search(r"ensure_installed\s*=\s*\{(.*?)\}", text, re.S)
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
+
+
+def spell_soll(config: Path) -> list[str]:
+    """Sprachen aus spelllang in ftplugin/*.lua und lua/**/*.lua (ohne Doppelte, Reihenfolge wie gefunden)."""
+    sprachen: list[str] = []
+    for datei in sorted(config.glob("ftplugin/*.lua")) + sorted(config.glob("lua/**/*.lua")):
+        try:
+            text = datei.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for m in re.finditer(r'spelllang\s*=\s*"([^"]+)"', text):
+            for s in m.group(1).split(","):
+                s = s.strip().split("_")[0]
+                if s and s not in sprachen:
+                    sprachen.append(s)
+    return sprachen
+
+
+def spell_orte(config: Path, data: Path) -> list[Path]:
+    orte = [data / "site/spell", config / "spell"]
+    nvim = shutil.which("nvim")
+    if nvim:                         # /usr/bin/nvim → /usr/share/nvim/runtime, /opt/nvim/bin → /opt/nvim/share/…
+        orte.append(Path(nvim).resolve().parent.parent / "share/nvim/runtime/spell")
+    orte.append(Path("/usr/share/nvim/runtime/spell"))
+    return orte
+
+
+def lock_geaendert(repo: Path, config: Path) -> bool | None:
+    """lazy-lock.json im Repo geändert und nicht committet? None = kein Git-Repo/kein git."""
+    lock = (config / "lazy-lock.json").resolve()
+    try:
+        rel = lock.relative_to(repo.resolve())
+    except ValueError:
+        return None
+    if not (repo / ".git").exists() or not shutil.which("git"):
+        return None
+    r = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", str(rel)],
+                       capture_output=True, text=True, timeout=20)
+    return bool(r.stdout.strip()) if r.returncode == 0 else None
+
+
+def voraussetzungen(soll: list[str], fehlt: list[str], which=None) -> list[dict]:
+    """Fehlende Programme, ohne die Mason/Treesitter nicht installieren können: [{befehl, folge, werkzeuge}].
+    Nur für Werkzeuge, die noch fehlen – ist alles installiert, stört ein fehlendes npm nicht."""
+    which = which or shutil.which
+    out = []
+    for befehl in GRUNDWERKZEUGE:
+        if which(befehl) is None and fehlt:
+            out.append({"befehl": befehl, "folge": "Mason kann nichts installieren", "werkzeuge": fehlt})
+    braucht: dict[str, list[str]] = {}
+    for w in fehlt:
+        if w in MASON_BRAUCHT:
+            braucht.setdefault(MASON_BRAUCHT[w], []).append(w)
+    for befehl, werkzeuge in braucht.items():
+        if which(befehl) is None:
+            out.append({"befehl": befehl, "werkzeuge": werkzeuge,
+                        "folge": f"Mason kann {', '.join(werkzeuge[:3])}{' …' if len(werkzeuge) > 3 else ''} "
+                                 "nicht installieren"})
+    for befehl in TREESITTER_BRAUCHT:
+        if which(befehl) is None:
+            out.append({"befehl": befehl, "werkzeuge": [], "folge": "Treesitter-Parser lassen sich nicht bauen"})
+    return out
+
+
+def stand(config: Path | None = None, data: Path | None = None, repo: Path | None = None) -> dict:
+    config, data, repo = config or config_dir(), data or data_dir(), repo or repo_dir()
+    s: dict = {"nvim": bool(shutil.which("nvim")), "config": str(config), "befunde": [], "hinweise": [],
+               "plugins": {"lock": 0, "ok": 0, "fehlt": [], "anders": [], "ohne_lock": []},
+               "lock_geaendert": None, "mason": {"soll": [], "fehlt": []}, "rechtschreibung": {"soll": [], "fehlt": []},
+               "voraussetzungen": []}
+    lock_pfad = config / "lazy-lock.json"
+    if not lock_pfad.exists():
+        s["befunde"].append(f"keine lazy-lock.json in {config} – nvim-Paket nicht verlinkt? (install.sh)")
+        s["ok"] = False
+        return s
+    lock = lies_lock(lock_pfad)
+    p = s["plugins"]
+    p["lock"] = len(lock)
+    lazy = data / "lazy"
+    vorhanden = {d.name for d in lazy.iterdir() if d.is_dir()} if lazy.is_dir() else set()
+    if not vorhanden:
+        s["befunde"].append("Plugins noch nicht installiert → nvimpflege restore")
+    else:
+        for name, soll in sorted(lock.items()):
+            if name not in vorhanden:
+                if not (name in VERTRETER and VERTRETER & vorhanden):
+                    p["fehlt"].append(name)
+                continue
+            ist = kopf(lazy / name)
+            if soll and ist and ist != soll:
+                p["anders"].append({"name": name, "ist": ist, "soll": soll})
+            else:
+                p["ok"] += 1
+        p["ohne_lock"] = sorted(vorhanden - set(lock))
+        if p["fehlt"]:
+            s["befunde"].append(f"{len(p['fehlt'])} Plugins fehlen: {', '.join(p['fehlt'][:5])}"
+                                + (" …" if len(p["fehlt"]) > 5 else "") + " → nvimpflege restore")
+        if p["anders"]:
+            s["befunde"].append(f"{len(p['anders'])} Plugins nicht auf dem Lock-Stand: "
+                                + ", ".join(f"{a['name']} {a['ist'][:7]} statt {a['soll'][:7]}" for a in p["anders"][:3])
+                                + (" …" if len(p["anders"]) > 3 else "") + " → nvimpflege restore")
+    s["lock_geaendert"] = lock_geaendert(repo, config)
+    if s["lock_geaendert"]:
+        s["hinweise"].append("lazy-lock.json im Repo geändert, nicht committet (:Lazy update?) – committen oder "
+                             "zurück: git checkout -- nvim/.config/nvim/lazy-lock.json && nvimpflege restore")
+    soll = mason_soll(config)
+    pakete = data / "mason/packages"
+    s["mason"] = {"soll": soll, "fehlt": [m for m in soll if not (pakete / m).is_dir()]}
+    if s["mason"]["fehlt"] and vorhanden:
+        f = s["mason"]["fehlt"]
+        s["hinweise"].append(f"{len(f)} von {len(soll)} Mason-Werkzeugen fehlen: {', '.join(f[:4])}"
+                             + (" …" if len(f) > 4 else "") + " → nvimpflege restore (oder nvim starten)")
+    sprachen = spell_soll(config)
+    orte = spell_orte(config, data)
+    fehlt = [lang for lang in sprachen if not any((o / f"{lang}.utf-8.spl").is_file() for o in orte)]
+    s["rechtschreibung"] = {"soll": sprachen, "fehlt": fehlt}
+    s["voraussetzungen"] = voraussetzungen(soll, s["mason"]["fehlt"])
+    for v in s["voraussetzungen"]:
+        s["hinweise"].append(f"{v['befehl']} fehlt – {v['folge']} (Paket: packages/befehle.txt, dotdoctor --programme)")
+    if fehlt:
+        s["hinweise"].append(f"Rechtschreibdatei fehlt: {', '.join(f'{x}.utf-8.spl' for x in fehlt)} "
+                             "(nvim fragt beim ersten Markdown-Öffnen) → nvimpflege restore")
+    s["ok"] = not s["befunde"]
+    return s
+
+
+def zeige(s: dict) -> None:
+    p = s["plugins"]
+    if s["befunde"] or not p["lock"]:
+        for b in s["befunde"]:
+            print(f"✗ {b}")
+    else:
+        print(f"✓ Plugins: {p['ok']} auf dem Stand von lazy-lock.json")
+    if p["ohne_lock"]:
+        print(f"· {len(p['ohne_lock'])} Plugin-Ordner ohne Lock-Eintrag (räumt :Lazy clean): "
+              + ", ".join(p["ohne_lock"][:5]))
+    m, r = s["mason"], s["rechtschreibung"]
+    if m["soll"] and not m["fehlt"]:
+        print(f"✓ Mason: alle {len(m['soll'])} Werkzeuge installiert")
+    if r["soll"] and not r["fehlt"]:
+        print(f"✓ Rechtschreibung: {', '.join(r['soll'])}")
+    if s["lock_geaendert"] is False:
+        print("✓ lazy-lock.json entspricht dem Repo-Stand")
+    for h in s["hinweise"]:
+        print(f"⚠ {h}")
+    if not s["nvim"]:
+        print("· nvim ist nicht installiert (neovim, packages/befehle.txt)")
+
+
+def hole_spell(lang: str, ziel: Path, oeffne=urllib.request.urlopen) -> None:
+    """<lang>.utf-8.spl holen, Kopf prüfen, atomar ablegen. Fehler → OSError/ValueError."""
+    url = f"{SPELL_URL}/{lang}.utf-8.spl"
+    with oeffne(url, timeout=60) as antwort:
+        daten = antwort.read()
+    if not daten.startswith(SPELL_MAGIC):
+        raise ValueError(f"{url}: keine Vim-Rechtschreibdatei")
+    ziel.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=ziel, prefix=f".{lang}.")
+    with os.fdopen(fd, "wb") as f:
+        f.write(daten)
+    os.replace(tmp, ziel / f"{lang}.utf-8.spl")
+
+
+def nvim_env() -> dict[str, str]:
+    # NVIM_PROBE: Mason/Treesitter installieren beim Restore nichts nebenbei (lua/plugins/mason.lua, treesitter.lua)
+    return dict(os.environ, GIT_TERMINAL_PROMPT="0", NVIM_PROBE="1")
+
+
+def restore(probe: bool, ohne_mason: bool, run=subprocess.run, oeffne=urllib.request.urlopen) -> int:
+    config, data = config_dir(), data_dir()
+    if not shutil.which("nvim") or not shutil.which("git"):
+        print("✗ nvim oder git fehlt (pacman -S neovim git)")
+        return 1
+    if not (config / "lazy-lock.json").exists():
+        print(f"✗ keine lazy-lock.json in {config} – erst install.sh (verlinkt das nvim-Paket)")
+        return 1
+    vorher = stand(config, data)
+    schritte = ["Plugins auf den Stand von lazy-lock.json bringen (nvim --headless '+Lazy! restore')"]
+    fehlt_spell = vorher["rechtschreibung"]["fehlt"]
+    if fehlt_spell:
+        schritte.append(f"Rechtschreibdateien holen: {', '.join(fehlt_spell)} → {data / 'site/spell'}")
+    mason = not ohne_mason and bool(vorher["mason"]["soll"])
+    if mason:
+        schritte.append(f"Mason-Werkzeuge installieren ({len(vorher['mason']['fehlt'])} fehlen, :MasonToolsInstallSync)")
+    if probe:
+        for t in schritte:
+            print(f"[probe] {t}")
+        return 0
+    fehler = 0
+    print(f":: {schritte[0]}", flush=True)
+    # spellfile-Plugin aus: es fragt sonst „Download? [y/N]“ und der headless-Lauf hängt
+    r = run(["nvim", "--headless", "--cmd", "let g:loaded_spellfile_plugin = 1", "+Lazy! restore", "+qa"],
+            env=nvim_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=RESTORE_TIMEOUT_S)
+    if r.returncode != 0:
+        print(f"✗ Lazy! restore endete mit Exit {r.returncode}")
+        print("  " + "\n  ".join((r.stdout + r.stderr).strip().splitlines()[-5:]))
+        fehler += 1
+    for lang in fehlt_spell:
+        try:
+            hole_spell(lang, data / "site/spell", oeffne)
+            print(f"✓ {lang}.utf-8.spl geholt")
+        except (OSError, ValueError) as e:
+            print(f"✗ {lang}.utf-8.spl nicht geholt: {e}")
+            fehler += 1
+    if mason:
+        print(":: Mason-Werkzeuge installieren (kann dauern)", flush=True)
+        env = dict(nvim_env())
+        env.pop("NVIM_PROBE")
+        r = run(["nvim", "--headless", "--cmd", "let g:loaded_spellfile_plugin = 1", "+MasonToolsInstallSync", "+qa"],
+                env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MASON_TIMEOUT_S)
+        if r.returncode != 0:
+            print(f"✗ MasonToolsInstallSync endete mit Exit {r.returncode}")
+            fehler += 1
+    nachher = stand(config, data)
+    print()
+    zeige(nachher)
+    return 0 if not fehler and nachher["ok"] else 1
+
+
+# ── Update und zurück ─────────────────────────────────────────────────────
+def lade_probe():
+    """tests/nvim_probe.py aus dem Repo (Probe der ganzen Config in einem Wegwerf-XDG)."""
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    pfad = repo_dir() / "tests/nvim_probe.py"
+    if not pfad.is_file():
+        raise FileNotFoundError(f"{pfad} fehlt – nvimpflege update braucht das Repo")
+    loader = SourceFileLoader("nvim_probe", str(pfad))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("nvim_probe", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def unterschiede(alt: dict[str, str], neu: dict[str, str]) -> list[str]:
+    out = [f"{n}: {alt[n][:7]} → {neu[n][:7]}" for n in sorted(set(alt) & set(neu)) if alt[n] != neu[n]]
+    out += [f"{n}: neu" for n in sorted(set(neu) - set(alt))]
+    out += [f"{n}: entfernt" for n in sorted(set(alt) - set(neu))]
+    return out
+
+
+def zeitstempel() -> str:
+    return time.strftime("%Y%m%d-%H%M%S")
+
+
+def sicherungen() -> list[Path]:
+    return sorted((state_dir() / "locks").glob("*.json"))
+
+
+def update(nur_pruefen: bool, run=subprocess.run, probe_mod=None) -> int:
+    config = config_dir()
+    lock = config / "lazy-lock.json"
+    if not shutil.which("nvim") or not shutil.which("git"):
+        print("✗ nvim oder git fehlt")
+        return 1
+    if not lock.exists():
+        print(f"✗ keine lazy-lock.json in {config}")
+        return 1
+    if lock_geaendert(repo_dir(), config):
+        print("✗ lazy-lock.json ist im Repo schon geändert und nicht committet – erst committen oder zurücksetzen "
+              "(git checkout -- nvim/.config/nvim/lazy-lock.json && nvimpflege restore)")
+        return 1
+    try:
+        np = probe_mod or lade_probe()
+    except (OSError, ImportError) as e:
+        print(f"✗ Neovim-Probe nicht ladbar: {e}")
+        return 1
+    if not np.netz():
+        print("✗ kein Netz (github.com nicht erreichbar)")
+        return 1
+    alt = lies_lock(lock)
+    with tempfile.TemporaryDirectory(prefix="nvimpflege-") as t:
+        tmp = Path(t)
+        kopie = tmp / "config/nvim"
+        shutil.copytree(config, kopie, ignore=shutil.ignore_patterns("matugen_colors.lua"))
+        # Update im Plugin-Cache der Probe (nicht in ~/.local/share/nvim): scheitert die Probe, bleibt alles beim Alten
+        print(":: Plugins in einer Kopie aktualisieren (:Lazy update)", flush=True)
+        r = run(["nvim", "--headless", "--cmd", "let g:loaded_spellfile_plugin = 1", "+Lazy! update", "+qa"],
+                env=np.umgebung(tmp, None), cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=RESTORE_TIMEOUT_S)
+        if r.returncode != 0:
+            print(f"✗ Lazy! update endete mit Exit {r.returncode}")
+            print("  " + "\n  ".join((r.stdout + r.stderr).strip().splitlines()[-5:]))
+            return 1
+        neu_pfad = kopie / "lazy-lock.json"
+        neu = lies_lock(neu_pfad)
+        aend = unterschiede(alt, neu)
+        if not aend:
+            print("✓ alle Plugins sind schon auf dem neuesten Stand – nichts zu übernehmen")
+            return 0
+        print(f"{len(aend)} Änderungen:")
+        for z in aend:
+            print(f"  {z}")
+        print(":: Neovim-Probe mit dem neuen Stand", flush=True)
+        try:
+            b = np.probe(kopie, neu_pfad)
+        except np.ProbeUnmoeglich as e:
+            print(f"✗ Probe nicht möglich: {e} – lazy-lock.json bleibt unverändert")
+            return 1
+        for w in b.get("warnungen", []):
+            print(f"⚠ {w}")
+        if not b["ok"]:
+            for f in b["befunde"]:
+                print(f"✗ {f}")
+            state_dir().mkdir(parents=True, exist_ok=True)
+            ablage = state_dir() / f"abgelehnt-{zeitstempel()}.json"
+            shutil.copyfile(neu_pfad, ablage)
+            print(f"✗ Probe gescheitert – lazy-lock.json bleibt unverändert (verworfener Stand: {ablage})")
+            return 1
+        print("✓ Probe bestanden")
+        if nur_pruefen:
+            print("[probe] lazy-lock.json bleibt unverändert (ohne --probe: übernehmen und restore)")
+            return 0
+        (state_dir() / "locks").mkdir(parents=True, exist_ok=True)
+        sicherung = state_dir() / "locks" / f"{zeitstempel()}.json"
+        shutil.copyfile(lock, sicherung)
+        shutil.copyfile(neu_pfad, lock.resolve())          # in die Repo-Datei schreiben, der stow-Link bleibt
+    print(f"✓ lazy-lock.json übernommen (alter Stand: {sicherung}, zurück: nvimpflege zurueck)")
+    rc = restore(False, True, run)
+    print(f"Committen: git -C {repo_dir()} commit -m 'nvim: Plugins aktualisiert' nvim/.config/nvim/lazy-lock.json")
+    return rc
+
+
+def zurueck(nur_pruefen: bool, run=subprocess.run) -> int:
+    lock = config_dir() / "lazy-lock.json"
+    liste = sicherungen()
+    if not liste:
+        print(f"✗ keine Sicherung in {state_dir() / 'locks'} (entsteht bei nvimpflege update)")
+        return 1
+    letzte = liste[-1]
+    aend = unterschiede(lies_lock(lock), lies_lock(letzte)) if lock.exists() else []
+    print(f"Sicherung {letzte.name}: {len(aend)} Änderungen")
+    for z in aend:
+        print(f"  {z}")
+    if nur_pruefen:
+        print("[probe] nichts geändert")
+        return 0
+    shutil.copyfile(letzte, lock.resolve())
+    letzte.unlink()                                        # nächstes zurueck geht eine Sicherung weiter zurück
+    print(f"✓ lazy-lock.json auf {letzte.name} zurückgesetzt")
+    return restore(False, True, run)
+
+
+def main(argv: list[str]) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    optionen = {"--json", "--probe", "--ohne-mason"}
+    falsch = [a for a in argv if a.startswith("-") and a not in optionen]
+    if falsch:
+        print(f"nvimpflege: unbekannte Option {falsch[0]} (nvimpflege --help)", file=sys.stderr)
+        return 2
+    args = [a for a in argv if not a.startswith("-")]
+    if not args and not ({"--probe", "--ohne-mason"} & set(argv)):
+        s = stand()
+        if "--json" in argv:
+            print(json.dumps(s, ensure_ascii=False, indent=1))
+        else:
+            zeige(s)
+        return 0 if s["ok"] else 1
+    if args == ["restore"] and "--json" not in argv:
+        return restore("--probe" in argv, "--ohne-mason" in argv)
+    if args == ["update"] and not {"--json", "--ohne-mason"} & set(argv):
+        return update("--probe" in argv)
+    if args == ["zurueck"] and not {"--json", "--ohne-mason"} & set(argv):
+        return zurueck("--probe" in argv)
+    print(f"nvimpflege: unbekannter Aufruf: {' '.join(argv)} (nvimpflege --help)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

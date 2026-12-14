@@ -27,6 +27,7 @@ docker-compose
 dotnet-sdk
 efibootmgr
 eza
+fd
 fetchmail
 ffmpegthumbnailer
 firefox
@@ -116,6 +117,7 @@ sudo
 thunderbird
 timeshift
 tmux
+tree-sitter-cli
 ttf-firacode-nerd
 ttf-hack-nerd
 ttf-jetbrains-mono-nerd

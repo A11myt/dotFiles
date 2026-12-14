@@ -135,6 +135,9 @@ AKTIONEN: dict[str, dict] = {
                                 'abgelegt? [j/N] " a && [ "$a" = j ] && zugaenge bestaetigt notfallkarte']},
     "gh-schluesselbund": {"titel": "gh-Token in den Schlüsselbund", "art": "terminal",
                         "cmd": ["bash", "-c", "gh auth logout && gh auth login --secure-storage"]},
+    "nvim-restore":    {"titel": "Neovim auf den Lock-Stand bringen", "cmd": ["nvimpflege", "restore"], "art": "terminal"},
+    "nvim-lock":       {"titel": "Änderung an lazy-lock.json ansehen", "art": "terminal",
+                        "cmd": ["git", "-C", "@REPO@", "diff", "--", "nvim/.config/nvim/lazy-lock.json"]},
     "dienst-neustart": {"titel": "Dienst neu starten", "art": "sicher", "arg": r"[\w@.:-]+\.(service|timer)",
                         "cmd": ["systemctl", "--user", "restart", "{arg}"]},
 }
@@ -172,6 +175,8 @@ REGELN: list[tuple[str, str, str]] = [
     ("Zugänge", r"→ zugaenge bestaetigt (?P<arg>[a-z0-9-]+)$", "zugang-bestaetigen"),
     ("Zugänge", r"^Notfallkarte (noch nie abgelegt|veraltet)", "notfallkarte"),
     ("Zugänge", r"Token im Klartext", "gh-schluesselbund"),
+    ("Neovim", r"→ nvimpflege restore", "nvim-restore"),
+    ("Neovim", r"lazy-lock\.json im Repo geändert", "nvim-lock"),
     ("System", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
     ("Dienste", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
 ]
@@ -1538,6 +1543,44 @@ def check_quellen() -> None:
         report(state, msg, detail)
 
 
+# ── Neovim (nvimpflege, nvim/.config/nvim/lazy-lock.json) ─────────────────
+NVIMPFLEGE = Path(__file__).resolve().parent / "nvimpflege"
+
+
+def nvim_findings(s: dict) -> list[tuple[str, str, str]]:
+    """Stand aus `nvimpflege --json` → Befunde. Alles nur ⚠: nvim startet auch mit anderem Plugin-Stand, und der
+    Rest des Setups hängt nicht daran."""
+    if not s.get("nvim"):
+        return [("ok", "Neovim nicht installiert – nichts zu prüfen", "")]
+    out = [("warn", b, "Einzelheiten: nvimpflege") for b in s.get("befunde", [])]
+    out += [("warn", h, "Einzelheiten: nvimpflege") for h in s.get("hinweise", [])]
+    if out:
+        return out
+    p, m, r = s["plugins"], s["mason"], s["rechtschreibung"]
+    teile = [f"{p['ok']} Plugins auf dem Lock-Stand"]
+    if m["soll"]:
+        teile.append(f"Mason {len(m['soll'])}/{len(m['soll'])}")
+    if r["soll"]:
+        teile.append("Rechtschreibung " + ", ".join(r["soll"]))
+    return [("ok", "Neovim: " + ", ".join(teile), "")]
+
+
+def check_nvim() -> None:
+    section("Neovim")
+    try:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("nvimpflege", str(NVIMPFLEGE))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("nvimpflege", loader))
+        loader.exec_module(mod)
+        s = mod.stand()
+    except (OSError, ImportError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        report("warn", "nvimpflege lief nicht – Stand von Neovim unbekannt", str(e))
+        return
+    for state, msg, detail in nvim_findings(s):
+        report(state, msg, detail)
+
+
 # ── Programme (packages/befehle.txt) ──────────────────────────────────────
 def read_befehle(path: Path) -> dict[str, tuple[str, str]]:
     """{befehl: (paket, über)} – Format wie tests/befehle.py (befehl paket [über], # Kommentare)."""
@@ -1948,6 +1991,7 @@ ABSCHNITTE: dict[str, tuple] = {
     "abnahme":     (lambda o: check_abnahme(), "nie"),
     "zugaenge":    (lambda o: check_zugaenge(), "fail"),
     "quellen":     (lambda o: check_quellen(), "fail"),
+    "nvim":        (lambda o: check_nvim(), "fail"),
 }
 # Frühere Einzelflags (--sicherheit …) = --nur <abschnitt>
 EINZELFLAGS = ("neuaufbau", "sicherheit", "abnahme", "hardware", "programme")

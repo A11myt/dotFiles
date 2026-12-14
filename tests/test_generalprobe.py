@@ -103,7 +103,10 @@ class Generalprobe(unittest.TestCase):
         self.assertIn("Schlüsselbund „login“ fehlt", r.stdout)
 
         # 2. Nach dem Login: restic-Ziel, Passwort, „ja“ (per --ja) → Daten zurück
-        r = self.bootstrap("--ja", "--nur-links", antworten=f"{self.restic}\n{PASSWORT}\n", WAYLAND_DISPLAY="wayland-1")
+        # --ohne-nvim: nvimpflege restore holte sonst mit dem echten nvim alle Plugins und Mason (test_nvimpflege.py)
+        r = self.bootstrap("--ja", "--nur-links", "--ohne-nvim", antworten=f"{self.restic}\n{PASSWORT}\n",
+                           WAYLAND_DISPLAY="wayland-1")
+        self.assertIn("Neovim übersprungen (--ohne-nvim)", r.stdout)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Angebunden", r.stdout)
         self.assertEqual((self.home / "Pictures/urlaub/foto.jpg").read_text(), "JPEG")

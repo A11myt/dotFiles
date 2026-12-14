@@ -35,6 +35,8 @@ return {
         -- "tree-sitter-cli", -- Installiert über npm: npm install -g tree-sitter-cli
       },
       auto_update = true,
+      -- tests/nvim_probe.py prüft die Config ohne Netz-Installationen (Mason lädt sonst ~2 GB Server)
+      run_on_start = vim.env.NVIM_PROBE == nil,
     },
   },
 }

@@ -15,7 +15,7 @@ return {
       "go",
       "css", -- add more arguments for adding more treesitter parsers
     },
-    auto_install = true,
+    auto_install = vim.env.NVIM_PROBE == nil, -- Probe (tests/nvim_probe.py): keine Parser kompilieren
     highlight = { enable = true },
     indent = { enable = true }, -- optional: experimentell
   },

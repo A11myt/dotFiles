@@ -15,7 +15,7 @@ Immer mit Ziel aufrufen: `stow --target="$HOME" <paket>` (ohne Ziel verlinkt sto
 | `matugen` | `~/.config/matugen` | Farb-Templates für alle Apps, `wallthemes.toml`, Timer für Hell/Dunkel und Nachtlicht |
 | `fontgen` | `~/.config/fontgen` | Schrift-Profile (wie Matugen, nur für Schriften) |
 | `alacritty` | `~/.config/…` | Terminal |
-| `nvim` | `~/.config/nvim` | AstroNvim v5 |
+| `nvim` | `~/.config/nvim` | AstroNvim v6, Plugin-Stände fest in `lazy-lock.json` – Aufbau und Pflege: [nvim/.config/nvim/README.md](nvim/.config/nvim/README.md) |
 | `tmux` | `~/.config/tmux` | tmux-Config + Keybinds (auch im Drop-down-Terminal) |
 | `gtk` | `~/.config/…` | GTK-3/4-Einstellungen (Farben/Schrift kommen von Matugen/fontgen) |
 | `scripts` | `~/.config/scripts`, systemd | `log.sh` – gemeinsames Logging nach `~/.logs/<tool>/`; `notify-failure@.service` – meldet scheiternde Dienste; `dotdoctor-watch.timer`; `dotdoctor-bericht.timer` – sonntags Wochenbericht per `fernmeldung`; `abnahme-auto.timer` – wöchentlich `abnahme lauf --ja --alle` |
@@ -87,6 +87,7 @@ Werte (`dotdoctor --nur <Tab>` → Abschnitte, `abnahme zeige <Tab>` → Prüfun
 | [`fernmeldung`](docs/WERKZEUGE.md#fernmeldung) | Ausfälle aufs Handy (ntfy, Gotify, Webhook) und Totmannschalter – siehe [Fernmeldung](#fernmeldung-ausfälle-aufs-handy) |
 | [`hwprofil`](docs/WERKZEUGE.md#hwprofil) | Auf welcher Hardware laufe ich? Merkmale für Pakete, `/etc`, Hyprland und Quickshell |
 | [`quellen`](docs/WERKZEUGE.md#quellen) | Stand der Datenquellen der Oberfläche (Wetter, Nachrichten, Mail, Twitch, Kalender): warum ein Widget leer ist, seit wann alte Daten |
+| [`nvimpflege`](docs/WERKZEUGE.md#nvimpflege) | Neovim auf dem Repo-Stand: Plugins gegen `lazy-lock.json`, Mason-Werkzeuge, Rechtschreibung; `restore` stellt alles her (läuft auch in `bootstrap.sh`) |
 | [`qs-check`](docs/WERKZEUGE.md#qs-check) | Quickshell-QML prüfen, bevor es live geht (qmllint + Prüfstand) |
 | [`werkzeuge`](docs/WERKZEUGE.md#werkzeuge) | Übersicht der eigenen Befehle, Hilfe, Wörter für die Tab-Vervollständigung, `handbuch` schreibt [docs/WERKZEUGE.md](docs/WERKZEUGE.md) |
 | [`wallthemes`](docs/WERKZEUGE.md#wallthemes) | Matugen mit Cache pro Wallpaper; Hell/Dunkel nach Sonnenstand |

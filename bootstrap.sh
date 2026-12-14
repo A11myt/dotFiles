@@ -29,6 +29,7 @@ Aufruf: bootstrap.sh [Optionen] [status|fertig]
   --ab SCHRITT    ab diesem Schritt neu ausführen, auch wenn er schon erledigt ist
   --nur-links     installieren ohne --packages/--system (nur stow, Vorlagen, Hook)
   --ohne-daten    Schritt „daten“ überspringen (später: backup anbinden, backup zurueckholen)
+  --ohne-nvim     Neovim-Plugins und Mason-Werkzeuge (bis ~2 GB) nicht holen (später: nvimpflege restore)
   -h, --help      diese Hilfe
 Umgebung: DOTFILES_URL (Standard: das öffentliche GitHub-Repo)
 EOF
@@ -182,8 +183,19 @@ s_daten() {
 }
 
 s_abschluss() {
-    if (( PROBE )); then note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return; fi
-    local doc=$DIR/bin/.local/bin/dotdoctor
+    local doc=$DIR/bin/.local/bin/dotdoctor nvp=$DIR/bin/.local/bin/nvimpflege
+    if (( PROBE )); then
+        if (( ! OHNE_NVIM )) && [[ -x $nvp ]] && command -v nvim >/dev/null; then "$nvp" restore --probe || true; fi
+        note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return
+    fi
+    # Neovim-Plugins genau auf den Stand von lazy-lock.json (statt beim ersten Start „irgendwas aktuelles“),
+    # Rechtschreibdatei und Mason-Werkzeuge – ein Fehler hier hält den Neuaufbau nicht auf (dotdoctor meldet es)
+    if (( OHNE_NVIM )); then
+        note "Neovim übersprungen (--ohne-nvim) – später: nvimpflege restore"
+    elif [[ -x $nvp ]] && command -v nvim >/dev/null; then
+        log "Neovim: nvimpflege restore"
+        "$nvp" restore || note "⚠ nvimpflege restore unvollständig – später erneut (dotdoctor, Abschnitt Neovim)"
+    fi
     merken abschluss   # schon jetzt, damit dotdoctor den Schritt nicht als offen zählt
     [[ -x $doc ]] || return 0
     log "dotdoctor"
@@ -221,7 +233,7 @@ fertig() {
 }
 
 main() {
-    PROBE=0 JA=0 TTY_OFFEN=0 OHNE_DATEN=0 DIR="" AB="" CMD=run INSTALL_ARGS=(--packages --system)
+    PROBE=0 JA=0 TTY_OFFEN=0 OHNE_DATEN=0 OHNE_NVIM=0 DIR="" AB="" CMD=run INSTALL_ARGS=(--packages --system)
     while (( $# )); do
         case $1 in
             --probe|-n)  PROBE=1 ;;
@@ -231,6 +243,7 @@ main() {
                          [[ " ${SCHRITTE[*]} " == *" $AB "* ]] || die "unbekannter Schritt: $AB (${SCHRITTE[*]})" ;;
             --nur-links) INSTALL_ARGS=() ;;
             --ohne-daten) OHNE_DATEN=1 ;;
+            --ohne-nvim) OHNE_NVIM=1 ;;
             status)      CMD=status ;;
             fertig)      CMD=fertig ;;
             -h|--help)   usage; exit 0 ;;

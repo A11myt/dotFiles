@@ -406,3 +406,47 @@ befehl = "zugaenge erneuern ssh --probe"
 erwartet = ["nur Probe", '\(id \d+\)']
 verboten = ["nicht abrufbar", "nicht bei GitHub gefunden"]
 dateien = ["bin/.local/bin/zugaenge", "bin/.local/bin/ssh-askpass-keyring.sh"]
+
+# ── Neovim ──────────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "nvim-stand"
+name = "Neovim: Plugins auf dem Lock-Stand, Mason und Rechtschreibung vollständig"
+bereich = "Neovim"
+todo = "f2d837"
+hinweis = "Meldet es Befunde oder fehlende Mason-Werkzeuge: nvimpflege restore, danach erneut prüfen."
+befehl = "nvimpflege"
+erwartet = ["auf dem Stand von lazy-lock.json", "Mason: alle"]
+verboten = ["✗", "fehlt"]
+dateien = ["nvim/.config/nvim/lazy-lock.json", "nvim/.config/nvim/lua/plugins/mason.lua", "bin/.local/bin/nvimpflege"]
+
+[[pruefung]]
+id = "nvim-probe"
+name = "Neovim-Probe: Config startet wie auf einem frischen Rechner ohne Fehler"
+bereich = "Neovim"
+todo = "f2d837"
+hinweis = "Lädt beim ersten Lauf alle Plugins nach ~/.cache/dotfiles-nvimprobe (ein paar Minuten, braucht Netz)."
+befehl = "python3 tests/nvim_probe.py"
+erwartet = ["Neovim startet ohne Fehler"]
+max_sekunden = 600
+dateien = ["nvim", "tests/nvim_probe.py", "tests/nvim_probe.lua"]
+
+[[pruefung]]
+id = "nvim-farbschema"
+name = "Neovim im Alltag: darknord, LSP und Treesitter"
+bereich = "Neovim"
+todo = "f2d837"
+hinweis = "nvim mit einer Lua- und einer Markdown-Datei öffnen, :Lazy und :Mason ansehen."
+frage = "Ist das Farbschema weiter darknord (:Lazy zeigt darknord.nvim geladen), startet lua_ls in einer .lua-Datei, ist Markdown ohne Download-Frage farbig und mit Rechtschreibprüfung?"
+dateien = ["nvim/.config/nvim/lua/community.lua", "nvim/.config/nvim/ftplugin/markdown.lua"]
+
+[[pruefung]]
+id = "nvim-update-probe"
+name = "Plugin-Update probeweise: Probe besteht mit den neuesten Plugins"
+bereich = "Neovim"
+hinweis = """Ändert nichts an lazy-lock.json (nur der Plugin-Cache der Probe wird aktualisiert). Besteht sie, kann
+das echte Update folgen: nvimpflege update, danach committen."""
+befehl = "nvimpflege update --probe"
+erwartet = ["Probe bestanden|schon auf dem neuesten Stand"]
+max_sekunden = 900
+dateien = ["bin/.local/bin/nvimpflege", "tests/nvim_probe.py"]

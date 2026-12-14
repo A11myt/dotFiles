@@ -28,6 +28,7 @@ zeigt sie, `dotdoctor --nur sich,back` prüft nur diese (eindeutiger Anfang reic
 | `abnahme` | Abnahme | nie | Stand von `abnahme` |
 | `zugaenge` | Zugänge | ✗ | aus `zugaenge`: fehlende Schlüsselbund-Einträge, schwache SSH-Schlüssel (DSA/kurzer RSA), GPG läuft ab, gh-Token im Klartext, restic-Passwort/Backup-Ziel nicht als „außerhalb gesichert“ bestätigt, Notfallkarte fehlt/veraltet, vergessene Schlüssel bei GitHub (nur aus dem Cache von `zugaenge github`, kein Netz) |
 | `quellen` | Datenquellen | ✗ (meldet nur ⚠) | aus `quellen`: Wetter, Vorhersage, Nachrichten, Mail, Twitch, Kalender oder Wallhaven seit über 1 h ohne erfolgreichen Abruf (Meldung des Skripts, ob alte Daten zu sehen sind); einzelne Aussetzer, teilweise gestörte, offline (Abruf ohne Default-Route) und ruhende Quellen (letzter Abruf > 1 Tag) nur in der Zusammenfassung – kein Netz, liest nur `~/.local/state/quickshell/quellen/` |
+| `nvim` | Neovim | ✗ (meldet nur ⚠) | aus `nvimpflege`: Plugins fehlen oder stehen nicht auf dem Commit aus `lazy-lock.json`, Lock im Repo geändert und nicht committet (`:Lazy update`), Mason-Werkzeuge aus `ensure_installed` fehlen, Rechtschreibdatei fehlt – liest nur Dateien, startet nvim nicht; Beheben: `nvimpflege restore` |
 
 Ohne `--nur` gilt: Exit 1, sobald irgendwo ein ✗ steht. `--sicherheit`, `--hardware`, `--programme`, `--abnahme` und
 `--neuaufbau` sind Kurzformen von `--nur <abschnitt>`. Falscher Abschnitt bei `--nur`: Exit 2.

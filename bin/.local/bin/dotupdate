@@ -10,7 +10,7 @@
 # Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts geändert), 2 = Aufruf falsch,
 #            10 = mit --check: Update da.
 # Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
-# Hyprland-/Quickshell-Config; hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
+# Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
 # zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
 set -euo pipefail
 
@@ -77,6 +77,9 @@ if grep -q '^quickshell/' <<<"$changed"; then
             || echo "Hinweis: qs-check meldet Probleme im neuen QML – Details: qs-check; zurück: git -C \"$repo\" reset --hard ${old:0:12} && \"$repo/install.sh\""
     fi
 fi
+# neuer Plugin-Stand für Neovim: Plugins folgen dem Lock erst nach einem Restore (sonst meldet dotdoctor „Neovim“)
+grep -qx 'nvim/.config/nvim/lazy-lock.json' <<<"$changed" \
+    && echo "Hinweis: Neovim-Plugins im Repo geändert (lazy-lock.json) – nachziehen mit: nvimpflege restore"
 # Abnahme-Prüfungen, deren Dateien sich geändert haben, sind wieder offen (docs/ABNAHME.md)
 if [[ -x $repo/bin/.local/bin/abnahme ]]; then
     "$repo/bin/.local/bin/abnahme" kurz 2>/dev/null || true

@@ -124,6 +124,12 @@ class DotupdateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.log(), "lauf --dry-run\nlauf \nlauf --system --packages\n")
 
+    def test_neovim_lock_geaendert_gibt_hinweis(self):
+        self.neu_upstream(datei="nvim/.config/nvim/lazy-lock.json")
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nvimpflege restore", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

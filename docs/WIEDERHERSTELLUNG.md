@@ -66,7 +66,9 @@ zeigt nur, was passieren würde.
    Schritt `daten`: fragt das restic-Ziel (Beispiele im Prompt, legt `~/.config/backup/config` an) und das
    restic-Passwort ab, bindet das alte Backup an, zeigt den Probelauf und holt nach Rückfrage die Daten zurück
    (Einzelheiten und Handweg: Abschnitt 2). Storage Box: vorher den SSH-Key nach `~/.ssh/` legen (`chmod 600`);
-   Google Drive: vorher `rclone config`. Schritt `abschluss`: `dotdoctor`.
+   Google Drive: vorher `rclone config`. Schritt `abschluss`: `nvimpflege restore` (Neovim-Plugins genau auf den
+   Stand von `lazy-lock.json`, Rechtschreibdatei, Mason-Werkzeuge – bis ~2 GB; auslassen mit `--ohne-nvim`), dann
+   `dotdoctor`.
 4. **Offene Handgriffe abarbeiten:** `bootstrap.sh status` (oder `dotdoctor`, Abschnitt „Neuaufbau“) listet, was noch
    fehlt, jeweils mit dem Befehl dazu:
    | Punkt | erledigt, wenn … |
@@ -227,6 +229,9 @@ pacman-Update einen Stand an.
 - **Programme**: jedes aufgerufene Programm (Configs, QML, Python- und Shell-Skripte, systemd-Units) steht in
   `packages/befehle.txt`, und dessen Paket wird von `install.sh --packages` installiert. Auf dem Rechner prüft
   `dotdoctor` dieselbe Liste gegen den echten `PATH`.
+- **Neovim**: `tests/nvim_probe.py` startet die Config in einem leeren `$HOME` mit den Plugins aus `lazy-lock.json`
+  (Lua-Fehler, fehlende Lock-Einträge, Farbschema ohne Zugang zum privaten darknord.nvim). Auf dem Rechner prüft
+  `nvimpflege` (bzw. `dotdoctor`, Abschnitt „Neovim“), ob die Plugins dem Lock folgen.
 
 Nicht abgedeckt (nur auf echter Hardware zu sehen): ob Hyprland die Config wirklich so versteht wie die Attrappe,
 QML-Layout und -Laufzeitfehler, systemd-Units zur Laufzeit, `install.sh --system`, Treiber/Firmware, greetd/PAM und
