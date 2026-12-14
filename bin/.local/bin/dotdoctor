@@ -119,6 +119,15 @@ AKTIONEN: dict[str, dict] = {
     "hwprofil":        {"titel": "Hardware-Profil speichern", "cmd": ["hwprofil", "speichern"], "art": "sicher"},
     "hypridle":        {"titel": "Automatische Sperre starten", "cmd": ["hyprctl", "dispatch", "exec", "hypridle"],
                         "art": "sicher"},
+    "zugang-bestaetigen": {"titel": "Bestätigen, dass es außerhalb liegt", "art": "terminal", "arg": r"[a-z0-9-]+",
+                        "cmd": ["bash", "-c", 'zugaenge zeige "$1" && read -rp "Liegt es außerhalb des Geräts '
+                                '(Passwortmanager/Papier)? [j/N] " a && [ "$a" = j ] && zugaenge bestaetigt "$1"',
+                                "zugaenge", "{arg}"]},
+    "notfallkarte":    {"titel": "Notfallkarte erzeugen und ablegen", "art": "terminal",
+                        "cmd": ["bash", "-c", 'zugaenge notfall && read -rp "Ausgedruckt/im Passwortmanager '
+                                'abgelegt? [j/N] " a && [ "$a" = j ] && zugaenge bestaetigt notfallkarte']},
+    "gh-schluesselbund": {"titel": "gh-Token in den Schlüsselbund", "art": "terminal",
+                        "cmd": ["bash", "-c", "gh auth logout && gh auth login --secure-storage"]},
     "dienst-neustart": {"titel": "Dienst neu starten", "art": "sicher", "arg": r"[\w@.:-]+\.(service|timer)",
                         "cmd": ["systemctl", "--user", "restart", "{arg}"]},
 }
@@ -153,6 +162,9 @@ REGELN: list[tuple[str, str, str]] = [
     ("Fernmeldung", r"nicht eingerichtet", "fern-einrichten"),
     ("Fernmeldung", r"hängen seit .* in der Warteschlange", "fern-nachsenden"),
     ("Fernmeldung", r"letzte Meldung abgelehnt", "fern-test"),
+    ("Zugänge", r"→ zugaenge bestaetigt (?P<arg>[a-z0-9-]+)$", "zugang-bestaetigen"),
+    ("Zugänge", r"^Notfallkarte (noch nie abgelegt|veraltet)", "notfallkarte"),
+    ("Zugänge", r"Token im Klartext", "gh-schluesselbund"),
     ("System", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
     ("Dienste", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
 ]
@@ -1403,6 +1415,65 @@ def check_abnahme(nur_fehler: bool = False) -> None:
         report(state, msg, detail)
 
 
+# ── Zugänge (zugaenge, docs/zugaenge.toml) ─────────────────────────────────
+ZUGAENGE = Path(__file__).resolve().parent / "zugaenge"
+ZUGAENGE_DOPPELT = ("git-credentials", "netrc")      # meldet schon der Abschnitt „Sicherheit“ (Klartext-Dateien)
+KEYRING_ZU = "Schlüsselbund nicht erreichbar"
+
+
+def zugaenge_findings(inv: list[dict], karte: dict | None, abgleich: list[dict]) -> list[tuple[str, str, str]]:
+    """Inventar aus `zugaenge` → Befunde. Nur was zu tun ist; Passphrasen fehlen → schon im Abschnitt Sicherheit."""
+    out = []
+    if any(KEYRING_ZU in e["msg"] for z in inv for e in z["eintraege"]):
+        out.append(("warn", f"Zugänge: {KEYRING_ZU} – Einträge nicht prüfbar",
+                    "gesperrt oder secret-tool (libsecret) fehlt; nach dem Anmelden erneut prüfen"))
+    for z in inv:
+        if z["id"] in ZUGAENGE_DOPPELT:
+            continue
+        for e in z["eintraege"]:
+            if e["state"] not in ("warn", "fail") or KEYRING_ZU in e["msg"]:
+                continue
+            if z["art"] == "ssh" and e.get("typ") not in ("DSA", "RSA"):
+                continue                                   # ohne Passphrase: meldet „Sicherheit“
+            msg = f"{z['name']}: {e['msg']}"
+            if "aussen_bestaetigt" in e:
+                msg += f" → zugaenge bestaetigt {z['id']}"
+            out.append((e["state"], msg, e["detail"]))
+    if karte and karte["state"] == "warn":
+        out.append(("warn", karte["msg"], karte["detail"]))
+    for e in abgleich:
+        if e["gruppe"] == "fremd" and e["state"] == "warn":
+            out.append(("warn", f"GitHub: {e['msg']}", e["detail"]))
+    if not out:
+        da = sum(1 for z in inv if z["vorhanden"])
+        out.append(("ok", f"Zugänge: {da} auf diesem Gerät, nichts offen"
+                    + (", Notfallkarte aktuell" if karte and karte["state"] == "ok" else ""), ""))
+    return out
+
+
+def check_zugaenge() -> None:
+    section("Zugänge")
+    try:
+        import copy
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("zugaenge", str(ZUGAENGE))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("zugaenge", loader))
+        loader.exec_module(mod)
+        kat = mod.katalog_laden(DOTFILES / "docs/zugaenge.toml")
+        now = time.time()
+        basis = mod.inventar(kat, now)
+        gh = mod.github_cache()                         # kein Netz: GitHub fragt `zugaenge github` (1×/Tag)
+        karte = mod.karten_eintrag(mod.notfallkarte(basis, kat, gh, now), mod.bestaetigt_laden(), now)
+        inv = mod.mit_aussen(copy.deepcopy(basis), mod.bestaetigt_laden(), now)
+        abgleich = mod.github_abgleich(inv, gh, now) if gh else []
+    except (OSError, ImportError, SystemExit, ValueError, KeyError) as e:
+        report("warn", "zugaenge lief nicht – Zugänge unbekannt", str(e))
+        return
+    for state, msg, detail in zugaenge_findings(inv, karte, abgleich):
+        report(state, msg, detail)
+
+
 # ── Programme (packages/befehle.txt) ──────────────────────────────────────
 def read_befehle(path: Path) -> dict[str, tuple[str, str]]:
     """{befehl: (paket, über)} – Format wie tests/befehle.py (befehl paket [über], # Kommentare)."""
@@ -1810,6 +1881,7 @@ ABSCHNITTE: dict[str, tuple] = {
     "oberflaeche": (lambda o: check_desktop(), "fail"),
     "fernmeldung": (lambda o: check_fernmeldung(), "fail"),
     "abnahme":     (lambda o: check_abnahme(), "nie"),
+    "zugaenge":    (lambda o: check_zugaenge(), "fail"),
 }
 # Frühere Einzelflags (--sicherheit …) = --nur <abschnitt>
 EINZELFLAGS = ("neuaufbau", "sicherheit", "abnahme", "hardware", "programme")

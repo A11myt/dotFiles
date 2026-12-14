@@ -51,6 +51,16 @@ def echte_meldungen() -> list[tuple[str, str, str]]:
         {"eingerichtet": True, "warteschlange": 2, "aelteste": NOW - 3 * DAY, "letzter_fehler": {"msg": "x"}}, NOW)]
     out += [("Fernmeldung", m, det) for _, m, det in dd.fern_findings(
         {"eingerichtet": True, "letzter_fehler": {"time": NOW, "msg": "403"}}, NOW)]
+    inv = [{"id": "restic", "name": "restic-Backup-Passwort", "art": "schluesselbund", "vorhanden": True,
+            "eintraege": [{"state": "warn", "msg": "außerhalb des Geräts gesichert? noch nie bestätigt", "detail": "",
+                           "aussen_bestaetigt": None}]},
+           {"id": "gh", "name": "GitHub-CLI-Anmeldung", "art": "gh", "vorhanden": True,
+            "eintraege": [{"state": "warn", "msg": "ich@github.com: Token im Klartext (~/.config/gh/hosts.yml)",
+                           "detail": ""}]}]
+    for karte in ({"state": "warn", "msg": "Notfallkarte noch nie abgelegt", "detail": ""},
+                  {"state": "warn", "msg": "Notfallkarte veraltet (Zugänge haben sich seit 1.1.2026 geändert)",
+                   "detail": ""}):
+        out += [("Zugänge", m, det) for _, m, det in dd.zugaenge_findings(inv, karte, [])]
     # wörtlich (Befunde direkt in check_*-Funktionen mit Systemzugriff)
     src = (_env.ROOT / "bin/.local/bin/dotdoctor").read_text()
     for sec, msg in [
@@ -99,6 +109,12 @@ class Regeln(unittest.TestCase):
                          "dotdrift:pakete")
         self.assertIsNone(dd.aktion_fuer("Backup", "letztes Backup vor 4 Tagen".upper()))
         self.assertIsNone(dd.aktion_fuer("Hyprland", "letztes Backup vor 4 Tagen"))   # Abschnitt zählt
+
+    def test_zugaenge(self):
+        self.assertEqual(dd.aktion_fuer("Zugänge", "restic-Backup-Passwort: außerhalb … → zugaenge bestaetigt restic"),
+                         "zugang-bestaetigen:restic")
+        self.assertEqual(dd.aktion("zugang-bestaetigen:restic")["befehl"][-1], "restic")
+        self.assertIsNone(dd.aktion("zugang-bestaetigen:x;rm"))
 
     def test_dienst_nur_wenn_eindeutig_ein_benutzerdienst(self):
         f = dd.aktion_fuer

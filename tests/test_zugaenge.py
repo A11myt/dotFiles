@@ -469,6 +469,32 @@ class Erneuern(unittest.TestCase):
         self.assertEqual([k["id"] for k in self.gh_keys], [5])                   # neuer wieder entfernt
 
 
+class DotdoctorAbschnitt(unittest.TestCase):
+    def setUp(self):
+        from test_dotdoctor import dotdoctor
+        self.dd = dotdoctor
+
+    def z(self, zid, art, *eintraege):
+        return {"id": zid, "name": zid.title(), "art": art, "vorhanden": True, "eintraege": list(eintraege)}
+
+    def test_nur_was_zu_tun_ist(self):
+        e = lambda state, msg, **kw: {"state": state, "msg": msg, "detail": "d", **kw}   # noqa: E731
+        inv = [self.z("restic", "schluesselbund", e("ok", "da"), e("warn", "noch nie bestätigt", aussen_bestaetigt=None)),
+               self.z("ssh", "ssh", e("warn", "id_a: ohne Passphrase", typ="ED25519"),
+                      e("warn", "id_rsa: RSA 2048", typ="RSA")),
+               self.z("git-credentials", "datei", e("warn", "vorhanden")),
+               self.z("mail", "schluesselbund", e("warn", "Schlüsselbund nicht erreichbar (…)"))]
+        ab = [{"gruppe": "fremd", "state": "warn", "msg": "Anmelde-Schlüssel „Alt“", "detail": "gh ssh-key delete 2"},
+              {"gruppe": "fremd", "state": "info", "msg": "Anmelde-Schlüssel „Neu“", "detail": ""}]
+        msgs = [m for _, m, _ in self.dd.zugaenge_findings(inv, {"state": "ok", "msg": "", "detail": ""}, ab)]
+        self.assertEqual(msgs, ["Zugänge: Schlüsselbund nicht erreichbar – Einträge nicht prüfbar",
+                                "Restic: noch nie bestätigt → zugaenge bestaetigt restic",
+                                "Ssh: id_rsa: RSA 2048",
+                                "GitHub: Anmelde-Schlüssel „Alt“"])
+        ok = self.dd.zugaenge_findings([self.z("gh", "gh", e("ok", "x"))], {"state": "ok", "msg": "", "detail": ""}, [])
+        self.assertEqual(ok, [("ok", "Zugänge: 1 auf diesem Gerät, nichts offen, Notfallkarte aktuell", "")])
+
+
 class Cli(unittest.TestCase):
     def test_json_und_exit(self):
         with tempfile.TemporaryDirectory() as d:
