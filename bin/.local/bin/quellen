@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""quellen – Stand der Datenquellen der Oberfläche: Warum ist ein Widget leer, seit wann zeigt es alte Daten?
+
+Wetter, Vorhersage, Nachrichten, Mail, Twitch, Kalender und die Wallhaven-Suche holen ihre Daten aus dem Netz.
+Nach jedem echten Abruf melden die Skripte in quickshell/scripts ihren Stand (scripts/quelle.py) nach
+~/.local/state/quickshell/quellen/<name>.json; quellen liest nur diese Dateien (kein Netz, kein Abruf).
+
+  quellen                  Stand aller Quellen: ok, teilweise gestört, gestört (seit wann, Meldung), ruht
+  quellen --json           dasselbe als JSON (für dotdoctor und das Dashboard)
+  quellen zeige <quelle>   Einzelheiten einer Quelle: Skript, Widget, letzter Abruf, letzter Erfolg, Meldung
+
+Bewertung: „gestört“ und „teilweise“ zählen nur, solange die Quelle noch abgerufen wird. Liegt der letzte Abruf
+länger als einen Tag zurück (Widget aus, Rechner aus), gilt sie als „ruht“ und wird nicht angemahnt.
+
+Exit-Code: 0 = alle Quellen in Ordnung oder ruhend, 1 = mindestens eine gestört oder teilweise gestört, 2 = Aufruf falsch.
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+# name → (Titel, Skript in quickshell/scripts, Widget/Ort in der Oberfläche)
+QUELLEN = {
+    "wetter": ("Wetter", "weather.sh", "Leiste (Wetter)"),
+    "vorhersage": ("Vorhersage", "forecast.sh", "Dashboard (Wetter)"),
+    "nachrichten": ("Nachrichten", "news.py", "Dashboard (Nachrichten)"),
+    "mail": ("Mail", "mail.py", "Leiste (Mail) und Dashboard (E-Mail)"),
+    "twitch": ("Twitch", "twitch.py", "Dashboard (Twitch)"),
+    "kalender": ("Kalender", "ical_events.py", "Kalender (SUPER+K) und Dashboard (Termine)"),
+    "wallhaven": ("Wallhaven", "wallhaven.py", "Launcher, Wallpaper online suchen"),
+}
+RUHT_NACH_S = 24 * 3600
+
+
+def ordner() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "quickshell/quellen"
+
+
+def dauer(s: float) -> str:
+    s = max(0, int(s))
+    if s < 90:
+        return f"{s} s"
+    if s < 90 * 60:
+        return f"{round(s / 60)} min"
+    if s < 36 * 3600:
+        return f"{round(s / 3600)} h"
+    return f"{round(s / 86400)} Tagen" if round(s / 86400) != 1 else "einem Tag"
+
+
+def lies(name: str) -> dict | None:
+    try:
+        d = json.loads((ordner() / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get("stand") in ("ok", "teilweise", "fehler") else None
+
+
+def bewerte(name: str, d: dict | None, jetzt: float) -> dict:
+    titel, skript, ort = QUELLEN[name]
+    r = {"quelle": name, "titel": titel, "skript": skript, "ort": ort, "bewertung": "nie", "problem": False,
+         "zeit": None, "letzter_erfolg": None, "meldung": "", "aus_cache": False, "text": "noch nie abgerufen"}
+    if d is None:
+        return r
+    zeit, erfolg = d.get("zeit") or 0, d.get("letzter_erfolg")
+    r.update(zeit=zeit, letzter_erfolg=erfolg, meldung=d.get("meldung") or "", aus_cache=bool(d.get("aus_cache")))
+    if jetzt - zeit > RUHT_NACH_S:
+        r.update(bewertung="ruht", text=f"ruht (letzter Abruf vor {dauer(jetzt - zeit)})")
+    elif d["stand"] == "ok":
+        r.update(bewertung="ok", text=f"ok · vor {dauer(jetzt - zeit)}")
+    elif d["stand"] == "teilweise":
+        r.update(bewertung="teilweise", problem=True, text=f"teilweise gestört · {r['meldung']}")
+    else:
+        seit = f" seit {dauer(jetzt - erfolg)}" if erfolg else ", noch nie erfolgreich"
+        cache = " · zeigt alte Daten" if r["aus_cache"] else ""
+        r.update(bewertung="fehler", problem=True, text=f"gestört{seit}{cache} · {r['meldung'] or 'ohne Meldung'}")
+    return r
+
+
+def alle(jetzt: float | None = None) -> list[dict]:
+    jetzt = time.time() if jetzt is None else jetzt
+    return [bewerte(n, lies(n), jetzt) for n in QUELLEN]
+
+
+ZEICHEN = {"ok": "✓", "teilweise": "!", "fehler": "✗", "ruht": "·", "nie": "·"}
+
+
+def zeige_alle(liste: list[dict]) -> None:
+    breite = max(len(q["titel"]) for q in liste)
+    for q in liste:
+        print(f"{ZEICHEN[q['bewertung']]} {q['titel']:<{breite}}  {q['text']}")
+
+
+def zeige_eine(q: dict, jetzt: float) -> None:
+    def wann(t):
+        return f"{time.strftime('%d.%m. %H:%M', time.localtime(t))} (vor {dauer(jetzt - t)})" if t else "–"
+    print(f"{q['titel']} ({q['quelle']}): {q['text']}")
+    print(f"  Skript:          ~/.config/quickshell/scripts/{q['skript']}")
+    print(f"  Zu sehen in:     {q['ort']}")
+    print(f"  Letzter Abruf:   {wann(q['zeit'])}")
+    print(f"  Letzter Erfolg:  {wann(q['letzter_erfolg'])}")
+    if q["meldung"]:
+        print(f"  Meldung:         {q['meldung']}")
+    if q["aus_cache"]:
+        print("  Anzeige:         alte Daten aus dem Cache")
+
+
+def main(argv: list[str]) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    as_json = "--json" in argv
+    args = [a for a in argv if a != "--json"]
+    falsch = [a for a in args if a.startswith("-")]
+    if falsch:
+        print(f"quellen: unbekannte Option {falsch[0]} (quellen --help)", file=sys.stderr)
+        return 2
+    jetzt = time.time()
+    if not args:
+        liste = alle(jetzt)
+        if as_json:
+            print(json.dumps({"zeit": int(jetzt), "quellen": liste}, ensure_ascii=False, indent=1))
+        else:
+            zeige_alle(liste)
+        return 1 if any(q["problem"] for q in liste) else 0
+    if args[0] == "zeige" and len(args) == 2:
+        if args[1] not in QUELLEN:
+            print(f"quellen: unbekannte Quelle „{args[1]}“ (bekannt: {', '.join(QUELLEN)})", file=sys.stderr)
+            return 2
+        q = bewerte(args[1], lies(args[1]), jetzt)
+        if as_json:
+            print(json.dumps(q, ensure_ascii=False, indent=1))
+        else:
+            zeige_eine(q, jetzt)
+        return 1 if q["problem"] else 0
+    print(f"quellen: unbekannter Aufruf: {' '.join(args)} (quellen --help)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

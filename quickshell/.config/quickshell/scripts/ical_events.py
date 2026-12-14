@@ -17,6 +17,8 @@ import time
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parent))   # python3 -I legt den Skript-Ordner nicht in sys.path
+import quelle  # noqa: E402  (Stand für `quellen`/dotdoctor)
 from zoneinfo import ZoneInfo
 
 from dateutil import tz
@@ -218,6 +220,9 @@ def main() -> int:
         result += [e for e in json.loads(r.stdout or "[]") if e["end"] >= lo_t and e["start"] <= hi_t]
     except (subprocess.TimeoutExpired, ValueError) as e:
         errors.append({"cal": "Obsidian", "error": type(e).__name__})
+    namen = [c.get("name", "?") for c in cals] + ["Obsidian"]
+    fehler = {e["cal"]: e["error"] for e in errors}
+    quelle.setze("kalender", *quelle.aus_fehlern([(n, fehler.get(n)) for n in namen]))
     result.sort(key=lambda e: (e["start"], not e["allDay"]))
     # gleiche Termine (Titel + Beginn) aus Google und Obsidian nur einmal zeigen;
     # die Obsidian-Notiz (Öffnen/Löschen) bleibt am übrigen Eintrag hängen

@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parent))   # python3 -I legt den Skript-Ordner nicht in sys.path
+import quelle  # noqa: E402  (Stand für `quellen`/dotdoctor)
 
 CACHE_S = 15 * 60
 PER_FEED = 15
@@ -101,6 +103,10 @@ def main() -> int:
     # nur gute Ergebnisse cachen (sonst beim nächsten Mal erneut versuchen)
     if any("error" not in x for x in out):
         cache.write_text(text)
+    gestoert = {x["source"] for x in out if x.get("error")}
+    stand, meldung = quelle.aus_fehlern([(f.get("name", "?"), "nicht erreichbar" if f.get("name", "?") in gestoert else None)
+                                         for f in feeds])
+    quelle.setze("nachrichten", stand, meldung)
     print(text)
     return 0
 
