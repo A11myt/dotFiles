@@ -18,9 +18,11 @@
 #   verboten    true = soll es gar nicht geben (Klartext-Zugangsdaten) → ⚠, wenn vorhanden
 #   widerrufen  was tun, wenn das Gerät weg ist (URL oder Handgriff)
 #   erneuern    wie man den Zugang austauscht
+#   sperren     Reihenfolge auf der Notfallkarte (1 = zuerst): was am meisten Schaden anrichten kann, zuerst sperren
 
 [[zugang]]
 id = "restic"
+sperren = 9
 name = "restic-Backup-Passwort"
 art = "schluesselbund"
 attribute = ["backup", "restic-password"]
@@ -32,6 +34,7 @@ erneuern = "restic key add (neues Passwort) → restic key list → restic key r
 
 [[zugang]]
 id = "backup-ziel"
+sperren = 3
 name = "Zugangsdaten Backup-Speicherziel"
 art = "schluesselbund"
 attribute = ["backup", "{konto}"]
@@ -45,6 +48,7 @@ erneuern = "Neuen Schlüssel beim Anbieter anlegen, dann `secret-tool clear back
 
 [[zugang]]
 id = "mail"
+sperren = 4
 name = "Postfach-Passwort"
 art = "schluesselbund"
 attribute = ["service", "qs-mail", "account", "{konto}"]
@@ -57,6 +61,7 @@ erneuern = "Neues App-Passwort anlegen, dann secret-tool store --label=\"Quicksh
 
 [[zugang]]
 id = "kalender"
+sperren = 6
 name = "Geheime Kalender-Adressen"
 art = "datei"
 datei = "~/.local/share/quickshell/calendars.json"
@@ -67,6 +72,7 @@ erneuern = "Neue Adresse in ~/.local/share/quickshell/calendars.json eintragen (
 
 [[zugang]]
 id = "twitch"
+sperren = 7
 name = "Twitch-App-Zugang"
 art = "schluesselbund"
 attribute = ["service", "qs-twitch", "key", "{konto}"]
@@ -77,6 +83,7 @@ erneuern = "secret-tool store --label=\"Quickshell Twitch Secret\" service qs-tw
 
 [[zugang]]
 id = "fernmeldung"
+sperren = 5
 name = "Fernmeldung (ntfy/Gotify, Totmannschalter)"
 art = "schluesselbund"
 attribute = ["service", "fernmeldung", "key", "{konto}"]
@@ -87,6 +94,7 @@ erneuern = "fernmeldung einrichten"
 
 [[zugang]]
 id = "ssh"
+sperren = 2
 name = "SSH-Schlüssel"
 art = "ssh"
 wofuer = "Anmeldung bei GitHub und Servern (Backup-Ziel per SFTP)"
@@ -96,6 +104,7 @@ erneuern = "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 (mit Passphrase), Passphr
 
 [[zugang]]
 id = "gpg"
+sperren = 8
 name = "GPG-Schlüssel"
 art = "gpg"
 wofuer = "Signieren/Entschlüsseln (z. B. Commits, pass)"
@@ -104,6 +113,7 @@ erneuern = "gpg --quick-set-expire <fingerprint> 1y (verlängern) oder neuen Sch
 
 [[zugang]]
 id = "gh"
+sperren = 1
 name = "GitHub-CLI-Anmeldung"
 art = "gh"
 wofuer = "gh und git push über HTTPS (gh auth git-credential)"
@@ -113,6 +123,7 @@ erneuern = "gh auth login --secure-storage"
 
 [[zugang]]
 id = "git-credentials"
+sperren = 1
 name = "Git-Zugangsdaten im Klartext"
 art = "datei"
 datei = "~/.git-credentials"
@@ -123,6 +134,7 @@ erneuern = "Datei löschen; gh auth setup-git"
 
 [[zugang]]
 id = "netrc"
+sperren = 1
 name = ".netrc (Passwörter im Klartext)"
 art = "datei"
 datei = "~/.netrc"

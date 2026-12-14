@@ -12,11 +12,21 @@ und Eckdaten (Fingerabdruck, Alter, Ablauf, Passphrase), NIE die Werte.
                            SSH-/GPG-Schlüssel dieses Geräts gegen die bei GitHub hinterlegten: wo ist welcher
                            hinterlegt, welche Schlüssel bei GitHub gehören zu keinem Schlüssel hier (⚠, wenn seit
                            einem Jahr unbenutzt). GitHub wird höchstens einmal am Tag gefragt (--frisch: jetzt)
+  zugaenge notfall [--diff]
+                           Notfallkarte „Gerät verloren“: was in welcher Reihenfolge sperren (mit Links, Konten,
+                           Fingerabdrücken, GitHub-Schlüssel-ids), was zum Wiederherstellen nötig ist. Keine
+                           Passwörter. Gespeichert in ~/.local/state/zugaenge/notfallkarte.md; --diff: was hat sich
+                           seit der letzten Karte geändert
+  zugaenge bestaetigt <id|notfallkarte> [notiz]
+                           vermerken, dass ein Zugang mit „aussen“ (restic-Passwort, Backup-Ziel) auch außerhalb des
+                           Geräts liegt bzw. dass die aktuelle Notfallkarte abgelegt ist. Ohne Bestätigung, nach
+                           einem Jahr oder wenn sich die Karte ändert: ⚠
 
 Exit-Code: 0 = in Ordnung (auch mit ⚠), 1 = mindestens ein ✗, 2 = Aufruf oder Katalog falsch.
 """
 import base64
 import hashlib
+import socket
 import json
 import os
 import re
@@ -37,7 +47,7 @@ JSON_FORMAT = 1
 ARTEN = ("schluesselbund", "datei", "ssh", "gpg", "gh")
 FELDER = {"id": str, "name": str, "art": str, "attribute": list, "konten": list, "konten_json": str,
           "konten_feld": str, "konten_bash": str, "konten_var": str, "datei": str, "zaehlen": bool, "wofuer": str,
-          "pflicht": bool, "aussen": bool, "verboten": bool, "widerrufen": str, "erneuern": str}
+          "pflicht": bool, "aussen": bool, "verboten": bool, "widerrufen": str, "erneuern": str, "sperren": int}
 PFLICHT = ("id", "name", "art", "wofuer", "widerrufen", "erneuern")
 
 GPG_WARN_TAGE = 30              # Ablauf eines GPG-Schlüssels so früh ankündigen
@@ -486,6 +496,14 @@ def github_daten(max_alter: float | None = GITHUB_EVERY, holer=None) -> dict | N
     return neu
 
 
+def github_cache() -> dict | None:
+    """Letzter GitHub-Stand ohne Netz (für Notfallkarte/Inventar), None = noch nie geholt."""
+    try:
+        return json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def github_abgleich(inv: list[dict], gh: dict, now: float) -> list[dict]:
     """Lokale Schlüssel ↔ GitHub als Einträge (state, msg, detail) – Gruppen „hier“, „fremd“, „rechte“."""
     out = []
@@ -578,9 +596,136 @@ def github_text(ab: list[dict], gh: dict, now: float, farbe: bool = True) -> str
     return "\n".join(zeilen)
 
 
+# ── Außerhalb gesichert? Notfallkarte (zugaenge bestaetigt, zugaenge notfall) ──
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "zugaenge"
+BESTAETIGT_TAGE = 365           # „liegt außerhalb“ jährlich neu bestätigen (Passwortmanager gewechselt? Zettel weg?)
+KARTE = "notfallkarte"          # Pseudo-id für „Notfallkarte ausgedruckt/abgelegt“
+
+
+def bestaetigt_laden() -> dict:
+    try:
+        d = json.loads((STATE / "bestaetigt.json").read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def bestaetigen(zid: str, notiz: str = "", karte: str = "", now: float | None = None) -> dict:
+    d = bestaetigt_laden()
+    d[zid] = {"zeit": int(time.time() if now is None else now), "notiz": notiz}
+    if karte:
+        d[zid]["karte"] = karte
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = STATE / "bestaetigt.json.tmp"
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1))
+    tmp.replace(STATE / "bestaetigt.json")
+    return d
+
+
+def aussen_eintrag(z: dict, best: dict, now: float) -> dict | None:
+    """Für Zugänge mit aussen = true: liegt der Wert (bestätigt) auch außerhalb des Geräts?"""
+    if not z.get("aussen") or not z["vorhanden"]:
+        return None
+    b = best.get(z["id"])
+    hinweis = f"zugaenge bestaetigt {z['id']}  (wenn er im Passwortmanager/auf Papier liegt)"
+    if not b:
+        return eintrag("warn", "außerhalb des Geräts gesichert? noch nie bestätigt – bei Verlust wäre er weg", hinweis,
+                       aussen_bestaetigt=None)
+    tage = int((now - b.get("zeit", 0)) // 86400)
+    if tage > BESTAETIGT_TAGE:
+        return eintrag("warn", f"außerhalb gesichert – zuletzt vor {tage} Tagen bestätigt (noch aktuell?)", hinweis,
+                       aussen_bestaetigt=b.get("zeit"))
+    return eintrag("ok", f"außerhalb gesichert (bestätigt {_tage(now - b.get('zeit', 0))}"
+                   + (f": {b['notiz']}" if b.get("notiz") else "") + ")", aussen_bestaetigt=b.get("zeit"))
+
+
+def mit_aussen(inv: list[dict], best: dict, now: float) -> list[dict]:
+    """Inventar um die Außerhalb-Bestätigung ergänzen (verschlechtert ggf. den Zustand des Zugangs)."""
+    for z in inv:
+        e = aussen_eintrag(z, best, now)
+        if e:
+            z["eintraege"].append(e)
+            if RANG[e["state"]] > RANG[z["state"]]:
+                z["state"] = e["state"]
+    return inv
+
+
+def _wiederherstellen_befehl() -> str:
+    try:
+        for line in (DOTFILES / "docs/WIEDERHERSTELLUNG.md").read_text(encoding="utf-8").splitlines():
+            if "bootstrap.sh | bash" in line and "curl" in line:
+                return line.strip().strip("`")
+    except OSError:
+        pass
+    return "bootstrap.sh aus dem Dotfiles-Repo (siehe docs/WIEDERHERSTELLUNG.md)"
+
+
+def notfallkarte(inv: list[dict], kat: list[dict], gh: dict | None, now: float, host: str | None = None) -> str:
+    """Markdown-Karte „Gerät verloren“: was in welcher Reihenfolge sperren, was zum Wiederherstellen nötig ist.
+    Enthält Konten und Fingerabdrücke (nie Geheimnisse) – gehört ausgedruckt/in den Passwortmanager, nicht ins Repo."""
+    host = host or socket.gethostname()
+    rang = {z["id"]: z.get("sperren", 99) for z in kat}
+    gh_auth = {k["fingerabdruck"]: k for k in ((gh or {}).get("listen", {}).get("auth") or [])}
+    zeilen = [f"# Notfallkarte: {host} verloren oder gestohlen", "",
+              f"Stand {time.strftime('%d.%m.%Y', time.localtime(now))} · erzeugt mit `zugaenge notfall` · "
+              f"neu erzeugen, wenn sich Schlüssel oder Konten ändern.", "",
+              "Enthält keine Passwörter, nur was wo zu sperren ist. Ausdrucken oder in den Passwortmanager legen – "
+              "nicht (nur) auf diesem Gerät.", "",
+              "## 1. Sofort sperren (in dieser Reihenfolge)", ""]
+    n = 0
+    for z in sorted((z for z in inv if z["vorhanden"]), key=lambda z: (rang.get(z["id"], 99), z["name"])):
+        n += 1
+        zeilen.append(f"{n}. **{z['name']}** – {z['widerrufen']}")
+        for e in z["eintraege"]:
+            if not e["vorhanden"] or "aussen_bestaetigt" in e:
+                continue
+            if z["art"] == "ssh" and e.get("fingerabdruck"):
+                k = gh_auth.get(e["fingerabdruck"])
+                bei = f" – bei GitHub als „{k['titel']}“ (`gh ssh-key delete {k['id']}`)" if k else ""
+                zeilen.append(f"   - `{e['datei']}` {e['fingerabdruck']}{bei}")
+            elif z["art"] == "gpg" and e.get("fingerabdruck"):
+                zeilen.append(f"   - {e['fingerabdruck']}"
+                              + ("" if e.get("widerrufszertifikat") else " (kein Widerrufszertifikat gefunden)"))
+            elif e.get("konto"):
+                zeilen.append(f"   - {e['konto']}")
+    if not n:
+        zeilen.append("(keine Zugänge auf diesem Gerät gefunden)")
+    zeilen += ["", "## 2. Zum Wiederherstellen brauchst du (nicht auf diesem Gerät!)", ""]
+    for z in inv:
+        if z["aussen"]:
+            zeilen.append(f"- **{z['name']}** – {z['wofuer']}")
+    zeilen += ["- **Login-Passwort**, das du wieder verwenden willst (es entsperrt den Schlüsselbund)", "",
+               "Neuer Rechner: Arch installieren, dann", "", "```", _wiederherstellen_befehl(), "```", "",
+               "Danach `backup anbinden` (fragt das restic-Passwort) und `backup zurueckholen` – Anleitung: "
+               "docs/WIEDERHERSTELLUNG.md im Dotfiles-Repo.", "",
+               "## 3. Danach", "",
+               "- Neue Schlüssel erzeugen und hinterlegen (`zugaenge erneuern ssh`), App-Passwörter neu anlegen.",
+               "- `zugaenge` auf dem neuen Gerät: alles ✓? Dann neue Notfallkarte erzeugen und ablegen.", ""]
+    return "\n".join(zeilen)
+
+
+def karten_stand(karte: str) -> str:
+    """Prüfsumme der Karte ohne die Datumszeile – ändert sich nur, wenn sich der Inhalt ändert."""
+    inhalt = "\n".join(line for line in karte.splitlines() if not line.startswith("Stand "))
+    return hashlib.sha256(inhalt.encode()).hexdigest()[:12]
+
+
+def karten_eintrag(karte: str, best: dict, now: float) -> dict:
+    """Ist die abgelegte Notfallkarte noch aktuell?"""
+    b = best.get(KARTE)
+    stand = karten_stand(karte)
+    if not b:
+        return eintrag("warn", "Notfallkarte noch nie abgelegt", "zugaenge notfall, ausdrucken/in den Passwortmanager, "
+                       "dann zugaenge bestaetigt notfallkarte", vorhanden=False, stand=stand)
+    if b.get("karte") != stand:
+        return eintrag("warn", f"Notfallkarte veraltet (Zugänge haben sich seit {_datum(b.get('zeit', 0))} geändert)",
+                       "zugaenge notfall --diff, neu ablegen, dann zugaenge bestaetigt notfallkarte", stand=stand)
+    return eintrag("ok", f"Notfallkarte aktuell (abgelegt {_tage(now - b.get('zeit', 0))})", stand=stand)
+
+
 # ── Ausgabe ────────────────────────────────────────────────────────
 
-def text(inv: list[dict], farbe: bool = True) -> str:
+def text(inv: list[dict], farbe: bool = True, karte: dict | None = None) -> str:
     sym = C if farbe else {"ok": "✓", "warn": "⚠", "fail": "✗", "info": "·"}
     zeilen = []
     for z in inv:
@@ -589,8 +734,12 @@ def text(inv: list[dict], farbe: bool = True) -> str:
             zeilen.append(f"    {sym[e['state']]} {e['msg']}")
             for d in filter(None, e["detail"].splitlines()):
                 zeilen.append(f"        {d}")
+    if karte:
+        zeilen.append(f"{sym[karte['state']]} {karte['msg']}")
+        zeilen += [f"        {d}" for d in karte["detail"].splitlines() if d]
     da = sum(1 for z in inv if z["vorhanden"])
-    warn = sum(1 for z in inv for e in z["eintraege"] if e["state"] in ("warn", "fail"))
+    warn = sum(1 for z in inv for e in z["eintraege"] if e["state"] in ("warn", "fail")) + \
+        (karte is not None and karte["state"] == "warn")
     zeilen.append("")
     zeilen.append(f"{da} von {len(inv)} Zugängen auf diesem Gerät, "
                   + (f"{warn} Hinweis{'e' if warn != 1 else ''}" if warn else "keine Hinweise")
@@ -618,20 +767,64 @@ def exit_code(inv: list[dict]) -> int:
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     flags = {a for a in argv if a.startswith("--")}
-    unbekannt = flags - {"--json", "--frisch"}
+    unbekannt = flags - {"--json", "--frisch", "--diff"}
     if unbekannt:
         print(f"zugaenge: unbekannte Option {sorted(unbekannt)[0]} (zugaenge --help)", file=sys.stderr)
         return 2
     cmd = args[0] if args else "liste"
     farbe = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     if cmd in ("liste", "inventar"):
-        inv = inventar(katalog_laden())
+        now = time.time()
+        kat = katalog_laden()
+        best = bestaetigt_laden()
+        inv = mit_aussen(inventar(kat, now), best, now)
+        karte = karten_eintrag(notfallkarte(inventar(kat, now), kat, github_cache(), now), best, now)
         if "--json" in flags:
-            print(json.dumps({"format": JSON_FORMAT, "zeit": int(time.time()), "zugaenge": inv},
+            print(json.dumps({"format": JSON_FORMAT, "zeit": int(now), "zugaenge": inv, "notfallkarte": karte},
                              ensure_ascii=False, indent=1))
         else:
-            print(text(inv, farbe))
+            print(text(inv, farbe, karte))
         return exit_code(inv)
+    if cmd == "notfall":
+        now = time.time()
+        kat = katalog_laden()
+        karte = notfallkarte(inventar(kat, now), kat, github_daten(GITHUB_EVERY), now)
+        ziel = STATE / "notfallkarte.md"
+        if "--diff" in flags:
+            import difflib
+            def zeilen(t: str) -> list[str]:                 # Datum zählt nicht als Änderung
+                return [z for z in t.rstrip("\n").splitlines() if not z.startswith("Stand ")]
+            try:
+                alt = zeilen(ziel.read_text(encoding="utf-8"))
+            except OSError:
+                alt = []
+            print("\n".join(difflib.unified_diff(alt, zeilen(karte), "abgelegt", "jetzt", lineterm=""))
+                  or "keine Änderung seit der letzten Karte")
+            return 0
+        STATE.mkdir(parents=True, exist_ok=True)
+        ziel.touch(mode=0o600)                              # Konten/Fingerabdrücke: nur für dich lesbar
+        ziel.chmod(0o600)
+        ziel.write_text(karte.rstrip("\n") + "\n", encoding="utf-8")
+        print(karte)
+        print(f"\n→ gespeichert: {tilde(ziel)}. Ausdrucken/in den Passwortmanager legen, dann: "
+              f"zugaenge bestaetigt {KARTE}", file=sys.stderr)
+        return 0
+    if cmd == "bestaetigt" and len(args) >= 2:
+        kat = katalog_laden()
+        zid, notiz = args[1], " ".join(args[2:])
+        if zid == KARTE:
+            now = time.time()
+            stand = karten_stand(notfallkarte(inventar(kat, now), kat, github_cache(), now))
+            bestaetigen(zid, notiz, karte=stand)
+            print("Notfallkarte als abgelegt vermerkt.")
+            return 0
+        aussen = [z["id"] for z in kat if z.get("aussen")]
+        if zid not in aussen:
+            print(f"zugaenge: bestätigen geht für {', '.join(aussen + [KARTE])}", file=sys.stderr)
+            return 2
+        bestaetigen(zid, notiz)
+        print(f"Vermerkt: {zid} liegt außerhalb des Geräts" + (f" ({notiz})" if notiz else "") + ".")
+        return 0
     if cmd == "github":
         now = time.time()
         gh = github_daten(None if "--frisch" in flags else GITHUB_EVERY)

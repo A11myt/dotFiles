@@ -310,6 +310,67 @@ class GitHub(Base):
         self.assertEqual(zugaenge.github_daten(None, lambda: offline)["listen"]["auth"], [])   # alter Stand bleibt
 
 
+class Notfall(Base):
+    def setUp(self):
+        super().setUp()
+        self.patch(STATE=self.home / ".local/state/zugaenge", CACHE=self.home / ".cache/zugaenge/github.json")
+        self.secrets.update({("backup", "restic-password"), ("service", "qs-mail", "account", "a@example.org")})
+        self.write(".local/share/quickshell/mail.json", json.dumps([{"user": "a@example.org"}]))
+        self.ausgaben["gh"] = (0, json.dumps({"hosts": {"github.com": [
+            {"state": "success", "login": "ich", "host": "github.com", "tokenSource": "keyring"}]}}))
+
+    def karte(self, now=NOW, gh=None):
+        kat = katalog()
+        return zugaenge.notfallkarte(zugaenge.inventar(kat, now), kat, gh, now, host="laptop")
+
+    def test_aussen_bestaetigen(self):
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW), {}, NOW)
+        self.assertEqual(inv[0]["state"], "warn")
+        self.assertIn("zugaenge bestaetigt restic", inv[0]["eintraege"][-1]["detail"])
+        best = zugaenge.bestaetigen("restic", "Bitwarden", now=NOW - 10 * TAG)
+        self.assertEqual(zugaenge.bestaetigt_laden(), best)
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW), best, NOW)
+        self.assertEqual(inv[0]["state"], "ok")
+        self.assertIn("Bitwarden", inv[0]["eintraege"][-1]["msg"])
+        inv = zugaenge.mit_aussen(zugaenge.inventar([eintrag("restic")], NOW + 400 * TAG), best, NOW + 400 * TAG)
+        self.assertEqual(inv[0]["state"], "warn")                        # nach über einem Jahr neu bestätigen
+        self.assertIsNone(zugaenge.aussen_eintrag({"aussen": True, "vorhanden": False, "id": "x"}, {}, NOW))
+
+    def test_karte_reihenfolge_und_inhalt(self):
+        gh = {"listen": {"auth": []}}
+        k = self.karte(gh=gh)
+        self.assertIn("# Notfallkarte: laptop verloren", k)
+        sperren = k.split("## 2.")[0]
+        self.assertLess(sperren.index("GitHub-CLI"), sperren.index("Postfach"))
+        self.assertLess(sperren.index("Postfach"), sperren.index("restic"))
+        self.assertIn("a@example.org", sperren)
+        self.assertNotIn(GEHEIM, k)
+        self.assertNotIn("Twitch", k)                                    # nicht eingerichtet → nicht auf der Karte
+        self.assertIn("bootstrap.sh | bash", k)
+        self.assertIn("restic-Backup-Passwort", k.split("## 2.")[1])
+
+    def test_kartenstand(self):
+        a, b = self.karte(NOW), self.karte(NOW + 3 * TAG)
+        self.assertNotEqual(a, b)                                        # anderes Datum …
+        self.assertEqual(zugaenge.karten_stand(a), zugaenge.karten_stand(b))   # … gleicher Stand
+        self.assertEqual(zugaenge.karten_eintrag(a, {}, NOW)["state"], "warn")
+        best = zugaenge.bestaetigen(zugaenge.KARTE, karte=zugaenge.karten_stand(a), now=NOW)
+        self.assertEqual(zugaenge.karten_eintrag(b, best, NOW)["state"], "ok")
+        self.secrets.add(("service", "qs-twitch", "key", "client_id"))  # neuer Zugang → Karte veraltet
+        e = zugaenge.karten_eintrag(self.karte(), best, NOW)
+        self.assertEqual(e["state"], "warn")
+        self.assertIn("veraltet", e["msg"])
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen fehlt")
+    def test_karte_mit_github_id(self):
+        p = self.home / ".ssh/id_ed25519"
+        p.parent.mkdir()
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(p)], check=True)
+        fp = zugaenge.ssh_fp_aus_text(p.with_suffix(".pub").read_text())
+        k = self.karte(gh={"listen": {"auth": [{"id": 77, "titel": "Laptop", "fingerabdruck": fp}]}})
+        self.assertIn(f"`~/.ssh/id_ed25519` {fp} – bei GitHub als „Laptop“ (`gh ssh-key delete 77`)", k)
+
+
 class Cli(unittest.TestCase):
     def test_json_und_exit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -325,6 +386,19 @@ class Cli(unittest.TestCase):
             self.assertIn("restic key add", r.stdout)
             r = subprocess.run([str(TOOL), "zeige", "gibtsnicht"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 2)
+            r = subprocess.run([str(TOOL), "bestaetigt", "ssh"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2)                    # nur Zugänge mit aussen = true
+            r = subprocess.run([str(TOOL), "bestaetigt", "restic", "Passwortmanager"], capture_output=True,
+                               text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Passwortmanager", (Path(d) / ".local/state/zugaenge/bestaetigt.json").read_text())
+            r = subprocess.run([str(TOOL), "notfall"], capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            karte = Path(d) / ".local/state/zugaenge/notfallkarte.md"
+            self.assertEqual(karte.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(GEHEIM, karte.read_text())
+            r = subprocess.run([str(TOOL), "notfall", "--diff"], capture_output=True, text=True, env=env, timeout=60)
+            self.assertIn("keine Änderung", r.stdout)
 
 
 if __name__ == "__main__":
