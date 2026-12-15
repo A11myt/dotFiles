@@ -308,6 +308,11 @@ def _schreibe(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def gleiche_monitore(a: dict, mons: list[dict]) -> bool:
+    """Gilt der gemerkte Stand noch? Nur die Menge zählt – nach dem Anwenden ändert sich die Reihenfolge (Position)."""
+    return sorted(a.get("monitore") or []) == sorted(m["name"] for m in mons)
+
+
 def verlauf(zeile: str) -> None:
     """Kurzer Verlauf der Profilwechsel (letzte 200 Zeilen) – für dotdoctor und die Fehlersuche."""
     path = STATE / "verlauf.log"
@@ -450,7 +455,7 @@ def merken(name: str, mons: list[dict], ersetzen: bool) -> int:
 # ── Ausgabe ────────────────────────────────────────────────────────────────
 def zustand(profile: list[dict], mons: list[dict]) -> dict:
     a = aktiv()
-    gleiche = a.get("monitore") == [m["name"] for m in mons]
+    gleiche = gleiche_monitore(a, mons)
     p = passende(profile, mons)
     return {"monitore": mons,
             "aktiv": a.get("profil", "") if gleiche else "",
@@ -548,7 +553,7 @@ def main(argv: list[str]) -> int:
             return 0        # Deckel auf ändert einen gewählten Schnellmodus nicht
         a = aktiv()
         if cmd == "deckel" and a.get("quelle") == "modus" and a.get("profil") in MODI \
-                and a.get("monitore") == [m["name"] for m in mons]:
+                and gleiche_monitore(a, mons):
             try:        # gewählten Schnellmodus behalten, nur den Deckel berücksichtigen
                 return anwenden(modus_profil(a["profil"], mons), mons, "modus", probe, deckel_zu=zu)
             except ValueError:
@@ -559,7 +564,7 @@ def main(argv: list[str]) -> int:
         modus = args[1]
         if modus == "weiter":
             a = aktiv()
-            gleiche = a.get("monitore") == [m["name"] for m in mons]
+            gleiche = gleiche_monitore(a, mons)
             modus = naechster_modus(a.get("profil", "") if gleiche else "")
         try:
             profil = modus_profil(modus, mons)

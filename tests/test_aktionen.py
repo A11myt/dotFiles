@@ -110,6 +110,11 @@ def echte_meldungen() -> list[tuple[str, str, str]]:
     assert lock in nvp_src.read_text()
     s["hinweise"].append(lock + " (:Lazy update?)")
     out += [("Neovim", m, det) for _, m, det in dd.nvim_findings(s)]
+    # Bildschirme: kein Profil angewendet, Laptop-Bildschirm trotz offenem Deckel aus
+    mons = [{"name": "eDP-1", "intern": True, "aus": True}, {"name": "DP-3", "intern": False, "aus": False}]
+    for z in ({"monitore": mons, "aktiv": "", "auto": "a", "quelle": ""},
+              {"monitore": mons, "aktiv": "a", "auto": "a", "quelle": "auto", "deckel_zu": True}):
+        out += [("Bildschirme", m, det) for _, m, det in dd.bildschirm_findings(z, "", [], "offen")]
     return out
 
 
