@@ -212,6 +212,9 @@ Prozess, lange Module zuerst nach den Zeiten des letzten Laufs in `~/.cache/dotf
 fehlgeschlagene Module mit voller Ausgabe und mit `--langsam N` die langsamsten Tests; `--json` für Auswertungen.
 Jedes Modul bekommt ein eigenes, leeres `$HOME` (Caches unter `~/.cache` bleiben echt): Tests können das echte Home
 nicht verändern, und was ein Modul dort hinterlässt, meldet der Läufer (in `./check.sh` mit `--streng` als Fehler).
+`--ohne-netz` startet jedes Modul in einem eigenen Netz-Namespace (`unshare`, ohne root; Loopback geht, nach außen
+nichts) – so läuft es in `./check.sh`. So fiel auf, dass der QML-Prüfstand Vorschaubilder der Online-Suche wirklich
+von wallhaven.cc lud.
 **Flacker-Jagd:** `tests/lauf.py --wiederholen 5 [-j 6] [muster]` lässt jedes Modul mehrfach gleichzeitig laufen
 (also unter Last) und meldet je Test „immer rot“ oder „flackert (k von n Läufen rot)“.
 

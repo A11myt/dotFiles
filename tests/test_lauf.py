@@ -1,4 +1,7 @@
 """tests/lauf.py: Auswertung der unittest-Ausgabe und Auswahl der Module."""
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,7 +48,8 @@ class Parse(unittest.TestCase):
 
 class Flackern(unittest.TestCase):
     def test_immer_rot_und_flackert(self):
-        res = [{"modul": "test_a.py", "rot": ["test_a.A.x", "test_a.A.y"]}, {"modul": "test_a.py", "rot": ["test_a.A.x"]},
+        res = [{"modul": "test_a.py", "rot": ["test_a.A.x", "test_a.A.y"]},
+               {"modul": "test_a.py", "rot": ["test_a.A.x"]},
                {"modul": "test_a.py", "rot": []}, {"modul": "test_b.py", "rot": []}]
         fl = lauf.flackern(res, 2)
         self.assertEqual(fl["test_a.py"]["test_a.A.x"]["art"], "immer rot")
@@ -54,7 +58,8 @@ class Flackern(unittest.TestCase):
 
     def test_rote_tests_aus_der_ausgabe(self):
         self.assertEqual(lauf.parse(OUT, 1)["rot"], ["test_a.A.test_x"])
-        self.assertEqual(lauf.parse("ImportError: kaputt\n", 1)["rot"], ["(Modul lässt sich nicht laden oder bricht ab)"])
+        self.assertEqual(lauf.parse("ImportError: kaputt\n", 1)["rot"],
+                         ["(Modul lässt sich nicht laden oder bricht ab)"])
 
 
 class Isolation(unittest.TestCase):
@@ -76,6 +81,18 @@ class Isolation(unittest.TestCase):
             (h / ".local/link").symlink_to("/gibtsnicht")
             self.assertEqual(lauf.home_spuren(h), ["~/.config/a", "~/.local/link"])
             self.assertEqual(lauf.home_spuren(h, grenze=1), ["~/.config/a", "…"])
+
+
+@unittest.skipUnless(lauf.netz_abschaltbar(), "unshare --net geht hier nicht")
+class OhneNetz(unittest.TestCase):
+    def test_loopback_ja_aussen_nein_eigene_uid(self):
+        code = ("import os, socket\n"
+                "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()\n"
+                "socket.create_connection(s.getsockname(), timeout=2)\n"
+                "try:\n    socket.create_connection(('192.0.2.1', 80), timeout=2); print('netz')\n"
+                "except OSError:\n    print('ohne', os.getuid())\n")
+        r = subprocess.run([*lauf.OHNE_NETZ, sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.stdout.split(), ["ohne", str(os.getuid())], r.stderr)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Unit-Tests parallel je Modul ausführen – wie `python3 -m unittest discover -s tests`, aber schneller und mit Zeiten.
+"""Unit-Tests parallel je Modul ausführen – wie `python3 -m unittest discover -s tests`, aber schneller, mit Zeiten
+und abgeschottet (eigenes $HOME, auf Wunsch ohne Netz).
 
 Aufruf (aus dem Repo oder von überall):
   tests/lauf.py                      alle Module in tests/test_*.py, parallel (Standard: so viele wie Kerne)
@@ -13,8 +14,10 @@ Aufruf (aus dem Repo oder von überall):
 Jedes Modul läuft in einem eigenen Prozess (`unittest discover -p <modul>`), so stören sich Module nicht über
 globalen Zustand. Jedes Modul bekommt ein eigenes, leeres $HOME (Caches bleiben die echten, damit nichts neu geladen
 wird): Tests dürfen das echte Home nie anfassen. Was danach in diesem Home liegt, hätte das echte getroffen und wird
-als ⚠ gemeldet (mit --streng als Fehler); --echtes-home schaltet das ab. Die Laufzeiten des letzten Laufs liegen in ~/.cache/dotfiles-tests/dauer.json; lange Module
-starten zuerst, damit der Lauf nicht auf einen Nachzügler wartet.
+als ⚠ gemeldet (mit --streng als Fehler); --echtes-home schaltet das ab. Mit --ohne-netz läuft jedes Modul in
+einem eigenen Netz-Namespace ohne Verbindung nach außen (unshare, ohne root): Tests, die heimlich Netz brauchen,
+werden rot statt bei Netzausfall zu flackern. Die Laufzeiten des letzten Laufs liegen in
+~/.cache/dotfiles-tests/dauer.json; lange Module starten zuerst, damit der Lauf nicht auf einen Nachzügler wartet.
 
 Exit-Code: 0 = alle grün, 1 = mindestens ein Modul fehlgeschlagen, 2 = falscher Aufruf.
 """
@@ -98,13 +101,29 @@ def home_spuren(home: Path, grenze: int = 8) -> list[str]:
     return out
 
 
-def run_module(f: str, env: dict, isolieren: bool = True) -> dict:
+# Eigener Netz-Namespace mit Loopback (lokale Testserver gehen), aber ohne Verbindung nach außen. Loopback
+# einschalten darf nur root im Namespace – danach ein innerer User-Namespace, damit die Tests mit der eigenen UID
+# laufen (Tests mit „nur als root“ sollen sich nicht anders verhalten).
+OHNE_NETZ = ["unshare", "--net", "--map-root-user", "sh", "-c",
+             'u=$1 g=$2; shift 2; ip link set lo up && exec unshare --user --map-user="$u" --map-group="$g" -- "$@"',
+             "sh", str(os.getuid()), str(os.getgid())]
+
+
+def netz_abschaltbar() -> bool:
+    try:
+        return subprocess.run([*OHNE_NETZ, "true"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def run_module(f: str, env: dict, isolieren: bool = True, vorne: list[str] | None = None) -> dict:
     t0 = time.monotonic()
     home = Path(tempfile.mkdtemp(prefix=f"dotfiles-test-home-{f[5:-3]}-")) if isolieren else None
     if home:
         env = isoliert(env, home)
-    p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", f, "--durations", "0"],
-                       cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", f, "--durations", "0"]
+    p = subprocess.run([*(vorne or []), *cmd], cwd=ROOT, env=env, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
     out = p.stdout + p.stderr
     res = parse(out, p.returncode)
     res.update(modul=f, rc=p.returncode, s=round(time.monotonic() - t0, 2), ausgabe=DURATIONS.sub("", out),
@@ -137,13 +156,13 @@ def fmt(s: float) -> str:
     return f"{int(s // 60)}m{s % 60:04.1f}s" if s >= 60 else f"{s:.1f}s"
 
 
-def run(files: list[str], jobs: int, report=None, isolieren: bool = True) -> list[dict]:
+def run(files: list[str], jobs: int, report=None, isolieren: bool = True, vorne: list[str] | None = None) -> list[dict]:
     dauer = load_dauer()
     order = sorted(files, key=lambda f: -dauer.get(f, 1e6))      # Unbekannte zuerst, dann die langsamsten
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     results = []
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
-        futs = [ex.submit(run_module, f, env, isolieren) for f in order]
+        futs = [ex.submit(run_module, f, env, isolieren, vorne) for f in order]
         for fut in cf.as_completed(futs):
             r = fut.result()
             results.append(r)
@@ -157,7 +176,8 @@ def summary(results: list[dict], wall: float, jobs: int) -> dict:
     tot = {k: sum(r[k] for r in results) for k in ("tests", "failures", "errors", "skipped")}
     slow = sorted((t | {"modul": r["modul"]} for r in results for t in r["langsam"]), key=lambda t: -t["s"])
     spuren = {r["modul"]: r["home"] for r in results if r.get("home")}
-    return {"ok": all(r["ok"] for r in results), **tot, "home": spuren, "module": len(results), "s": round(wall, 2), "jobs": jobs,
+    return {"ok": all(r["ok"] for r in results), **tot, "home": spuren, "module": len(results), "s": round(wall, 2),
+            "jobs": jobs,
             "fehlgeschlagen": [r["modul"] for r in results if not r["ok"]], "langsam": slow}
 
 
@@ -179,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--langsam", type=int, default=0, metavar="N", help="die N langsamsten Tests zeigen")
     ap.add_argument("--json", action="store_true", help="Ergebnis als JSON")
     ap.add_argument("--echtes-home", action="store_true", help="Module mit dem echten $HOME laufen lassen")
+    ap.add_argument("--ohne-netz", action="store_true", help="jedes Modul ohne Netz (eigener Netz-Namespace)")
     ap.add_argument("--streng", action="store_true", help="Spuren im $HOME sind ein Fehler statt ⚠")
     ap.add_argument("--wiederholen", type=int, default=1, metavar="N", help="jedes Modul N× (Flacker-Jagd)")
     a = ap.parse_args(argv)
@@ -196,7 +217,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\n✗ {r['modul']} (Exit {r['rc']}, {fmt(r['s'])})\n{r['ausgabe'].rstrip()}\n", flush=True)
 
     t0 = time.monotonic()
-    results = run(files, jobs, report, not a.echtes_home)
+    vorne = None
+    if a.ohne_netz:
+        if netz_abschaltbar():
+            vorne = OHNE_NETZ
+        elif not a.json:
+            print("⚠ --ohne-netz: unshare --net geht hier nicht (User-Namespaces aus?) – Tests laufen mit Netz")
+    results = run(files, jobs, report, not a.echtes_home, vorne)
     s = summary(results, time.monotonic() - t0, jobs)
     if a.streng and s["home"]:
         s["ok"] = False
