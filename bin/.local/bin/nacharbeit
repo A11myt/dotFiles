@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""nacharbeit – einmalige Nacharbeiten nach einem Update der Dotfiles (wie Datenbank-Migrationen).
+
+Manches lässt sich nicht durch neue Links erledigen: alte Links müssen weg, Dateien umziehen, ein Dienst muss einmal
+neu starten. Statt „Nach Merge von PR #X auf dem ThinkPad … ausführen“ liegt so ein Schritt als Skript in
+nacharbeiten/NNNN-name.sh im Repo. Jedes prüft selbst, ob es auf diesem Rechner nötig ist (`noetig`), und erledigt
+es (`ausfuehren`). Was erledigt ist, merkt sich der Rechner und fragt nie wieder; auf einem frischen Rechner ist
+meist nichts nötig.
+
+  nacharbeit                  Übersicht: was ist offen, erledigt, nicht nötig, fehlgeschlagen
+  nacharbeit liste [--json]   dasselbe (mit --json für dotdoctor und das Dashboard)
+  nacharbeit lauf [auswahl…]  offene Nacharbeiten prüfen und nach Rückfrage ausführen; auswahl = Nummer oder id
+       --ja                   nicht nachfragen (ohne sudo und ohne „von Hand“-Schritte); so ruft dotupdate auf
+       --probe                nur zeigen, was nötig wäre (ändert nichts, merkt sich nichts)
+  nacharbeit zeige <id>       Beschreibung, was auf diesem Rechner gefunden wurde, letztes Ergebnis
+  nacharbeit setze <id> erledigt|offen   von Hand als erledigt markieren oder wieder öffnen
+  nacharbeit kurz             eine Zeile, falls Nacharbeiten offen oder fehlgeschlagen sind, sonst nichts
+  nacharbeit neu <name>       neue Nacharbeit mit der nächsten Nummer aus der Vorlage anlegen (im Repo)
+
+Exit-Code: 0 = nichts offen, 1 = fehlgeschlagen bzw. Fehler, 2 = Aufruf falsch, 10 = Nacharbeiten offen.
+
+Format eines Skripts (Vorlage: nacharbeit neu <name>): Kopfzeilen `# titel:`, optional `# pr:` und `# sudo: ja`,
+danach die Beschreibung als Kommentar. Aufruf mit `noetig` (Exit 0 = nötig, 1 = nicht nötig; was es gefunden hat,
+steht auf stdout) und `ausfuehren` (Exit 0 = erledigt, 3 = nur von Hand möglich – Anleitung auf stdout, sonst
+fehlgeschlagen). Umgebung: DOTFILES_REPO = Repo-Ordner. Stand: ~/.local/state/nacharbeit/stand.json.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+SELF_REPO = Path(__file__).resolve().parents[3]          # <repo>/bin/.local/bin/nacharbeit
+if os.environ.get("DOTFILES_REPO"):
+    DOTFILES = Path(os.environ["DOTFILES_REPO"])
+else:
+    DOTFILES = SELF_REPO if (SELF_REPO / "install.sh").exists() else HOME / "Workspace/Github/dotfiles"
+ORDNER = DOTFILES / "nacharbeiten"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "nacharbeit/stand.json"
+TAIL = 40                       # gemerkte Ausgabezeilen je Nacharbeit
+ZEITLIMIT = 120                 # Sekunden für noetig/ausfuehren
+NAME = re.compile(r"^(\d{4})-([a-z0-9][a-z0-9-]*)\.sh$")
+VON_HAND = 3
+
+SYMBOL = {"offen": "\033[33m○\033[0m", "erledigt": "\033[32m✓\033[0m", "nicht-noetig": "\033[2m–\033[0m",
+          "fehler": "\033[31m✗\033[0m", "von-hand": "\033[33m✋\033[0m"}
+TEXT = {"offen": "offen", "erledigt": "erledigt", "nicht-noetig": "nicht nötig", "fehler": "fehlgeschlagen",
+        "von-hand": "von Hand nötig"}
+FERTIG = ("erledigt", "nicht-noetig")      # wird nie wieder geprüft
+
+VORLAGE = """#!/usr/bin/env bash
+# titel: {titel}
+# pr:
+# sudo: nein
+# Warum diese Nacharbeit nötig ist und was sie tut (ein, zwei Sätze).
+#
+# noetig:     Exit 0 = auf diesem Rechner nötig (was gefunden wurde → stdout), 1 = nicht nötig. Nur lesen!
+# ausfuehren: Exit 0 = erledigt, 3 = nur von Hand möglich (Anleitung → stdout), sonst fehlgeschlagen.
+#             Muss gefahrlos wiederholbar sein; danach muss `noetig` „nicht nötig“ melden.
+set -euo pipefail
+repo=${{DOTFILES_REPO:?}}
+
+case ${{1-}} in
+    noetig)
+        exit 1
+        ;;
+    ausfuehren)
+        :
+        ;;
+    *) echo "Aufruf: $0 noetig|ausfuehren" >&2; exit 2 ;;
+esac
+"""
+
+
+# ── Skripte ────────────────────────────────────────────────────────
+
+def kopf(path: Path) -> dict:
+    """Kopfzeilen und Beschreibung aus dem Kommentarblock am Anfang."""
+    info = {"titel": "", "pr": "", "sudo": False, "beschreibung": []}
+    for zeile in path.read_text(encoding="utf-8").splitlines()[1:]:
+        if not zeile.startswith("#"):
+            break
+        text = zeile[1:].strip()
+        m = re.match(r"^(titel|pr|sudo):\s*(.*)$", text)
+        if m:
+            k, v = m.groups()
+            info[k] = v.strip().lower() in ("ja", "true", "1") if k == "sudo" else v.strip().lstrip("#")
+        elif not text:          # Leerzeile im Kommentar: Beschreibung zu Ende (danach Hinweise fürs Skript)
+            if info["beschreibung"]:
+                break
+        else:
+            info["beschreibung"].append(text)
+    return info
+
+
+def skript_fehler(ordner: Path) -> list[str]:
+    """Formfehler der Nacharbeiten (leer = gültig) – prüft check.sh über die Tests."""
+    fehler, nummern = [], set()
+    if not ordner.is_dir():
+        return [f"{ordner} fehlt"]
+    for p in sorted(ordner.iterdir()):
+        if p.name.startswith(".") or p.name == "README.md":
+            continue
+        m = NAME.match(p.name)
+        if not m:
+            fehler.append(f"{p.name}: Name muss NNNN-name.sh sein (a-z, 0-9, -)")
+            continue
+        if m.group(1) in nummern:
+            fehler.append(f"{p.name}: Nummer {m.group(1)} doppelt")
+        nummern.add(m.group(1))
+        if not os.access(p, os.X_OK):
+            fehler.append(f"{p.name}: nicht ausführbar")
+        text = p.read_text(encoding="utf-8")
+        if not text.startswith("#!/usr/bin/env bash"):
+            fehler.append(f"{p.name}: erste Zeile muss #!/usr/bin/env bash sein")
+        info = kopf(p)
+        if not info["titel"]:
+            fehler.append(f"{p.name}: Kopfzeile '# titel:' fehlt")
+        if not info["beschreibung"]:
+            fehler.append(f"{p.name}: Beschreibung (Kommentar nach den Kopfzeilen) fehlt")
+        for teil in ("noetig)", "ausfuehren)"):
+            if teil not in text:
+                fehler.append(f"{p.name}: Zweig '{teil}' fehlt")
+    return fehler
+
+
+def lade(ordner: Path = None) -> list[dict]:
+    ordner = ordner or ORDNER
+    if not ordner.is_dir():
+        return []
+    liste = []
+    for p in sorted(ordner.iterdir()):
+        m = NAME.match(p.name)
+        if m:
+            liste.append({"id": p.stem, "nummer": m.group(1), "pfad": p, **kopf(p)})
+    return liste
+
+
+def finde(liste: list[dict], wahl: str) -> dict | None:
+    for n in liste:
+        if wahl in (n["id"], n["nummer"], n["id"].split("-", 1)[1]) or (wahl.isdigit() and int(wahl) == int(n["nummer"])):
+            return n
+    return None
+
+
+def starte(n: dict, was: str) -> tuple[int, str]:
+    env = {**os.environ, "DOTFILES_REPO": str(DOTFILES)}
+    try:
+        r = subprocess.run(["bash", str(n["pfad"]), was], capture_output=True, text=True, env=env,
+                           cwd=DOTFILES, timeout=ZEITLIMIT, stdin=subprocess.DEVNULL if was == "noetig" else None)
+    except subprocess.TimeoutExpired:
+        return 124, f"Zeitlimit ({ZEITLIMIT} s) überschritten"
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def noetig(n: dict) -> tuple[bool | None, str]:
+    """True = nötig, False = nicht nötig, None = Prüfung selbst fehlgeschlagen."""
+    code, aus = starte(n, "noetig")
+    if code in (0, 1):
+        return code == 0, aus
+    return None, aus or f"noetig endete mit Exit {code}"
+
+
+# ── Stand ──────────────────────────────────────────────────────────
+
+def lade_stand() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def speichere_stand(stand: dict) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(stand, ensure_ascii=False, indent=1, sort_keys=True))
+    tmp.replace(STATE)
+
+
+def repo_stand() -> str:
+    r = subprocess.run(["git", "-C", str(DOTFILES), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def merke(stand: dict, n: dict, status: str, ausgabe: str = "", notiz: str = "") -> None:
+    eintrag = {"status": status, "zeit": int(time.time()), "rev": repo_stand()}
+    if ausgabe:
+        eintrag["ausgabe"] = ausgabe.splitlines()[-TAIL:]
+    if notiz:
+        eintrag["notiz"] = notiz
+    stand[n["id"]] = eintrag
+
+
+# ── Übersicht ──────────────────────────────────────────────────────
+
+def uebersicht(liste: list[dict], stand: dict) -> list[dict]:
+    """Status je Nacharbeit; was noch nicht abgeschlossen ist, prüft `noetig` (nur lesend, wird nicht gemerkt)."""
+    zeilen = []
+    for n in liste:
+        s = stand.get(n["id"]) or {}
+        status, details = s.get("status"), ""
+        if status not in FERTIG:
+            frei, details = noetig(n)
+            if frei is None:
+                status = "fehler"
+            elif not frei:
+                status = "nicht-noetig"
+            elif status not in ("fehler", "von-hand"):
+                status = "offen"
+        zeilen.append({"id": n["id"], "titel": n["titel"], "pr": n["pr"], "sudo": n["sudo"], "status": status,
+                       "details": details.splitlines()[:TAIL], "zeit": s.get("zeit")})
+    return zeilen
+
+
+def zaehle(zeilen: list[dict]) -> dict:
+    z = {k: 0 for k in TEXT}
+    for x in zeilen:
+        z[x["status"]] += 1
+    return z
+
+
+def exitcode(zeilen: list[dict]) -> int:
+    st = {z["status"] for z in zeilen}
+    return 1 if "fehler" in st else 10 if st & {"offen", "von-hand"} else 0
+
+
+def zeige_uebersicht(zeilen: list[dict]) -> None:
+    if not zeilen:
+        print("Keine Nacharbeiten im Repo.")
+        return
+    for z in zeilen:
+        pr = f" (PR #{z['pr']})" if z["pr"] else ""
+        print(f"{SYMBOL[z['status']]} {z['id']}: {z['titel']}{pr} – {TEXT[z['status']]}")
+        if z["status"] in ("offen", "von-hand", "fehler"):
+            for d in z["details"][:5]:
+                print(f"      {d}")
+    z = zaehle(zeilen)
+    offen = z["offen"] + z["von-hand"]
+    print()
+    if z["fehler"]:
+        print(f"{z['fehler']} fehlgeschlagen – Details: nacharbeit zeige <id>")
+    if offen:
+        print(f"{offen} offen – erledigen mit: nacharbeit lauf")
+    if not z["fehler"] and not offen:
+        print("Nichts zu tun.")
+
+
+def kurz(zeilen: list[dict]) -> str:
+    z = zaehle(zeilen)
+    teile = []
+    if z["offen"] + z["von-hand"]:
+        teile.append(f"{z['offen'] + z['von-hand']} offen")
+    if z["fehler"]:
+        teile.append(f"{z['fehler']} fehlgeschlagen")
+    return f"Nacharbeiten: {', '.join(teile)} – nacharbeit lauf" if teile else ""
+
+
+# ── Lauf ───────────────────────────────────────────────────────────
+
+def frage(text: str) -> bool:
+    try:
+        return input(f"{text} [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+    except EOFError:
+        return False
+
+
+def lauf(liste: list[dict], stand: dict, auswahl: list[str], ja: bool, probe: bool) -> int:
+    if auswahl:
+        gewaehlt = []
+        for w in auswahl:
+            n = finde(liste, w)
+            if not n:
+                print(f"nacharbeit: unbekannte Nacharbeit: {w}", file=sys.stderr)
+                return 2
+            gewaehlt.append(n)
+    else:
+        gewaehlt = [n for n in liste if (stand.get(n["id"]) or {}).get("status") not in FERTIG]
+    if not gewaehlt:
+        print("Keine offenen Nacharbeiten.")
+        return 0
+    fragen = not ja and sys.stdin.isatty()
+    ergebnis = []
+    for n in gewaehlt:
+        pr = f" (PR #{n['pr']})" if n["pr"] else ""
+        frei, details = noetig(n)
+        if frei is None:
+            print(f"{SYMBOL['fehler']} {n['id']}: Prüfung fehlgeschlagen")
+            print("\n".join(f"      {d}" for d in details.splitlines()[:10]))
+            if not probe:
+                merke(stand, n, "fehler", details, "noetig fehlgeschlagen")
+            ergebnis.append("fehler")
+            continue
+        if not frei:
+            print(f"{SYMBOL['nicht-noetig']} {n['id']}: {n['titel']} – nicht nötig")
+            if not probe:
+                merke(stand, n, "nicht-noetig")
+            ergebnis.append("nicht-noetig")
+            continue
+        print(f"{SYMBOL['offen']} {n['id']}: {n['titel']}{pr}")
+        for d in n["beschreibung"]:
+            print(f"      {d}" if d else "")
+        if details:
+            print("    gefunden:")
+            print("\n".join(f"      {d}" for d in details.splitlines()[:TAIL]))
+        if probe:
+            print("    (Probelauf – nichts geändert)")
+            ergebnis.append("offen")
+            continue
+        if ja and n["sudo"]:
+            print("    übersprungen: braucht sudo – ohne --ja ausführen: nacharbeit lauf " + n["nummer"])
+            ergebnis.append("offen")
+            continue
+        if fragen and not frage("    Jetzt ausführen?" + (" (braucht sudo)" if n["sudo"] else "")):
+            print("    übersprungen")
+            ergebnis.append("offen")
+            continue
+        code, aus = starte(n, "ausfuehren")
+        if aus:
+            print("\n".join(f"      {a}" for a in aus.splitlines()))
+        if code == VON_HAND:
+            print(f"    {SYMBOL['von-hand']} nur von Hand möglich (siehe oben) – danach: nacharbeit setze {n['nummer']} erledigt")
+            merke(stand, n, "von-hand", aus)
+            ergebnis.append("von-hand")
+            continue
+        if code != 0:
+            print(f"    {SYMBOL['fehler']} fehlgeschlagen (Exit {code})")
+            merke(stand, n, "fehler", aus, f"ausfuehren Exit {code}")
+            ergebnis.append("fehler")
+            continue
+        nach, rest = noetig(n)      # Gegenprobe: danach darf nichts mehr nötig sein
+        if nach is not False:
+            print(f"    {SYMBOL['fehler']} ausgeführt, aber die Prüfung meldet weiter „nötig“")
+            if rest:
+                print("\n".join(f"      {r}" for r in rest.splitlines()[:10]))
+            merke(stand, n, "fehler", aus + "\n" + rest, "nach ausfuehren weiter nötig")
+            ergebnis.append("fehler")
+            continue
+        print(f"    {SYMBOL['erledigt']} erledigt")
+        merke(stand, n, "erledigt", aus)
+        ergebnis.append("erledigt")
+    if not probe:
+        speichere_stand(stand)
+    return 1 if "fehler" in ergebnis else 10 if {"offen", "von-hand"} & set(ergebnis) else 0
+
+
+# ── Sonstiges ──────────────────────────────────────────────────────
+
+def zeige(n: dict, s: dict | None) -> None:
+    pr = f" (PR #{n['pr']})" if n["pr"] else ""
+    print(f"{n['id']}: {n['titel']}{pr}")
+    for d in n["beschreibung"]:
+        print(f"  {d}" if d else "")
+    print(f"  Skript: {n['pfad']}" + ("  (braucht sudo)" if n["sudo"] else ""))
+    if s:
+        wann = time.strftime("%d.%m.%Y %H:%M", time.localtime(s.get("zeit", 0)))
+        print(f"  Stand: {TEXT.get(s.get('status'), s.get('status'))} am {wann} (Repo {s.get('rev') or '?'})"
+              + (f" – {s['notiz']}" if s.get("notiz") else ""))
+        if s.get("ausgabe"):
+            print("  letzte Ausgabe:")
+            print("\n".join(f"    {a}" for a in s["ausgabe"]))
+    if (s or {}).get("status") not in FERTIG:
+        frei, details = noetig(n)
+        print("  Auf diesem Rechner: " + {True: "nötig", False: "nicht nötig", None: "Prüfung fehlgeschlagen"}[frei])
+        if details:
+            print("\n".join(f"    {d}" for d in details.splitlines()[:TAIL]))
+
+
+def neu(name: str) -> int:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        print("nacharbeit neu: Name nur aus a-z, 0-9 und - (z. B. alte-qt-links)", file=sys.stderr)
+        return 2
+    ORDNER.mkdir(exist_ok=True)
+    nummern = [int(n["nummer"]) for n in lade()]
+    pfad = ORDNER / f"{(max(nummern) if nummern else 0) + 1:04d}-{name}.sh"
+    pfad.write_text(VORLAGE.format(titel=name.replace("-", " ")), encoding="utf-8")
+    pfad.chmod(0o755)
+    print(pfad)
+    return 0
+
+
+OPTIONEN = {"liste": {"--json"}, "lauf": {"--ja", "--probe"}}
+
+
+def main(argv: list[str]) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    flags = {a for a in argv if a.startswith("-")}
+    args = [a for a in argv if not a.startswith("-")]
+    cmd = args.pop(0) if args else "liste"
+    falsch = sorted(flags - OPTIONEN.get(cmd, set()))
+    if falsch:
+        print(f"nacharbeit: unbekannte Option für „{cmd}“: {falsch[0]} (nacharbeit --help)", file=sys.stderr)
+        return 2
+    if cmd == "neu":
+        if len(args) != 1:
+            print("Aufruf: nacharbeit neu <name>", file=sys.stderr)
+            return 2
+        return neu(args[0])
+    liste = lade()
+    stand = lade_stand()
+    if cmd == "liste":
+        zeilen = uebersicht(liste, stand)
+        if "--json" in flags:
+            print(json.dumps({"time": int(time.time()), "zaehler": zaehle(zeilen), "nacharbeiten": zeilen},
+                             ensure_ascii=False))
+        else:
+            zeige_uebersicht(zeilen)
+        return exitcode(zeilen)
+    if cmd == "lauf":
+        return lauf(liste, stand, args, "--ja" in flags, "--probe" in flags)
+    if cmd == "kurz":
+        zeile = kurz(uebersicht(liste, stand))
+        if zeile:
+            print(zeile)
+        return 0
+    if cmd in ("zeige", "setze"):
+        if not args:
+            print(f"Aufruf: nacharbeit {cmd} <id>", file=sys.stderr)
+            return 2
+        n = finde(liste, args[0])
+        if not n:
+            print(f"nacharbeit: unbekannte Nacharbeit: {args[0]}", file=sys.stderr)
+            return 2
+        if cmd == "zeige":
+            zeige(n, stand.get(n["id"]))
+            return 0
+        wert = args[1] if len(args) > 1 else ""
+        if wert == "offen":
+            stand.pop(n["id"], None)
+        elif wert == "erledigt":
+            merke(stand, n, "erledigt", notiz=" ".join(args[2:]) or "von Hand gesetzt")
+        else:
+            print("Aufruf: nacharbeit setze <id> erledigt|offen", file=sys.stderr)
+            return 2
+        speichere_stand(stand)
+        print(f"{n['id']}: {TEXT[wert]}")
+        return 0
+    print(f"nacharbeit: unbekannter Befehl: {cmd} (nacharbeit --help)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

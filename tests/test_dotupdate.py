@@ -1,4 +1,5 @@
 """dotupdate: holt nur per fast-forward, bricht bei lokalen Änderungen/Konflikten ab, ändert mit --check nichts."""
+import json
 import os
 import shutil
 import subprocess
@@ -129,6 +130,35 @@ class DotupdateTest(unittest.TestCase):
         r = self.run_()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("nvimpflege restore", r.stdout)
+
+    def test_nacharbeiten_laufen_nach_dem_update(self):
+        """Neue Nacharbeit im Update → läuft ohne Rückfrage (--ja); eine mit sudo bleibt offen und wird genannt."""
+        na = self.up / "bin/.local/bin/nacharbeit"
+        na.parent.mkdir(parents=True)
+        shutil.copy(SCRIPT.parent / "nacharbeit", na)
+        (self.up / "nacharbeiten").mkdir()
+        kopf = "#!/usr/bin/env bash\n# titel: {t}\n{sudo}# Beschreibung.\n"
+        rumpf = ('case $1 in noetig) [[ -e $HOME/{t} ]] && exit 1; echo fehlt ;; '
+                 'ausfuehren) touch "$HOME/{t}" ;; esac\n')
+        for name, sudo in (("0001-marker", ""), ("0002-root", "# sudo: ja\n")):
+            p = self.up / f"nacharbeiten/{name}.sh"
+            p.write_text(kopf.format(t=name, sudo=sudo) + rumpf.format(t=name))
+            p.chmod(0o755)
+        self.neu_upstream()
+        r = self.run_("--check")
+        self.assertEqual(r.returncode, 10, r.stderr)
+        self.assertIn("Bringt 2 Nacharbeit(en) mit:", r.stdout)
+        self.assertIn("0001-marker: 0001-marker\n", r.stdout)
+        self.assertIn("0002-root: 0002-root (sudo", r.stdout)
+        self.assertFalse((self.tmp / "0001-marker").exists())
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.tmp / "0001-marker").exists(), r.stdout)
+        self.assertFalse((self.tmp / "0002-root").exists())
+        self.assertIn("erledigt", r.stdout)
+        self.assertIn("Nacharbeiten offen", r.stdout)
+        stand = json.loads((self.tmp / ".local/state/nacharbeit/stand.json").read_text())
+        self.assertEqual(stand["0001-marker"]["status"], "erledigt")
 
 
 if __name__ == "__main__":

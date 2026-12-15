@@ -1,7 +1,7 @@
 # dotFiles – Hinweise für Claude
 
 Arch-Linux-Dotfiles (Hyprland mit Lua-Config, Quickshell/QML, Matugen, fontgen), verwaltet mit GNU stow.
-Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/`, `home-templates/` ist ein stow-Paket und muss in
+Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/`, `home-templates/`, `nacharbeiten/` ist ein stow-Paket und muss in
 `STOW_PKGS` in `install.sh` stehen (prüft `./check.sh`). Details: `README.md`.
 
 - Repo ist **öffentlich**: keine Kalender-Adressen, Mail-Daten, Tokens. `hooks/pre-commit` blockiert Typisches.
@@ -9,6 +9,9 @@ Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/
 - `matugen/.config/matugen/templates/` enthält `{{platzhalter}}` und ist erst nach dem Rendern gültig.
 - Formate ohne `~`-Auflösung (qt5ct/qt6ct, Timeshift) nutzen `@HOME@`; `install.sh` ersetzt es (`home-templates/` wird
   nur angelegt, wenn die Datei fehlt – fontgen und qt5ct schreiben danach hinein).
+- Einmalige Schritte, die ein Update auf bestehenden Rechnern braucht (alte Links/Dateien aufräumen, umziehen), nicht
+  als „Nach Merge auf dem ThinkPad …“-Todo, sondern als Nacharbeit: `bin/.local/bin/nacharbeit neu <name>` legt
+  `nacharbeiten/NNNN-name.sh` an (`noetig` nur lesend, `ausfuehren` wiederholbar; Test in `tests/test_nacharbeit.py`, Regeln: `docs/NACHARBEITEN.md`).
 - Hyprland-Lua nutzt die globale `hl`-API (siehe `.luacheckrc`).
 - Eigene Befehle in `bin/.local/bin`: Die `--help` ist die einzige Quelle für Doku, zsh-Vervollständigung und
   Launcher. Aufrufzeilen in der Form `  befehl unterbefehl [--option]  Beschreibung`, eine Zeile `Exit-Code: 0 = …`,

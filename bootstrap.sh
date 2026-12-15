@@ -183,10 +183,17 @@ s_daten() {
 }
 
 s_abschluss() {
-    local doc=$DIR/bin/.local/bin/dotdoctor nvp=$DIR/bin/.local/bin/nvimpflege
+    local doc=$DIR/bin/.local/bin/dotdoctor nvp=$DIR/bin/.local/bin/nvimpflege nach=$DIR/bin/.local/bin/nacharbeit
     if (( PROBE )); then
         if (( ! OHNE_NVIM )) && [[ -x $nvp ]] && command -v nvim >/dev/null; then "$nvp" restore --probe || true; fi
+        [[ -x $nach ]] && command -v python3 >/dev/null && { "$nach" lauf --probe </dev/null || true; }
         note "[probe] dotdoctor, danach offene Handgriffe (bootstrap.sh status)"; return
+    fi
+    # Nacharbeiten (nacharbeiten/): auf einem frischen Rechner meist „nicht nötig“ – wird gemerkt, damit spätere Updates
+    # nicht mehr fragen; aus dem Backup zurückgeholte Altlasten (z. B. alte Links) werden hier aufgeräumt
+    if [[ -x $nach ]] && command -v python3 >/dev/null; then
+        log "Nacharbeiten"
+        "$nach" lauf --ja </dev/null || note "⚠ Nacharbeiten offen oder fehlgeschlagen – später: nacharbeit"
     fi
     # Neovim-Plugins genau auf den Stand von lazy-lock.json (statt beim ersten Start „irgendwas aktuelles“),
     # Rechtschreibdatei und Mason-Werkzeuge – ein Fehler hier hält den Neuaufbau nicht auf (dotdoctor meldet es)

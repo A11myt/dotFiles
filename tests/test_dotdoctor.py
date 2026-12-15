@@ -884,6 +884,28 @@ class Watch(unittest.TestCase):
             self.assertEqual((home / "notify.log").read_text(), notes)
 
 
+class NacharbeitFindings(unittest.TestCase):
+    @staticmethod
+    def z(id_, status, sudo=False):
+        return {"id": id_, "titel": f"Titel {id_}", "status": status, "sudo": sudo}
+
+    def test_gemischt(self):
+        zeilen = [self.z("0001-a", "erledigt"), self.z("0002-b", "fehler"), self.z("0003-c", "offen", sudo=True),
+                  self.z("0004-d", "von-hand"), self.z("0005-e", "nicht-noetig")]
+        f = dotdoctor.nacharbeit_findings(zeilen)
+        self.assertEqual([(s, m) for s, m, _ in f],
+                         [("fail", "Nacharbeiten: 1 fehlgeschlagen → nacharbeit zeige <id>"),
+                          ("warn", "Nacharbeiten: 2 offen → nacharbeit lauf")])
+        self.assertEqual(f[1][2], "0003-c: Titel 0003-c (sudo)\n0004-d: Titel 0004-d – von Hand")
+        # Wache: nur Fehlschläge
+        self.assertEqual(len(dotdoctor.nacharbeit_findings(zeilen, nur_fehler=True)), 1)
+
+    def test_alles_erledigt_und_leer(self):
+        self.assertEqual([m for _, m, _ in dotdoctor.nacharbeit_findings([self.z("0001-a", "nicht-noetig")])],
+                         ["Nacharbeiten: alle 1 erledigt oder nicht nötig"])
+        self.assertEqual(dotdoctor.nacharbeit_findings([]), [])
+
+
 class AbnahmeFindings(unittest.TestCase):
     @staticmethod
     def z(id_, status, grund=""):

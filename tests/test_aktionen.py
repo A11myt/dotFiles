@@ -91,6 +91,9 @@ def echte_meldungen() -> list[tuple[str, str, str]]:
     out.append(("Sicherheit", "2 Pakete mit bekannter Sicherheitslücke, Update verfügbar (1 kritisch/hoch)", ""))
     out.append(("Hardware", "Hardware hat sich seit dem letzten Hyprland-Start geändert (neu: nvidia)", ""))
     out.append(("Dienste", "fehlgeschlagene Dienste", ""))
+    z = [{"id": "0001-a", "titel": "a", "sudo": False, "status": "offen"},
+         {"id": "0002-b", "titel": "b", "sudo": False, "status": "fehler"}]
+    out += [("Nacharbeiten", m, det) for _, m, det in dd.nacharbeit_findings(z)]
     # Neovim: Meldungen kommen aus nvimpflege
     nvp_src = _env.ROOT / "bin/.local/bin/nvimpflege"
     lo = importlib.machinery.SourceFileLoader("nvimpflege_aktionen", str(nvp_src))

@@ -24,6 +24,7 @@ vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet
 | [`hyprlog-mirror`](#hyprlog-mirror) | Hyprland-Protokoll laufend nach ~/.logs/hyprland/ spiegeln. |
 | [`lock`](#lock) | Bildschirm sperren (hypridle lock_cmd, SUPER+L über loginctl lock-session) |
 | [`logrun`](#logrun) | Befehl starten, Ausgabe nach ~/.logs/<name>.log anhängen |
+| [`nacharbeit`](#nacharbeit) | einmalige Nacharbeiten nach einem Update der Dotfiles (wie Datenbank-Migrationen). |
 | [`nightlight`](#nightlight) | Blaulichtfilter (hyprsunset) nach Sonnenstand. |
 | [`nvimpflege`](#nvimpflege) | Neovim auf dem Stand des Repos halten: Plugins gegen lazy-lock.json, Mason-Werkzeuge, Rechtschreibung. |
 | [`qs-check`](#qs-check) | Quickshell-Config aus dem Dotfiles-Repo prüfen, bevor sie live geht. |
@@ -141,7 +142,7 @@ dotdoctor – findet stille Brüche im Setup (nach Updates oder Config-Umbauten)
   dotdoctor --updates  zusätzlich Repo-/AUR-/Flatpak-Updates abfragen (braucht Netz, langsamer)
   dotdoctor --notify   Wache (dotdoctor-watch.timer): nur Backup, fehlgeschlagenes Systemupdate, fehlgeschlagene Dienste, fehlende Programme,
                        Hardware (fehlende Treiber, Umzug auf neue Hardware),
-                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und (höchstens wöchentlich)
+                       Firewall aus, Sicherheitslücken mit Update (arch-audit), fehlgeschlagene Abnahme-Prüfungen und Nacharbeiten, (höchstens wöchentlich)
                        Abweichungen Rechner ↔ Repo (dotdrift), hängende Fernmeldung prüfen und NEUE Probleme per
                        Benachrichtigung melden – und per fernmeldung aufs Handy ([melden] wache in
                        ~/.config/fernmeldung/config.toml: nur ✗, auch ⚠ oder aus); ohne Ausgabe, Exit-Code immer 0
@@ -186,7 +187,8 @@ Exit-Code: 0 = keine Abweichung, 1 = Abweichungen gefunden, 2 = Aufruf falsch.
 dotupdate – Dotfiles-Repo sicher auf den Stand von origin bringen und neu verlinken.
 
   dotupdate            holen, zeigen, fast-forward, install.sh --dry-run, bei „keine Konflikte“ install.sh
-  dotupdate --check    nur holen und zeigen, was neu ist (ändert nichts; Exit 0 = aktuell, 10 = Update da)
+  dotupdate --check    nur holen und zeigen, was neu ist, auch mitkommende Nacharbeiten (ändert nichts;
+                       Exit 0 = aktuell, 10 = Update da)
   dotupdate --yes      danach auch install.sh --system / --packages, wenn system/ bzw. packages/ geändert sind
 
 Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
@@ -195,7 +197,8 @@ Exit-Code: 0 = aktuell bzw. aktualisiert, 1 = abgebrochen (siehe oben, nichts ge
            10 = mit --check: Update da.
 Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
-zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
+zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind. Danach laufen offene Nacharbeiten (nacharbeit lauf --ja:
+einmalige Schritte für bestehende Rechner, ohne sudo); was sudo oder Handarbeit braucht, bleibt offen und wird genannt.
 ```
 
 ## dropdown
@@ -361,6 +364,35 @@ Ist das Log größer als 1 MB, wird es vorher zu <name>.log.1 (eine alte Kopie b
 Jeder Start beginnt mit einer Zeile „── <datum> logrun: <befehl> ──“.
 
 Exit-Code: der des Befehls (exec); 2 = Aufruf falsch.
+```
+
+## nacharbeit
+
+```text
+nacharbeit – einmalige Nacharbeiten nach einem Update der Dotfiles (wie Datenbank-Migrationen).
+
+Manches lässt sich nicht durch neue Links erledigen: alte Links müssen weg, Dateien umziehen, ein Dienst muss einmal
+neu starten. Statt „Nach Merge von PR #X auf dem ThinkPad … ausführen“ liegt so ein Schritt als Skript in
+nacharbeiten/NNNN-name.sh im Repo. Jedes prüft selbst, ob es auf diesem Rechner nötig ist (`noetig`), und erledigt
+es (`ausfuehren`). Was erledigt ist, merkt sich der Rechner und fragt nie wieder; auf einem frischen Rechner ist
+meist nichts nötig.
+
+  nacharbeit                  Übersicht: was ist offen, erledigt, nicht nötig, fehlgeschlagen
+  nacharbeit liste [--json]   dasselbe (mit --json für dotdoctor und das Dashboard)
+  nacharbeit lauf [auswahl…]  offene Nacharbeiten prüfen und nach Rückfrage ausführen; auswahl = Nummer oder id
+       --ja                   nicht nachfragen (ohne sudo und ohne „von Hand“-Schritte); so ruft dotupdate auf
+       --probe                nur zeigen, was nötig wäre (ändert nichts, merkt sich nichts)
+  nacharbeit zeige <id>       Beschreibung, was auf diesem Rechner gefunden wurde, letztes Ergebnis
+  nacharbeit setze <id> erledigt|offen   von Hand als erledigt markieren oder wieder öffnen
+  nacharbeit kurz             eine Zeile, falls Nacharbeiten offen oder fehlgeschlagen sind, sonst nichts
+  nacharbeit neu <name>       neue Nacharbeit mit der nächsten Nummer aus der Vorlage anlegen (im Repo)
+
+Exit-Code: 0 = nichts offen, 1 = fehlgeschlagen bzw. Fehler, 2 = Aufruf falsch, 10 = Nacharbeiten offen.
+
+Format eines Skripts (Vorlage: nacharbeit neu <name>): Kopfzeilen `# titel:`, optional `# pr:` und `# sudo: ja`,
+danach die Beschreibung als Kommentar. Aufruf mit `noetig` (Exit 0 = nötig, 1 = nicht nötig; was es gefunden hat,
+steht auf stdout) und `ausfuehren` (Exit 0 = erledigt, 3 = nur von Hand möglich – Anleitung auf stdout, sonst
+fehlgeschlagen). Umgebung: DOTFILES_REPO = Repo-Ordner. Stand: ~/.local/state/nacharbeit/stand.json.
 ```
 
 ## nightlight

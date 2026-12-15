@@ -44,14 +44,14 @@ id = "install-lauf"
 name = "install.sh: Qt-Configs werden echte Dateien, Qt-Apps weiter gethemt"
 bereich = "Installation"
 todo = "b1c078"
-befehl = """./install.sh
+befehl = """./install.sh && nacharbeit lauf --ja 3
 for f in ~/.config/qt5ct/qt5ct.conf ~/.config/qt6ct/qt6ct.conf; do [[ -L $f ]] && echo "noch Link: $f"; done
 dotdoctor | grep -E 'qt[56]ct' || true"""
 aendert = true
 erwartet = ["keine Konflikte", "qt5ct: Matugen-Farbschema gefunden"]
 verboten = ["^noch Link:"]
 frage = "Haben Qt-Apps (z. B. qt6ct, Dolphin) weiter die Matugen-Farben?"
-dateien = ["install.sh", "home-templates"]
+dateien = ["install.sh", "home-templates", "nacharbeiten/0003-alte-qt-links.sh"]
 
 [[pruefung]]
 id = "dotdrift"
@@ -246,6 +246,34 @@ befehl = "dotupdate"
 aendert = true
 frage = "Lief es per fast-forward ohne Konflikte, und kam der Hinweis, falls system/ geändert war?"
 dateien = ["bin/.local/bin/dotupdate", "install.sh"]
+
+[[pruefung]]
+id = "nacharbeit-probe"
+name = "Nacharbeiten: Probelauf findet die echten Altlasten"
+bereich = "Updates"
+hinweis = """Zeigt nur, was auf diesem Rechner nötig wäre (absolute Links ins Repo, ~/.local als Repo-Link …).
+Exit 10 = etwas ist offen – das ist hier kein Fehler."""
+befehl = "nacharbeit lauf --probe; rc=$?; echo \"Exit $rc\"; [[ $rc == 0 || $rc == 10 ]]"
+frage = "Passt, was als nötig gemeldet wird, zum echten Rechner (keine falschen Treffer, nichts übersehen)?"
+dateien = ["bin/.local/bin/nacharbeit", "nacharbeiten"]
+
+[[pruefung]]
+id = "nacharbeit-lauf"
+name = "Nacharbeiten erledigen: danach nichts offen, dotdoctor ohne Befund"
+bereich = "Updates"
+hinweis = "Fragt je Nacharbeit nach. „Von Hand“-Schritte nach Anleitung erledigen, dann: nacharbeit setze <nr> erledigt"
+befehl = "nacharbeit lauf"
+interaktiv = true
+aendert = true
+dateien = ["bin/.local/bin/nacharbeit", "nacharbeiten"]
+
+[[pruefung]]
+id = "nacharbeit-nachher"
+name = "Nacharbeiten: nichts offen, dotdoctor-Abschnitt grün"
+bereich = "Updates"
+befehl = "nacharbeit && dotdoctor --nur nacharbeiten"
+erwartet = ["alle \\d+ erledigt oder nicht nötig"]
+dateien = ["bin/.local/bin/nacharbeit", "bin/.local/bin/dotdoctor", "nacharbeiten"]
 
 [[pruefung]]
 id = "sysupdate-check"

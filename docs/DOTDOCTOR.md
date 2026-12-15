@@ -16,6 +16,7 @@ zeigt sie, `dotdoctor --nur sich,back` prüft nur diese (eindeutiger Anfang reic
 | `hyprland` | Hyprland | ✗ | Config-Fehler, Quickshell, QML-Fehler im Log |
 | `toolkits` | GTK / Qt / Icons | ✗ | GTK-/Qt-Theme, Icons, qt5ct/qt6ct |
 | `dotfiles` | Dotfiles | ✗ | stow-Konflikte, kaputte Links, Repo-Stand |
+| `nacharbeiten` | Nacharbeiten | ✗ | aus `nacharbeit`: einmalige Schritte nach Updates (`nacharbeiten/`) offen (⚠, z. B. mit sudo oder von Hand) oder fehlgeschlagen (✗, auch in der Wache); Beheben: `nacharbeit lauf` |
 | `system` | System | ✗ | Kernel/Neustart, ACPI-Sturm, Ladegrenzen, Dienste, .pacnew, Waisen, Logs, (`--updates`) |
 | `sysupdate` | Systemupdate | ✗ | Alter des letzten Updates, fehlgeschlagener `sysupdate`-Lauf |
 | `backup` | Backup | ✗ | Alter von Backup und Prüfung, Timer |

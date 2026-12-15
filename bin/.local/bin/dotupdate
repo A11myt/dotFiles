@@ -2,7 +2,8 @@
 # dotupdate – Dotfiles-Repo sicher auf den Stand von origin bringen und neu verlinken.
 #
 #   dotupdate            holen, zeigen, fast-forward, install.sh --dry-run, bei „keine Konflikte“ install.sh
-#   dotupdate --check    nur holen und zeigen, was neu ist (ändert nichts; Exit 0 = aktuell, 10 = Update da)
+#   dotupdate --check    nur holen und zeigen, was neu ist, auch mitkommende Nacharbeiten (ändert nichts;
+#                        Exit 0 = aktuell, 10 = Update da)
 #   dotupdate --yes      danach auch install.sh --system / --packages, wenn system/ bzw. packages/ geändert sind
 #
 # Bricht ab (ohne etwas zu ändern), wenn das Repo lokale Änderungen hat, nicht auf dem Standard-Branch ist,
@@ -11,7 +12,8 @@
 #            10 = mit --check: Update da.
 # Hinweise danach: geänderte system/ oder packages/ (ohne --yes: welcher install.sh-Aufruf fehlt), geänderte
 # Hyprland-/Quickshell-Config, neue Neovim-Plugin-Stände (nvimpflege restore); hat sich quickshell/ geändert, läuft qs-check --schnell, und abnahme kurz
-# zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind.
+# zeigt, welche Abnahme-Prüfungen dadurch wieder offen sind. Danach laufen offene Nacharbeiten (nacharbeit lauf --ja:
+# einmalige Schritte für bestehende Rechner, ohne sudo); was sudo oder Handarbeit braucht, bleibt offen und wird genannt.
 set -euo pipefail
 
 self=$(readlink -f "${BASH_SOURCE[0]}")
@@ -46,12 +48,24 @@ if (( behind == 0 )); then echo "Aktuell ($branch = $upstream)."; exit 0; fi
 
 echo "$behind neue(r) Commit(s) auf $upstream:"
 g log --oneline --no-decorate "HEAD..$upstream" | sed 's/^/  /'
+# neue Nacharbeiten, die das Update mitbringt (laufen danach automatisch, sudo/von Hand bleiben offen)
+mapfile -t neu_na < <(g diff --name-only --diff-filter=A HEAD "$upstream" -- 'nacharbeiten/*.sh')
+if (( ${#neu_na[@]} )); then
+    echo "Bringt ${#neu_na[@]} Nacharbeit(en) mit:"
+    for f in "${neu_na[@]}"; do
+        kopf=$(g show "$upstream:$f" | sed -n '2,8p')
+        titel=$(sed -n 's/^# titel:[[:space:]]*//p' <<<"$kopf")
+        grep -qiE '^# sudo:[[:space:]]*ja' <<<"$kopf" && titel+=" (sudo – danach: nacharbeit lauf)"
+        echo "  $(basename "$f" .sh): $titel"
+    done
+fi
 (( CHECK == 0 )) || exit 10
 
 old=$(g rev-parse HEAD)
 g merge --quiet --ff-only "$upstream" || die "fast-forward nicht möglich"
 echo "Aktualisiert: ${old:0:7} → $(g rev-parse --short HEAD)"
 
+export NACHARBEIT_SPAETER=1   # install.sh soll offene Nacharbeiten nicht nennen – laufen unten
 probe=$(cd "$repo" && ./install.sh --dry-run 2>&1) && grep -q "keine Konflikte" <<<"$probe" || {
     printf '%s\n' "$probe"
     die "install.sh meldet Konflikte – Repo ist aktualisiert, Links nicht. Mit ./install.sh --move-conflicts klären."
@@ -80,6 +94,17 @@ fi
 # neuer Plugin-Stand für Neovim: Plugins folgen dem Lock erst nach einem Restore (sonst meldet dotdoctor „Neovim“)
 grep -qx 'nvim/.config/nvim/lazy-lock.json' <<<"$changed" \
     && echo "Hinweis: Neovim-Plugins im Repo geändert (lazy-lock.json) – nachziehen mit: nvimpflege restore"
+# einmalige Nacharbeiten für diesen Rechner (nacharbeiten/) – unbedenkliche gleich, der Rest bleibt offen
+if [[ -x $repo/bin/.local/bin/nacharbeit ]]; then
+    echo "Nacharbeiten:"
+    out=$(DOTFILES_REPO=$repo "$repo/bin/.local/bin/nacharbeit" lauf --ja </dev/null 2>&1) && rc=0 || rc=$?
+    sed 's/^/  /' <<<"$out"
+    case $rc in
+        0) ;;
+        10) echo "Hinweis: Nacharbeiten offen (sudo oder von Hand) – nacharbeit lauf" ;;
+        *) echo "Hinweis: Nacharbeit fehlgeschlagen – Details: nacharbeit" ;;
+    esac
+fi
 # Abnahme-Prüfungen, deren Dateien sich geändert haben, sind wieder offen (docs/ABNAHME.md)
 if [[ -x $repo/bin/.local/bin/abnahme ]]; then
     "$repo/bin/.local/bin/abnahme" kurz 2>/dev/null || true

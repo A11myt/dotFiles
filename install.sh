@@ -231,43 +231,33 @@ run stow --target="$HOME" "${STOW_PKGS[@]}"   # schon gesetzte Links bleiben, wi
 
 # ── Vorlagen nach ~ (nur anlegen, was fehlt) ─────────────────────
 # Danach gehören die Dateien dem Rechner: fontgen und qt5ct/qt6ct schreiben hinein, ein zweiter Lauf lässt sie stehen.
-# Früher waren sie stow-Links ins Repo (Paket „qt“): solche Links (auch gefaltete Ordner) werden durch echte Dateien ersetzt.
+# Alte Links ins Repo aus der Zeit, als sie ein stow-Paket waren (Paket „qt“), räumt die Nacharbeit
+# nacharbeiten/0003-alte-qt-links.sh auf (dotupdate/bootstrap.sh führen sie aus) – hier werden sie nur übersprungen.
 log "Vorlagen nach ~ (@HOME@ → $HOME)"
 while IFS= read -r -d '' f; do
     rel=${f#"$TEMPLATES"/}
     dst=$HOME/$rel
     prefix=""
     IFS=/ read -ra parts <<<"$rel"
-    for part in "${parts[@]}"; do   # alter stow-Link auf einem Ordner davor? → echter Ordner, Inhalt (Matugen-Farben) mitnehmen
+    for part in "${parts[@]}"; do   # Link ins Repo auf einem Ordner davor? → nicht hineinschreiben (sonst landet es im Repo)
         prefix=${prefix:+$prefix/}$part
-        [[ $prefix == "$rel" ]] && break
         t=$HOME/$prefix
         if [[ -L $t ]] && owned "$t"; then
             old=$(realpath -m -- "$t")
             pkg=${old#"$REPO"/}; pkg=${pkg%%/*}
-            if [[ " ${STOW_PKGS[*]} " == *" $pkg "* ]]; then   # gehört einem aktuellen Paket: nichts verschieben
+            if [[ " ${STOW_PKGS[*]} " == *" $pkg "* ]]; then
                 note "⚠ ~/$prefix ist ein stow-Ordnerlink (Paket $pkg) – ~/$rel übersprungen"
-                continue 2
+            else
+                note "⚠ ~/$prefix ist ein alter Link ins Repo – ~/$rel übersprungen, aufräumen: nacharbeit lauf"
             fi
-            note "alter Link ins Repo wird echter Ordner: ~/$prefix"
-            run rm -- "$t"
-            run mkdir -p -- "$t"
-            if [[ -d $old ]]; then
-                while IFS= read -r -d '' e; do
-                    [[ ${e##*/} == "${rel##*/}" ]] || run mv -- "$e" "$t/"
-                done < <(find "$old" -mindepth 1 -maxdepth 1 -print0)
-            fi
+            continue 2
         fi
     done
-    if [[ -L $dst ]] && owned "$dst"; then
-        note "alter Link ins Repo wird Datei: ~/$rel"
-        run rm -- "$dst"
-    elif [[ -e $dst || -L $dst ]]; then
+    if [[ -e $dst || -L $dst ]]; then
         note "vorhanden, bleibt: ~/$rel"
         continue
-    else
-        note "neu: ~/$rel"
     fi
+    note "neu: ~/$rel"
     tmpl=$(mktemp)
     render "$f" > "$tmpl"
     run install -Dm644 -- "$tmpl" "$dst"
@@ -326,6 +316,13 @@ elif (( DRY )); then
     note "[probe] matugen color hex '#ff6a00'"
 else
     matugen color hex "#ff6a00" >/dev/null 2>&1 || note "matugen fehlgeschlagen – später: matugen color hex '#ff6a00'"
+fi
+
+# ── Nacharbeiten (nacharbeiten/) ─────────────────────────────────
+# Einmalige Schritte für bestehende Rechner nennt install.sh nur; ausführen: nacharbeit lauf (dotupdate/bootstrap tun das selbst)
+if [[ -z ${NACHARBEIT_SPAETER-} ]] && command -v python3 >/dev/null; then
+    offen=$(python3 bin/.local/bin/nacharbeit kurz 2>/dev/null || true)
+    [[ -z $offen ]] || { log "Nacharbeiten"; note "$offen"; }
 fi
 
 if (( DRY )); then log "Probelauf beendet – nichts geändert."
