@@ -1,7 +1,6 @@
 """tests/lauf.py: Auswertung der unittest-Ausgabe und Auswahl der Module."""
 import unittest
 
-import _env  # noqa: F401  (Importpfad)
 import lauf
 
 OUT = """..s.F

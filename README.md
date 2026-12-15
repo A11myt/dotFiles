@@ -195,8 +195,15 @@ fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh                    # alle Bereiche: Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), Neovim, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks, Unit-Tests
+./check.sh --liste            # Bereiche mit Beschreibung
+./check.sh --nur unit,qml     # gezielt; --ohne bilder,neovim lässt Bereiche weg
 ```
+
+Die schweren Bereiche (Unit-Tests, QML-Prüfstand, Bild-Prüfstand, Neovim) laufen gleichzeitig im Hintergrund, die
+leichten davor sichtbar; am Ende stehen Gesamtzeit und die langsamsten Bereiche (`--nacheinander` zum Vergleich).
+Geprüft werden versionierte **und neue, noch nicht eingecheckte** Dateien (alles außer `.gitignore`), damit ein
+Fehler in einer neuen Datei nicht erst nach dem Commit auffällt.
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
 
