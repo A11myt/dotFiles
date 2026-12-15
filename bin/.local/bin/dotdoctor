@@ -141,6 +141,9 @@ AKTIONEN: dict[str, dict] = {
     "nvim-restore":    {"titel": "Neovim auf den Lock-Stand bringen", "cmd": ["nvimpflege", "restore"], "art": "terminal"},
     "nvim-lock":       {"titel": "Änderung an lazy-lock.json ansehen", "art": "terminal",
                         "cmd": ["git", "-C", "@REPO@", "diff", "--", "nvim/.config/nvim/lazy-lock.json"]},
+    "bildschirm-auto": {"titel": "Passendes Bildschirm-Profil anwenden", "cmd": ["bildschirm", "auto"], "art": "sicher"},
+    "bildschirm-deckel": {"titel": "Laptop-Bildschirm wieder einschalten", "cmd": ["bildschirm", "deckel", "auf"],
+                        "art": "sicher"},
     "dienst-neustart": {"titel": "Dienst neu starten", "art": "sicher", "arg": r"[\w@.:-]+\.(service|timer)",
                         "cmd": ["systemctl", "--user", "restart", "{arg}"]},
 }
@@ -181,6 +184,8 @@ REGELN: list[tuple[str, str, str]] = [
     ("Zugänge", r"Token im Klartext", "gh-schluesselbund"),
     ("Neovim", r"→ nvimpflege restore", "nvim-restore"),
     ("Neovim", r"lazy-lock\.json im Repo geändert", "nvim-lock"),
+    ("Bildschirme", r"→ bildschirm auto$", "bildschirm-auto"),
+    ("Bildschirme", r"obwohl der Deckel offen ist", "bildschirm-deckel"),
     ("System", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
     ("Dienste", r"^fehlgeschlagene Dienste$", "dienst-neustart"),
 ]
@@ -1782,6 +1787,72 @@ def check_hardware() -> int:
     return sum(f[0] != "ok" for f in found)
 
 
+# ── Bildschirme (bildschirm) ───────────────────────────────────────────────
+def _bildschirm():
+    """Modul bildschirm (liegt neben dotdoctor) – None, wenn es fehlt."""
+    import importlib.machinery
+    import importlib.util
+    path = Path(__file__).resolve().parent / "bildschirm"
+    if not path.exists():
+        return None
+    loader = importlib.machinery.SourceFileLoader("bildschirm", str(path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("bildschirm", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def bildschirm_findings(z: dict | None, fehler: str, verlauf: list[str], deckel: str) -> list[tuple[str, str, str]]:
+    """Befunde zu den Monitor-Profilen. z: bildschirm.zustand() (None = Hyprland läuft nicht); fehler: Profil-Datei
+    kaputt; verlauf: Zeilen aus ~/.local/state/bildschirm/verlauf.log; deckel: „zu“/„offen“/""."""
+    out: list[tuple[str, str, str]] = []
+    if fehler:
+        out.append(("fail", "Profil-Datei der Bildschirme fehlerhaft – Hotplug nimmt nur „automatisch“", fehler))
+    # Lehnte Hyprland das letzte Anwenden ab (z. B. unbekannter Schlüssel in hl.monitor), sieht man es sonst nicht
+    letzte = next((z_ for z_ in reversed(verlauf) if " ✓ " in z_ or " ✗ " in z_), "")
+    if " ✗ " in letzte:
+        out.append(("fail", "Hyprland hat das letzte Bildschirm-Profil abgelehnt", letzte))
+    if z is None:
+        return out or [("ok", "Hyprland läuft nicht – Monitore nicht geprüft", "")]
+    mons = z.get("monitore", [])
+    if not z.get("aktiv"):
+        if len(mons) > 1:     # nur Laptop: Grundregeln reichen, ohne Profil ist nichts falsch
+            out.append(("warn", f"kein Profil für die angeschlossenen Monitore angewendet (passend: {z.get('auto')}) "
+                                "→ bildschirm auto", ", ".join(m["name"] for m in mons)))
+    elif z.get("quelle") == "auto" and z["aktiv"] != z.get("auto"):
+        out.append(("warn", f"Profil {z['aktiv']} aktiv, passend wäre {z.get('auto')} (Profil-Datei geändert?) "
+                            "→ bildschirm auto", ""))
+    intern_aus = any(m["intern"] and m["aus"] for m in mons)
+    if intern_aus and deckel == "offen" and z.get("quelle") == "auto" and z.get("deckel_zu"):
+        out.append(("warn", "Laptop-Bildschirm aus, obwohl der Deckel offen ist", "bildschirm deckel auf"))
+    if not out:
+        an = sum(not m["aus"] for m in mons)
+        out.append(("ok", f"Profil {z.get('aktiv') or 'Grundregeln'} – {an} von {len(mons)} Monitoren an", ""))
+    return out
+
+
+def check_bildschirm() -> None:
+    mod = _bildschirm()
+    if mod is None:
+        return
+    section("Bildschirme")
+    fehler, profile = "", []
+    try:
+        profile = mod.lade_profile()
+    except mod.Fehler as e:
+        fehler = str(e)
+    mons = mod.monitore()
+    z = None
+    if mons is not None:
+        z = mod.zustand(profile, mons)
+        z["deckel_zu"] = mod.aktiv().get("deckel_zu", False)
+    try:
+        verlauf = (mod.STATE / "verlauf.log").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        verlauf = []
+    for state, msg, detail in bildschirm_findings(z, fehler, verlauf, mod.deckel()):
+        report(state, msg, detail)
+
+
 # ── Wache (--notify) ───────────────────────────────────────────────────────
 WATCH_STATE = HOME / ".local/state/dotdoctor/watch.json"
 
@@ -2035,6 +2106,7 @@ ABSCHNITTE: dict[str, tuple] = {
     "drift":       (lambda o: check_drift(), "fail"),
     "programme":   (lambda o: check_programs(), "befund"),
     "hardware":    (lambda o: check_hardware(), "befund"),
+    "bildschirme": (lambda o: check_bildschirm(), "fail"),
     "oberflaeche": (lambda o: check_desktop(), "fail"),
     "fernmeldung": (lambda o: check_fernmeldung(), "fail"),
     "abnahme":     (lambda o: check_abnahme(), "nie"),

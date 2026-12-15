@@ -212,6 +212,10 @@ class Cli(unittest.TestCase):
         self.assertIn("disabled = true", (state / "aktiv.lua").read_text())
         z = json.loads(self.run_("status", "--json").stdout)
         self.assertEqual((z["aktiv"], z["auto"], z["passend"]), ("schreibtisch", "schreibtisch", ["schreibtisch"]))
+        # Hyprland hat umsortiert (DELL jetzt links vom Laptop, Laptop aus): Profil gilt weiter als aktiv
+        self.setze(dict(LAPTOP, disabled=True, x=1920), dict(DELL, x=0))
+        self.assertEqual(json.loads(self.run_("status", "--json").stdout)["aktiv"], "schreibtisch")
+        self.setze(LAPTOP, DELL)
         # Dock ab: aktives Profil gilt nicht mehr für diese Monitore
         self.setze(LAPTOP)
         z = json.loads(self.run_("status", "--json").stdout)
@@ -383,6 +387,47 @@ class HyprlandAnbindung(unittest.TestCase):
         out = HC.load(HC.HYPR, "hyprland.lua", 1, env=self.env)
         self.assertEqual(HC.errors(out), [])
         self.assertTrue(any(e["t"] == "exec" and "notify-send" in e["cmd"] for e in out))
+
+
+class Dotdoctor(unittest.TestCase):
+    """Abschnitt „Bildschirme“ in dotdoctor (bildschirm_findings ist rein, ohne Hyprland)."""
+
+    def setUp(self):
+        from test_dotdoctor import dotdoctor
+        self.dd = dotdoctor
+
+    def z(self, aktiv="schreibtisch", auto="schreibtisch", quelle="auto", intern_aus=False, n=2, deckel_zu=False):
+        mons = [{"name": "eDP-1", "intern": True, "aus": intern_aus}] + \
+               [{"name": f"DP-{i}", "intern": False, "aus": False} for i in range(3, 2 + n)]
+        return {"monitore": mons, "aktiv": aktiv, "auto": auto, "quelle": quelle, "deckel_zu": deckel_zu}
+
+    def zustaende(self, *a, **kw):
+        return [(st, msg) for st, msg, _ in self.dd.bildschirm_findings(*a, **kw)]
+
+    def test_alles_gut(self):
+        out = self.zustaende(self.z(), "", ["2026-12-15 08:00:00 ✓ schreibtisch (auto): eDP-1, DP-3"], "offen")
+        self.assertEqual(out, [("ok", "Profil schreibtisch – 2 von 2 Monitoren an")])
+        self.assertEqual(self.zustaende(self.z(aktiv="", n=1), "", [], "offen")[0][0], "ok")   # nur Laptop
+
+    def test_befunde_mit_aktion(self):
+        faelle = [
+            ((self.z(aktiv=""), "", [], "offen"), "warn", "bildschirm-auto"),
+            ((self.z(aktiv="alt"), "", [], "offen"), "warn", "bildschirm-auto"),
+            ((self.z(intern_aus=True, deckel_zu=True), "", [], "offen"), "warn", "bildschirm-deckel"),
+            ((self.z(), "x.toml: Fehler", [], "offen"), "fail", None),
+            ((None, "", ["… ✓ a (auto): eDP-1", "… ✗ b (auto): error: unknown key"], ""), "fail", None),
+        ]
+        for args, state, aktion in faelle:
+            with self.subTest(args=args):
+                st, msg, detail = self.dd.bildschirm_findings(*args)[0]
+                self.assertEqual(st, state)
+                self.assertEqual(self.dd.aktion_fuer("Bildschirme", msg, detail), aktion)
+        # Deckel zu und Laptop aus ist gewollt; von Hand gewählter Modus auch
+        self.assertEqual(self.zustaende(self.z(intern_aus=True, deckel_zu=True), "", [], "zu")[0][0], "ok")
+        self.assertEqual(self.zustaende(self.z(aktiv="extern", quelle="modus", intern_aus=True), "", [], "offen")[0][0],
+                         "ok")
+        # später wieder erfolgreich: alter Fehler zählt nicht mehr
+        self.assertEqual(self.zustaende(None, "", ["… ✗ b (auto): x", "… ✓ a (auto): eDP-1"], "")[0][0], "ok")
 
 
 class Beispieldatei(unittest.TestCase):

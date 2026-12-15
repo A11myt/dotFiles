@@ -24,6 +24,7 @@ zeigt sie, `dotdoctor --nur sich,back` prüft nur diese (eindeutiger Anfang reic
 | `drift` | Abweichungen Rechner ↔ Repo | ✗ | `dotdrift` (Pakete, /etc, Dienste, ~) |
 | `programme` | Programme | ⚠ oder ✗ | Programme aus `packages/befehle.txt` |
 | `hardware` | Hardware | ⚠ oder ✗ | `hwprofil`: Treiber, Microcode, Umzug |
+| `bildschirme` | Bildschirme | ✗ | aus `bildschirm`: Profil-Datei fehlerhaft (✗), Hyprland hat das letzte Profil abgelehnt (✗, aus `~/.local/state/bildschirm/verlauf.log`), mit externem Monitor kein Profil angewendet oder ein anderes als das passende (⚠, Beheben: `bildschirm auto`), Laptop-Bildschirm aus trotz offenem Deckel (⚠, Beheben: `bildschirm deckel auf`) |
 | `oberflaeche` | Oberfläche & Dienste | ✗ | Programme der Oberfläche, Quickshell-IPC, Timer, Emoji, Browser |
 | `fernmeldung` | Fernmeldung | ✗ | eingerichtet, Warteschlange, abgelehnte Meldungen, Puls |
 | `abnahme` | Abnahme | nie | Stand von `abnahme` |

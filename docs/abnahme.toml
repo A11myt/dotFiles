@@ -490,3 +490,44 @@ befehl = "nvimpflege update --probe"
 erwartet = ["Probe bestanden|schon auf dem neuesten Stand"]
 max_sekunden = 900
 dateien = ["bin/.local/bin/nvimpflege", "tests/nvim_probe.py"]
+
+# ── Bildschirme ─────────────────────────────────────────────────────
+
+[[pruefung]]
+id = "bildschirm-lua-schluessel"
+name = "Hyprland nimmt alle hl.monitor-Schlüssel von `bildschirm` an"
+bereich = "Bildschirme"
+hinweis = """Legt nur eine Regel für einen Anschluss an, den es nicht gibt (DP-99) – ändert am Bild nichts.
+Meldet Hyprland einen Fehler, in bin/.local/bin/bildschirm (lua_monitor) den Schlüssel anpassen."""
+befehl = """hyprctl eval 'hl.monitor({ output = "DP-99", mode = "preferred", position = "auto-right", scale = 1, transform = 1, mirror = "eDP-1", disabled = true })'"""
+verboten = ["(?i)error", "(?i)unknown", "(?i)invalid"]
+dateien = ["bin/.local/bin/bildschirm"]
+
+[[pruefung]]
+id = "bildschirm-dock"
+name = "Am Dock stellt sich die Anordnung selbst ein"
+bereich = "Bildschirme"
+hinweis = """Dock einstecken (Deckel offen) und ein paar Sekunden warten. Stimmt die Anordnung nicht: einrichten
+(z. B. nwg-displays), dann `bildschirm merken schreibtisch` und im Repo committen."""
+befehl = "bildschirm && tail -n 5 ~/.local/state/bildschirm/verlauf.log"
+erwartet = ["Aktiv: +[a-z]"]
+verboten = ["✗"]
+frage = "Stehen die Monitore richtig nebeneinander (Maus wandert passend hinüber), liegen Arbeitsfläche 2/3 auf den externen?"
+dateien = ["bin/.local/bin/bildschirm", "hypr/.config/hypr/monitors.lua", "hypr/.config/hypr/bildschirme.toml"]
+
+[[pruefung]]
+id = "bildschirm-deckel"
+name = "Deckel zu am Dock: Laptop-Bildschirm aus, auf: wieder an"
+bereich = "Bildschirme"
+hinweis = "Am Dock den Deckel schließen, kurz warten, wieder öffnen. Danach Dock bei geschlossenem Deckel abziehen und öffnen."
+frage = "War der Laptop-Bildschirm bei geschlossenem Deckel aus (Fenster auf den externen) und nach dem Öffnen wieder an – auch nach dem Abziehen bei geschlossenem Deckel (nicht schwarz)?"
+dateien = ["bin/.local/bin/bildschirm", "hypr/.config/hypr/keybinds.lua", "hypr/.config/hypr/monitors.lua"]
+
+[[pruefung]]
+id = "bildschirm-modi"
+name = "Display-Taste und Quick Settings schalten die Schnellmodi"
+bereich = "Bildschirme"
+hinweis = "Mit externem Monitor/Beamer: F7 (Display-Taste) mehrmals drücken, dann SUPER+S → Kachel „Bildschirme“ → Pfeil."
+frage = "Schaltet F7 Erweitern → Spiegeln → Nur extern → Nur Laptop mit kurzer Meldung, zeigt die Unterseite Monitore, Modi und Profile, und wirkt ein Klick auf ein Profil?"
+dateien = ["bin/.local/bin/bildschirm", "quickshell/.config/quickshell/panels/quick/DisplayPage.qml",
+           "quickshell/.config/quickshell/panels/QuickSettings.qml"]
