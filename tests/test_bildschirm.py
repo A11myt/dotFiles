@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 import _env
+import test_hypr_config as HC
 
 TOOL = _env.ROOT / "bin/.local/bin/bildschirm"
 _loader = importlib.machinery.SourceFileLoader("bildschirm", str(TOOL))
@@ -131,8 +132,8 @@ class Logik(unittest.TestCase):
 
     def test_aktiv_lua_hat_waechter(self):
         lua = B.lua_datei("x", [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1}])
-        self.assertIn('local erwartet = { "eDP-1" }', lua)
-        self.assertIn("#mons ~= #erwartet then return end", lua)
+        self.assertIn('local alle = { "eDP-1" }', lua)
+        self.assertIn("if not bekannt[m.name] then return end", lua)
 
 
 class Cli(unittest.TestCase):
@@ -235,6 +236,60 @@ class Cli(unittest.TestCase):
         for args in (["--gibts"], ["auto", "--json"], ["anwenden"], ["merken", "A B"], ["quatsch"]):
             with self.subTest(args=args):
                 self.assertEqual(self.run_(*args).returncode, 2)
+
+
+@unittest.skipUnless(HC.LUA, "kein Lua-Interpreter (luajit/lua5.1/lua)")
+class HyprlandAnbindung(unittest.TestCase):
+    """Was `bildschirm` an Hyprland gibt, läuft im Prüfstand (tests/hl_sim.lua) – Monitore dort: eDP-1, DP-3, DP-4."""
+
+    def setUp(self):
+        self.env = dict(HC.hw_env())
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.env["XDG_STATE_HOME"] = d.name
+        # hw.lua liest das Hardware-Profil aus dem State-Ordner von hw_env
+        src = Path(HC.hw_env()["XDG_STATE_HOME"]) / "hwprofil"
+        (Path(d.name) / "hwprofil").symlink_to(src)
+        self.aktiv = Path(d.name) / "bildschirm/aktiv.lua"
+        self.aktiv.parent.mkdir()
+
+    def monitore(self, out):
+        return [(e["output"], e.get("position"), e.get("disabled", False)) for e in out if e["t"] == "monitor"]
+
+    def test_eval_ausdruck_laeuft(self):
+        rs = [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1, "disabled": True},
+              {"output": "DP-3", "mode": "1920x1080@60", "position": "0x0", "scale": 1.25, "transform": 1},
+              {"output": "DP-4", "mode": "preferred", "position": "auto-right", "scale": 1, "mirror": "DP-3"}]
+        out = HC.sim("--dispatch", B.lua_eval(rs), env=self.env)
+        self.assertEqual(HC.errors(out), [])
+        self.assertEqual(len(self.monitore(out)), 3)
+
+    def test_aktives_profil_gilt_nach_neuladen(self):
+        rs = [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1, "disabled": True},
+              {"output": "DP-3", "mode": "1920x1080@60", "position": "0x0", "scale": 1}]
+        self.aktiv.write_text(B.lua_datei("schreibtisch", rs))
+        out = HC.load(HC.HYPR, "hyprland.lua", 1, env=self.env)
+        self.assertEqual(HC.errors(out), [])
+        mons = self.monitore(out)
+        # Profil kommt nach den Grundregeln (später gewinnt)
+        self.assertEqual(mons[-2:], [("eDP-1", "0x0", True), ("DP-3", "0x0", False)])
+        self.assertTrue(any(e["t"] == "exec" and e["cmd"].startswith("~/.local/bin/bildschirm auto") for e in out))
+
+    def test_profil_gilt_nicht_fuer_andere_monitore(self):
+        rs = [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1},
+              {"output": "DP-3", "mode": "1920x1080@60", "position": "1920x0", "scale": 1}]
+        self.aktiv.write_text(B.lua_datei("schreibtisch", rs))
+        for n in (0, 2):     # Dock ab bzw. weiterer Monitor dazu
+            with self.subTest(externe=n):
+                out = HC.load(HC.HYPR, "hyprland.lua", n, env=self.env)
+                self.assertEqual(HC.errors(out), [])
+                self.assertNotIn(("DP-3", "1920x0", False), self.monitore(out))
+
+    def test_kaputte_aktiv_lua_bricht_config_nicht(self):
+        self.aktiv.write_text("hl.monitor({ output = ")
+        out = HC.load(HC.HYPR, "hyprland.lua", 1, env=self.env)
+        self.assertEqual(HC.errors(out), [])
+        self.assertTrue(any(e["t"] == "exec" and "notify-send" in e["cmd"] for e in out))
 
 
 class Beispieldatei(unittest.TestCase):

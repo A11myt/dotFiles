@@ -8,6 +8,7 @@
 -- und Gesten mit Lua-Funktion aus und gibt pro Zeile einen Eintrag als JSON aus:
 --   {"t":"bind","keys":"SUPER + C","action":{...},"opts":{...},"src":"keybinds.lua:7"}
 --   {"t":"exec","cmd":"…","src":"…"}  (hl.exec_cmd und hl.dsp.exec_cmd)
+--   {"t":"monitor","output":"…","mode":"…",…,"src":"…"}  (hl.monitor)
 --   {"t":"error","msg":"…"}           (Fehler beim Laden, in einem Ereignis oder falsche Argumente)
 -- Unbekannte hl-Funktionen (Tippfehler wie hl.windowrule) sind Fehler. Die Liste unten ist der
 -- Teil der API, den diese Config nutzt – neue Funktionen hier eintragen.
@@ -132,6 +133,12 @@ for s in ([[general decoration animations input gestures group misc binds xwayla
     CONFIG_SECTIONS[s] = true
 end
 
+-- Schlüssel von hl.monitor (Teil, den diese Config und `bildschirm` nutzen)
+local MONITOR_KEYS = {}
+for k in ("output mode position scale transform mirror disabled bitdepth vrr"):gmatch("%S+") do
+    MONITOR_KEYS[k] = true
+end
+
 local EVENTS = {}
 for e in ([[hyprland.start hyprland.shutdown config.reloaded monitor.added monitor.removed
             workspace.active window.open window.close window.active]]):gmatch("%S+") do
@@ -173,6 +180,12 @@ hl = strict({   -- luacheck: ignore 111
     end,
     monitor = function(m)
         want(m, "table", "hl.monitor"); want(m.output, "string", "hl.monitor: output")
+        for k in pairs(m) do
+            if not MONITOR_KEYS[k] then fail("hl.monitor: unbekannter Schlüssel '" .. tostring(k) .. "'") end
+        end
+        local e = { t = "monitor", src = where() }
+        for k, v in pairs(m) do e[k] = v end
+        emit(e)
     end,
     device = function(d) want(d, "table", "hl.device"); want(d.name, "string", "hl.device: name") end,
     curve = function(name, c) want(name, "string", "hl.curve: Name"); want(c, "table", "hl.curve") end,

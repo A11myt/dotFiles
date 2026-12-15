@@ -38,6 +38,7 @@ STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "bilds
 INTERNAL_CONNECTORS = ("eDP", "LVDS", "DSI")
 AUTOMATISCH = "automatisch"
 FELDER = {"bildschirm", "modus", "position", "skalierung", "drehung", "aus", "spiegeln", "optional"}
+GEHALTEN: list = []
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
@@ -214,15 +215,22 @@ def lua_eval(rs: list[dict]) -> str:
 
 
 def lua_datei(profil: str, rs: list[dict]) -> str:
-    """aktiv.lua: gilt nur, solange genau diese Monitore angeschlossen sind (sonst nach Abziehen falsch)."""
-    namen = ", ".join(lua_str(r["output"]) for r in rs)
+    """aktiv.lua: gilt nur, solange genau diese Monitore angeschlossen sind (sonst nach Abziehen falsch).
+    Abgeschaltete Monitore meldet hl.get_monitors() evtl. gar nicht – sie dürfen fehlen, alle anderen nicht."""
+    alle = ", ".join(lua_str(r["output"]) for r in rs)
+    an = ", ".join(lua_str(r["output"]) for r in rs if not r.get("disabled"))
     zeilen = [f"-- von `bildschirm` geschrieben (Profil {profil}) – nicht bearbeiten, Profile: ~/.config/hypr/bildschirme.toml",
-              f"local erwartet = {{ {namen} }}",
+              f"local alle = {{ {alle} }}",
+              f"local an = {{ {an} }}",
               "local ok, mons = pcall(hl.get_monitors)",
-              "if not ok or type(mons) ~= \"table\" or #mons ~= #erwartet then return end",
-              "local da = {}",
-              "for _, m in ipairs(mons) do da[m.name] = true end",
-              "for _, n in ipairs(erwartet) do if not da[n] then return end end"]
+              "if not ok or type(mons) ~= \"table\" then return end",
+              "local bekannt, da = {}, {}",
+              "for _, n in ipairs(alle) do bekannt[n] = true end",
+              "for _, m in ipairs(mons) do",
+              "    if not bekannt[m.name] then return end   -- anderer Monitor dazugekommen",
+              "    da[m.name] = true",
+              "end",
+              "for _, n in ipairs(an) do if not da[n] then return end end   -- Monitor abgezogen"]
     zeilen += [lua_monitor(r) for r in rs]
     return "\n".join(zeilen) + "\n"
 
@@ -233,6 +241,26 @@ def _schreibe(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
+
+
+def verlauf(zeile: str) -> None:
+    """Kurzer Verlauf der Profilwechsel (letzte 200 Zeilen) – für dotdoctor und die Fehlersuche."""
+    path = STATE / "verlauf.log"
+    try:
+        alt = path.read_text(encoding="utf-8").splitlines()[-199:]
+    except OSError:
+        alt = []
+    _schreibe(path, "\n".join(alt + [time.strftime("%Y-%m-%d %H:%M:%S ") + zeile]) + "\n")
+
+
+def sperre():
+    """Beim Einstecken eines Docks kommen mehrere monitor.added kurz nacheinander – Läufe nacheinander, der letzte
+    sieht alle Monitore und gewinnt."""
+    import fcntl
+    STATE.mkdir(parents=True, exist_ok=True)
+    f = open(STATE / ".sperre", "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
 
 
 def aktiv() -> dict:
@@ -254,12 +282,14 @@ def anwenden(profil: dict, mons: list[dict], quelle: str, probe: bool) -> int:
     code, out = hyprctl("eval", ausdruck)
     if code != 0 or out.lower().startswith("error"):
         print(f"bildschirm: Hyprland lehnt das Profil {profil['name']} ab: {out or f'Exit {code}'}", file=sys.stderr)
+        verlauf(f"✗ {profil['name']} ({quelle}): {out or f'Exit {code}'}")
         return 1
     _schreibe(STATE / "aktiv.lua", lua_datei(profil["name"], rs))
     _schreibe(STATE / "aktiv.json", json.dumps({
         "profil": profil["name"], "quelle": quelle, "zeit": int(time.time()),
         "monitore": [m["name"] for m in mons]}, ensure_ascii=False) + "\n")
     an = sum(1 for r in rs if not r.get("disabled"))
+    verlauf(f"✓ {profil['name']} ({quelle}): " + ", ".join(m["name"] for m in mons))
     print(f"Profil {profil['name']} angewendet ({an} von {len(rs)} Monitoren an).")
     return 0
 
@@ -426,6 +456,9 @@ def main(argv: list[str]) -> int:
         print("bildschirm: keine Monitore gemeldet – nichts zu tun", file=sys.stderr)
         return 1
     if cmd == "auto":
+        if "--probe" not in flags:
+            GEHALTEN.append(sperre())      # Sperre gilt bis Prozessende
+            mons = monitore() or mons      # nach dem Warten neu fragen
         p = passende(profile, mons)
         return anwenden(p[0] if p else automatisch(mons), mons, "auto", "--probe" in flags)
     wahl = args[1]

@@ -2,7 +2,7 @@
 
 require("envvars")
 require("autostart")
-require("monitors")   -- Arbeitsflächen 2/3 folgen externen Monitoren (Hotplug)
+require("monitors")   -- Arbeitsflächen 2/3 folgen externen Monitoren (Hotplug), Profile per `bildschirm`
 require("layout")
 require("keybinds")
 require("rules")
@@ -14,11 +14,12 @@ if hw.has("thinkpad") then  -- T470: Panel und Dock-Anschlüsse fest
 elseif hw.bildschirm_intern ~= "" then   -- anderer Laptop: eigenes Panel links, beste Auflösung
     hl.monitor({ output = hw.bildschirm_intern, mode = "preferred", position = "0x0", scale = 1 })
 end
-hl.monitor({ output = "DP-3",     mode = "1920x1080@60", position = "1920x0", scale = 1 })
-hl.monitor({ output = "HDMI-A-2", mode = "1920x1080@60", position = "3840x0", scale = 1 })
--- alle anderen (Port-Namen wechseln je nach Dock: DP-4, DP-5 …): beste Auflösung, rechts anfügen.
+-- externe (Port-Namen wechseln je nach Dock: DP-3, DP-4, HDMI-A-2 …): beste Auflösung, rechts anfügen.
+-- Feste Anordnungen je Monitor-Kombination stehen als Profile in bildschirme.toml (`bildschirm --help`);
+-- das aktive Profil gilt ab hier und überschreibt diese Grundregeln.
 -- Arbeitsflächen 2/3 verteilt monitors.lua nach Position, nicht nach Namen.
 hl.monitor({ output = "", mode = "preferred", position = "auto-right", scale = 1 })
+require("monitors").profil_laden()
 
 -- input
 hl.config({

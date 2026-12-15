@@ -4,9 +4,18 @@
 -- deshalb zählt nur die Position. Ohne externe Monitore landet alles auf dem Laptop.
 -- Desktop ohne eingebauten Bildschirm (hwprofil): der linke Monitor übernimmt die Rolle des Laptops.
 -- Läuft beim Start, beim Einstecken und beim Abziehen.
+--
+-- Anordnung (Auflösung, Position, aus/spiegeln) kommt aus den Profilen von `bildschirm`
+-- (~/.config/hypr/bildschirme.toml): Beim Start und bei jedem Ein-/Ausstecken wählt `bildschirm auto` das passende
+-- Profil, wendet es per `hyprctl eval` an und ruft danach bildschirm_verteilen() (unten) auf. Das zuletzt
+-- angewendete Profil liegt in ~/.local/state/bildschirm/aktiv.lua; M.profil_laden() lädt es bei jedem Neuladen
+-- der Config wieder (hyprland.lua, nach den Grundregeln), sonst setzte jeder Farbwechsel die Anordnung zurück.
 
 local INTERNAL    = require("hw").bildschirm_intern   -- z. B. eDP-1; "" = Desktop
 local EXTERNAL_WS = { 2, 3 }
+local HOME        = os.getenv("HOME") or ""
+local STATE       = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/bildschirm/aktiv.lua"
+local M = {}
 
 -- Hauptmonitor (Arbeitsfläche 1; "" = noch keine Monitore) und die übrigen von links nach rechts
 local function split()
@@ -77,6 +86,35 @@ pcall(function()
     end
 end)
 
-hl.on("hyprland.start", distribute)
-hl.on("monitor.added", distribute)
-hl.on("monitor.removed", distribute)
+-- Für `bildschirm` (hyprctl eval): nach einem Profilwechsel stimmt die Reihenfolge von links nach rechts nicht mehr
+bildschirm_verteilen = distribute   -- luacheck: ignore 111
+
+-- Zuletzt angewendetes Profil (aktiv.lua prüft selbst, ob noch dieselben Monitore angeschlossen sind)
+function M.profil_laden()
+    local ok, err = pcall(dofile, STATE)
+    if not ok and not tostring(err):find("No such file", 1, true) and not tostring(err):find("cannot open", 1, true) then
+        hl.exec_cmd("notify-send -u low 'Bildschirm-Profil' 'aktiv.lua fehlerhaft – bildschirm auto'")
+    end
+end
+
+local function profil_waehlen()
+    hl.exec_cmd("~/.local/bin/bildschirm auto")   -- Verlauf: ~/.local/state/bildschirm/verlauf.log
+end
+
+-- Rückfall, falls `bildschirm` nicht läuft: Dock abgezogen, während der eingebaute Bildschirm per Profil aus war
+-- (Deckel zu am Schreibtisch) – ohne das bliebe der Laptop schwarz.
+local function intern_retten()
+    if INTERNAL == "" then return end
+    local ok, mons = pcall(hl.get_monitors)
+    if not ok or type(mons) ~= "table" then return end
+    for _, m in ipairs(mons) do
+        if m.name ~= INTERNAL and not m.disabled then return end   -- ein anderer Monitor zeigt noch etwas
+    end
+    hl.monitor({ output = INTERNAL, mode = "preferred", position = "0x0", scale = 1 })
+end
+
+hl.on("hyprland.start", function() distribute(); profil_waehlen() end)
+hl.on("monitor.added", function() distribute(); profil_waehlen() end)
+hl.on("monitor.removed", function() intern_retten(); distribute(); profil_waehlen() end)
+
+return M

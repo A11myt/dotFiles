@@ -5,9 +5,10 @@ Hyprland 0.57 mit Lua-Konfiguration. Einstieg ist `hyprland.lua`, die übrigen D
 
 | Datei | Inhalt |
 |---|---|
-| `hyprland.lua` | Einstieg: lädt die anderen Dateien, legt Monitore und Eingabe (Tastatur, Touchpad) fest |
+| `hyprland.lua` | Einstieg: lädt die anderen Dateien, Grundregeln der Monitore (eingebauter links, externe rechts daneben; das aktive Profil überschreibt sie) und Eingabe (Tastatur, Touchpad) |
 | `envvars.lua` | Umgebung (u. a. `PATH` mit `~/.local/bin` für Tastenkürzel, Qt/GTK-Themes) |
-| `monitors.lua` | Monitore ein-/ausstecken: Arbeitsflächen 2/3 folgen externen Bildschirmen (Desktop ohne eingebauten Bildschirm: der linke Monitor bekommt 1) |
+| `monitors.lua` | Monitore ein-/ausstecken: Arbeitsflächen 2/3 folgen externen Bildschirmen (Desktop ohne eingebauten Bildschirm: der linke Monitor bekommt 1); lädt das aktive Profil von `bildschirm` und ruft beim Ein-/Ausstecken `bildschirm auto` |
+| `bildschirme.toml` | Monitor-Profile (Dock, Büro, Beamer) für `bildschirm` – Monitore nach Hersteller/Modell, nicht nach Anschluss; neues Profil: `bildschirm merken <name>` |
 | `hw.lua` | Hardware aus `hwprofil speichern` (`~/.local/state/hwprofil/profil.lua`): Haupt-GPU → VA-API-/NVIDIA-Umgebung in `envvars.lua`, eingebauter Bildschirm statt festem `eDP-1`; fehlt das Profil, wird es erzeugt |
 | `layout.lua` | Abstände, Rahmen, Unschärfe, Animationen, `misc` (siehe Hinweise) |
 | `rules.lua` | Fenster- und Ebenen-Regeln (Drop-down-Terminal, schwebende Fenster, Unschärfe hinter `qs-*`) |
