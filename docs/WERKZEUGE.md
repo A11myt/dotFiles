@@ -131,6 +131,8 @@ dotdoctor – findet stille Brüche im Setup (nach Updates oder Config-Umbauten)
   dotdoctor --beheben <aktion>  Aktion ausführen (z. B. backup-run, dotdrift:pakete); Aktionen mit Rückfrage/sudo
                        öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander.
                        Katalog: AKTIONEN/REGELN in dotdoctor, Verlauf: ~/.local/state/dotdoctor/aktionen.jsonl
+  dotdoctor --katalog  alle Aktionen aus dem Katalog (id, Art, Titel; feste Argumente als id:wert), ohne zu prüfen –
+                       daraus vervollständigt zsh „dotdoctor --beheben <Tab>“
   dotdoctor --heilen   freigegebene sichere Aktionen ([heilen] aktionen in ~/.config/dotdoctor/heilen.toml) für offene
                        Befunde selbst ausführen – macht auch die Wache; je Aktion höchstens 1×/Tag, nach Fehlschlag 3 Tage Pause
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)

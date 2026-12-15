@@ -157,6 +157,18 @@ class Regeln(unittest.TestCase):
 
 
 class Aktion(unittest.TestCase):
+    def test_katalog_fuer_die_vervollstaendigung(self):
+        """dotdoctor --katalog (zsh: dotdoctor --beheben <Tab>): jede angebotene id lässt sich auch ausführen."""
+        ids = [aid for aid, _ in dd.katalog()]
+        self.assertEqual(ids[0], "sicher")
+        self.assertIn("dotdrift:etc", ids)
+        self.assertNotIn("dotdrift", ids)                      # nur mit Argument gültig
+        self.assertIn("zugang-bestaetigen:", ids)              # freies Argument: nur der Anfang
+        for aid in ids[1:]:
+            if not aid.endswith(":"):
+                self.assertIsNotNone(dd.aktion(aid), aid)
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_argument_wird_geprueft(self):
         self.assertIsNotNone(dd.aktion("dotdrift:pakete"))
         for bad in ("dotdrift", "dotdrift:pakete;rm -rf ~", "dotdrift:../x", "backup-run:x", "gibtsnicht",
