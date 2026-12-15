@@ -172,3 +172,8 @@ ausgabe = """
 @HOME@/Bilder/Wallpaper/wald.jpg
 """
 pruefe = 'o.children !== undefined && Array.prototype.some.call(o.children, c => String(c.source ?? "").endsWith("/Bilder/Wallpaper/wald.jpg"))'
+
+[bildschirm]
+# ~/.local/bin/bildschirm status --json → panels/QuickSettings.qml (display), panels/quick/DisplayPage.qml (st)
+befehl = 'bin/bildschirm status --json$'
+ausgabe = '''{"monitore":[{"name":"eDP-1","beschreibung":"Chimei Innolux 0x14D4","modell":"Chimei Innolux 0x14D4","intern":true,"breite":1920,"hoehe":1080,"hz":60,"x":0,"y":0,"skalierung":1.0,"drehung":0,"aus":false,"spiegelt":""},{"name":"DP-3","beschreibung":"Dell Inc. DELL U2419H 7XYZ","modell":"Dell Inc. DELL U2419H","intern":false,"breite":1920,"hoehe":1080,"hz":60,"x":1920,"y":0,"skalierung":1.0,"drehung":0,"aus":false,"spiegelt":""}],"aktiv":"schreibtisch","aktiv_seit":1797112800,"quelle":"auto","passend":["schreibtisch"],"auto":"schreibtisch","profile":[{"name":"unterwegs","beschreibung":"nur der eingebaute Bildschirm","passt":false,"monitore":["intern"]},{"name":"schreibtisch","beschreibung":"Dock zu Hause: Dell rechts daneben","passt":true,"monitore":["intern","Dell Inc. DELL U2419H"]}],"datei":"@HOME@/.config/hypr/bildschirme.toml"}'''

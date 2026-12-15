@@ -3,7 +3,7 @@ import QtQuick
 import Quickshell
 
 // Aufklapp-Panels der Leiste: immer nur eins gleichzeitig offen.
-// page = Unterseite der Quick Settings (main | wifi | bluetooth | audio)
+// page = Unterseite der Quick Settings (main | wifi | bluetooth | audio | bildschirme)
 Singleton {
     property string open: "none"   // none | center | quick | calendar | clipboard
     property string page: "main"

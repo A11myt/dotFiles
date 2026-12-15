@@ -45,7 +45,7 @@ Alle Tastenkürzel zeigt **SUPER+/** (wird aus `hypr/.config/hypr/keybinds.lua` 
 | Taste | Funktion |
 |---|---|
 | SUPER+R / SUPER+W | Launcher (Apps, `12*3`, `:emoji`, `>befehl` – `>` allein listet die eigenen Befehle, `>dotd` ihre Aufrufe, `g suche`, Aktionen) / Wallpaper wählen |
-| SUPER+S | Quick Settings – Unterseiten WLAN, Bluetooth, Audio, Kacheln Nachtlicht und Hell/Dunkel |
+| SUPER+S | Quick Settings – Unterseiten WLAN, Bluetooth, Audio, Bildschirme (Profile, Schnellmodi), Kacheln Nachtlicht und Hell/Dunkel |
 | SUPER+B | Dashboard rechts – Widgets frei wählbar (Wetter, Nachrichten nach Themen, Termine, E-Mail, Twitch, System, Gesundheit, Akkus …) |
 | SUPER+I | Einstellungen – Farben, Schrift, Dashboard, Nachrichten, Leiste, Fokus, Kalender, Konten |
 | SUPER+K / SUPER+Shift+K | Kalender / große Monatsansicht mit „+ Termin“ |

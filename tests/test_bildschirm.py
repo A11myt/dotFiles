@@ -315,6 +315,15 @@ class Cli(unittest.TestCase):
         self.repo.write_text(PROFILE.replace('name = "schreibtisch"', 'name = "anderswo"').replace(
             'bildschirm = "DELL U2419H"', 'bildschirm = "GIBTS NICHT"'))
 
+    def test_beispielausgabe_der_oberflaeche_passt(self):
+        """tests/qs_ausgaben.toml [bildschirm] muss dieselben Felder haben wie die echte Ausgabe."""
+        import tomllib
+        probe = json.loads(tomllib.loads((_env.ROOT / "tests/qs_ausgaben.toml").read_text())["bildschirm"]["ausgabe"])
+        echt = json.loads(self.run_("status", "--json").stdout)
+        self.assertEqual(sorted(probe), sorted(echt))
+        self.assertEqual(sorted(probe["monitore"][0]), sorted(echt["monitore"][0]))
+        self.assertEqual(sorted(probe["profile"][0]), sorted(echt["profile"][0]))
+
     def test_aufruf_falsch(self):
         for args in (["--gibts"], ["auto", "--json"], ["anwenden"], ["merken", "A B"], ["quatsch"],
                      ["modus", "kino"], ["deckel", "halb"], ["modus"], ["deckel", "zu", "--probe"]):
