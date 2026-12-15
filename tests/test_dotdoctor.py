@@ -423,7 +423,16 @@ class SysFake(FakeHome):
             self.addCleanup(p.stop)
         self.sleeps: list[float] = []
         self.on_sleep = lambda: None
-        p = mock.patch.object(dotdoctor.time, "sleep", lambda s: (self.sleeps.append(s), self.on_sleep()))
+        real_sleep = time.sleep
+
+        def fake_sleep(s: float) -> None:
+            # time.sleep ist global gepatcht: Auch subprocess.wait(timeout=…) schläft damit (0,0005 → 0,05 s), wenn
+            # ein Befehl unter Last länger braucht. Nur Pausen aus dotdoctor selbst zählen, sonst flackert der Test.
+            if sys._getframe(1).f_globals.get("__name__") != dotdoctor.__name__:
+                return real_sleep(s)
+            self.sleeps.append(s)
+            self.on_sleep()
+        p = mock.patch.object(dotdoctor.time, "sleep", fake_sleep)
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.object(dotdoctor.shutil, "which", lambda c: f"/usr/bin/{c}" if c in self.tools else None)

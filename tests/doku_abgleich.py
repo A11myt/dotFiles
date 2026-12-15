@@ -8,7 +8,8 @@ Gesucht wird, wo Menschen und Programme Befehle aus bin/.local/bin aufrufen oder
   Hyprland-Lua, Quickshell-QML/-Skripte, eigene Python-/Bash-Skripte: Zeichenketten bzw. Befehlslisten ["befehl", "--option"]
 Geprüft wird jede --lange-Option (muss in der Hilfe des Befehls vorkommen) und – wo sicher ein Aufruf gemeint ist
 (Code in Markdown, befehl =, Exec=, Befehlslisten, Befehle in Bash) – das erste Wort danach: Es muss ein Unterbefehl
-oder fester Wert aus der Hilfe sein, sofern der Befehl dort keine freien Argumente nimmt. In Meldungstexten
+oder fester Wert aus der Hilfe sein, sofern der Befehl dort keine freien Argumente nimmt; ebenso das zweite Wort
+hinter Unterbefehlen mit fester Auswahl (zugaenge erneuern ssh). In Meldungstexten
 („fernmeldung antwortet nicht“) zählen nur die Optionen.
 docs/WERKZEUGE.md ist aus den Hilfetexten erzeugt und wird nicht geprüft.
 
@@ -60,10 +61,26 @@ class Vertrag:
         self.frei = frei or not self.erste
         # Werte nach Optionen (--nur sicherheit) nicht als Unterbefehl lesen
         self.mit_wert = {o for x in a for o, v in x["optionen"].items() if v}
+        # zweite Ebene (zugaenge erneuern ssh, sysupdate pacnew --liste): nur Unterbefehle mit fester Auswahl dahinter;
+        # nimmt ein Unterbefehl dort freie Werte (backup restore <pfad>), ist das zweite Wort beliebig
+        zweite: dict[str, set[str]] = {}
+        frei2: set[str] = set()
+        for x in a:
+            p = x["pfad"]
+            if len(p) > 1:
+                zweite.setdefault(p[0], set()).add(p[1])
+            elif len(p) == 1:
+                for w in x["werte"][:1]:
+                    # <id|notfallkarte>: Platzhalter mit Beispielwort → frei; ok|fehler|offen: feste Auswahl
+                    if W.auswahl(w) and not w.startswith("<"):
+                        zweite.setdefault(p[0], set()).update(W.auswahl(w))
+                    else:
+                        frei2.add(p[0])
+        self.zweite = {k: v for k, v in zweite.items() if k not in frei2}
 
     def pruefe(self, woerter: list[str], erstes_wort: bool = True) -> list[str]:
         fehler = []
-        erstes = None
+        erstes = zweites = None
         ueberspringen = False
         for w in woerter:
             if ueberspringen:
@@ -81,6 +98,10 @@ class Vertrag:
                 erstes = w
                 if erstes_wort and not self.frei and w not in self.erste:
                     fehler.append(f"{self.name} hat keinen Unterbefehl „{w}“")
+            elif zweites is None:
+                zweites = w
+                if erstes_wort and erstes in self.zweite and w not in self.zweite[erstes]:
+                    fehler.append(f"{self.name} {erstes} kennt „{w}“ nicht")
         return fehler
 
 

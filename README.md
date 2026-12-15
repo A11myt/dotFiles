@@ -195,10 +195,30 @@ fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
 ## Prüfen
 
 ```bash
-./check.sh   # Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks
+./check.sh                    # alle Bereiche: Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), Neovim, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks, Unit-Tests
+./check.sh --liste            # Bereiche mit Beschreibung
+./check.sh --nur unit,qml     # gezielt; --ohne bilder,neovim lässt Bereiche weg
+./check.sh --schnell          # nur die leichten Bereiche (Syntax, Lint, Daten, Manifest, Hook; ~6 s)
+./check.sh --json             # Ergebnis als JSON; der letzte Lauf liegt immer in ~/.cache/dotfiles-check/letzter.json
 ```
 
+Die schweren Bereiche (Unit-Tests, QML-Prüfstand, Bild-Prüfstand, Neovim) laufen gleichzeitig im Hintergrund, die
+leichten davor sichtbar; am Ende stehen Gesamtzeit und die langsamsten Bereiche (`--nacheinander` zum Vergleich).
+Geprüft werden versionierte **und neue, noch nicht eingecheckte** Dateien (alles außer `.gitignore`), damit ein
+Fehler in einer neuen Datei nicht erst nach dem Commit auffällt.
+
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
+
+Unit-Tests einzeln: `tests/lauf.py [muster …]` startet die Module aus `tests/test_*.py` parallel (je Modul ein
+Prozess, lange Module zuerst nach den Zeiten des letzten Laufs in `~/.cache/dotfiles-tests/dauer.json`), zeigt nur
+fehlgeschlagene Module mit voller Ausgabe und mit `--langsam N` die langsamsten Tests; `--json` für Auswertungen.
+Jedes Modul bekommt ein eigenes, leeres `$HOME` (Caches unter `~/.cache` bleiben echt): Tests können das echte Home
+nicht verändern, und was ein Modul dort hinterlässt, meldet der Läufer (in `./check.sh` mit `--streng` als Fehler).
+`--ohne-netz` startet jedes Modul in einem eigenen Netz-Namespace (`unshare`, ohne root; Loopback geht, nach außen
+nichts) – so läuft es in `./check.sh`. So fiel auf, dass der QML-Prüfstand Vorschaubilder der Online-Suche wirklich
+von wallhaven.cc lud.
+**Flacker-Jagd:** `tests/lauf.py --wiederholen 5 [-j 6] [muster]` lässt jedes Modul mehrfach gleichzeitig laufen
+(also unter Last) und meldet je Test „immer rot“ oder „flackert (k von n Läufen rot)“.
 
 **Arch-Probe** (`./check.sh --arch`, braucht Netz): `tests/archprobe.py` holt das offizielle Arch-Bootstrap-Archiv
 (sha256 gegen die Prüfsummen des Spiegels) nach `~/.cache/dotfiles-archprobe` und betritt es per `unshare` – ohne

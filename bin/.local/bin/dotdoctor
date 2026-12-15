@@ -20,6 +20,8 @@
   dotdoctor --beheben <aktion>  Aktion ausführen (z. B. backup-run, dotdrift:pakete); Aktionen mit Rückfrage/sudo
                        öffnen ohne Terminal ein eigenes; „sicher“ = alle offenen ohne Rückfrage nacheinander.
                        Katalog: AKTIONEN/REGELN in dotdoctor, Verlauf: ~/.local/state/dotdoctor/aktionen.jsonl
+  dotdoctor --katalog  alle Aktionen aus dem Katalog (id, Art, Titel; feste Argumente als id:wert), ohne zu prüfen –
+                       daraus vervollständigt zsh „dotdoctor --beheben <Tab>“
   dotdoctor --heilen   freigegebene sichere Aktionen ([heilen] aktionen in ~/.config/dotdoctor/heilen.toml) für offene
                        Befunde selbst ausführen – macht auch die Wache; je Aktion höchstens 1×/Tag, nach Fehlschlag 3 Tage Pause
   dotdoctor --rechte   zu offene Rechte privater Dateien/Ordner schließen (chmod 700/600, siehe --sicherheit)
@@ -2335,6 +2337,26 @@ def cmd_aktionen() -> int:
     return 0
 
 
+def katalog() -> list[tuple[str, str]]:
+    """(id, beschreibung) aller Aktionen; Argumente mit fester Auswahl (pakete|etc) einzeln als id:wert."""
+    out = [("sicher", "alle offenen Aktionen ohne Rückfrage")]
+    for aid, a in AKTIONEN.items():
+        art = "direkt" if a["art"] == "sicher" else "Terminal"
+        if "arg" not in a:
+            out.append((aid, f"{a['titel']} ({art})"))
+        elif re.fullmatch(r"[a-z0-9-]+(\|[a-z0-9-]+)*", a["arg"]):
+            out += [(f"{aid}:{w}", f"{a['titel']}: {w} ({art})") for w in a["arg"].split("|")]
+        else:
+            out.append((f"{aid}:", f"{a['titel']} ({art}, Argument nötig)"))
+    return out
+
+
+def cmd_katalog() -> int:
+    for aid, text in katalog():
+        print(f"{aid}\t{text}")
+    return 0
+
+
 def cmd_beheben(arg: str | None) -> int:
     if not arg:
         print("Aufruf: dotdoctor --beheben <aktion>|sicher   (dotdoctor --aktionen zeigt, was ansteht)", file=sys.stderr)
@@ -2374,7 +2396,7 @@ def _arg(flag: str) -> str | None:
     return sys.argv[i + 1] if i + 1 < len(sys.argv) else None
 
 
-OPTIONEN = ("--json", "--nur", "--liste", "--zeiten", "--seriell", "--verlauf", "--aktionen", "--beheben", "--heilen",
+OPTIONEN = ("--json", "--nur", "--liste", "--zeiten", "--seriell", "--verlauf", "--aktionen", "--katalog", "--beheben", "--heilen",
             "--rechte", "--bericht", "--updates", "--notify", *(f"--{f}" for f in EINZELFLAGS))
 MIT_WERT = ("--nur", "--beheben")
 
@@ -2408,6 +2430,8 @@ def main() -> int:
         return cmd_heilen()
     if "--beheben" in sys.argv:
         return cmd_beheben(_arg("--beheben"))
+    if "--katalog" in sys.argv:
+        return cmd_katalog()
     if "--aktionen" in sys.argv:
         return cmd_aktionen()
     if "--notify" in sys.argv:

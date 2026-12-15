@@ -32,6 +32,7 @@ DATEI_PLATZHALTER = re.compile(r"^<(bild|datei|pfad|ziel)>$", re.I)
 # Werte, die sich nur zur Laufzeit ergeben: (befehl, wort davor) → Befehl, dessen Ausgabe die Werte liefert
 DYNAMISCH = {
     ("dotdoctor", "--nur"): (["dotdoctor", "--liste"], "spalte"),
+    ("dotdoctor", "--beheben"): (["dotdoctor", "--katalog"], "spalte"),
     ("abnahme", "zeige"): (["abnahme", "liste", "--json"], "abnahme"),
     ("abnahme", "setze"): (["abnahme", "liste", "--json"], "abnahme"),
     ("abnahme", "lauf"): (["abnahme", "liste", "--json"], "abnahme-bereiche"),

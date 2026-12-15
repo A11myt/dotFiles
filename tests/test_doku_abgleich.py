@@ -53,6 +53,23 @@ class AbgleichTest(unittest.TestCase):
     def test_repo(self):
         self.assertEqual(D.ROOT, _env.ROOT)
 
+    def test_zweite_ebene(self):
+        v = D.Vertrag("zwei", """zwei – Test.
+
+  zwei erneuern ssh [--probe]     Schlüssel wechseln
+  zwei auto on|off                an/aus
+  zwei setze <id> ok|fehler       frei an zweiter Stelle
+  zwei zeige <id|karte>           Platzhalter mit Beispielwort
+""")
+        self.assertEqual(v.pruefe(["erneuern", "ssh", "--probe"]), [])
+        self.assertEqual(v.pruefe(["erneuern", "gpg"]), ["zwei erneuern kennt „gpg“ nicht"])
+        self.assertEqual(v.pruefe(["auto", "an"]), ["zwei auto kennt „an“ nicht"])
+        self.assertEqual(v.pruefe(["auto", "off"]), [])
+        self.assertEqual(v.pruefe(["setze", "abc", "ok"]), [])
+        self.assertEqual(v.pruefe(["zeige", "restic"]), [])
+        self.assertEqual(v.pruefe(["erneuern"]), [])                       # zweites Wort fehlt: kein Befund
+        self.assertEqual(v.pruefe(["erneuern", "gpg"], erstes_wort=False), [])   # Meldungstext: nur Optionen
+
     def test_werte_nach_optionen(self):
         self.assertEqual(self.v["beispiel"].pruefe(["--nur", "irgendwas"]), [])
 
