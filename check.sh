@@ -18,7 +18,7 @@ declare -A INFO=(
     [system]="system/MANIFEST und system/UNITS"
     [pfade]="keine festen /home/<user>-Pfade"
     [hook]="Selbsttest des pre-commit-Hooks"
-    [unit]="Unit-Tests (tests/lauf.py, parallel)"
+    [unit]="Unit-Tests (tests/lauf.py: parallel, je Modul eigenes \$HOME)"
     [pruefstand]="QML-Prüfstand: shell.qml mit Attrappen, alle Panels/IPC"
     [bilder]="Bild-Prüfstand: Layout und Kontrast"
     [neovim]="Neovim-Probe mit den Plugins aus lazy-lock.json"
@@ -140,8 +140,9 @@ sys.exit(bad)' 2>&1); then ok "JSON/TOML gültig"; else echo "$out"; bad "JSON/T
 # ── Unit-Tests (tests/, Python-Skripte der Oberfläche) ───────────
 b_unit() {
     if python3 -c 'import dateutil' 2>/dev/null; then
-        # tests/lauf.py: Module parallel, fehlgeschlagene mit voller Ausgabe (einzeln: tests/lauf.py <muster>)
-        if out=$(python3 tests/lauf.py 2>&1); then ok "Unit-Tests: ${out##*$'\n'}"
+        # tests/lauf.py: Module parallel mit eigenem $HOME, fehlgeschlagene mit voller Ausgabe (einzeln: tests/lauf.py
+        # <muster>); --streng: Ein Modul, das ins $HOME schreibt (ohne Isolation das echte), ist rot
+        if out=$(python3 tests/lauf.py --streng 2>&1); then ok "Unit-Tests: ${out##*$'\n'}"
         else echo "$out"; bad "Unit-Tests"; fi
     else skip "Unit-Tests: python-dateutil fehlt"; fi
 }

@@ -210,6 +210,10 @@ Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, 
 Unit-Tests einzeln: `tests/lauf.py [muster …]` startet die Module aus `tests/test_*.py` parallel (je Modul ein
 Prozess, lange Module zuerst nach den Zeiten des letzten Laufs in `~/.cache/dotfiles-tests/dauer.json`), zeigt nur
 fehlgeschlagene Module mit voller Ausgabe und mit `--langsam N` die langsamsten Tests; `--json` für Auswertungen.
+Jedes Modul bekommt ein eigenes, leeres `$HOME` (Caches unter `~/.cache` bleiben echt): Tests können das echte Home
+nicht verändern, und was ein Modul dort hinterlässt, meldet der Läufer (in `./check.sh` mit `--streng` als Fehler).
+**Flacker-Jagd:** `tests/lauf.py --wiederholen 5 [-j 6] [muster]` lässt jedes Modul mehrfach gleichzeitig laufen
+(also unter Last) und meldet je Test „immer rot“ oder „flackert (k von n Läufen rot)“.
 
 **Arch-Probe** (`./check.sh --arch`, braucht Netz): `tests/archprobe.py` holt das offizielle Arch-Bootstrap-Archiv
 (sha256 gegen die Prüfsummen des Spiegels) nach `~/.cache/dotfiles-archprobe` und betritt es per `unshare` – ohne

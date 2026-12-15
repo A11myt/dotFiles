@@ -7,9 +7,13 @@ Aufruf (aus dem Repo oder von überall):
   tests/lauf.py -j 1                 nacheinander (zum Vergleich, wenn parallel etwas klemmt)
   tests/lauf.py --langsam 10         die 10 langsamsten Tests zeigen
   tests/lauf.py --json               Ergebnis als JSON (Module, Zahlen, langsamste Tests)
+  tests/lauf.py --wiederholen 5      Flacker-Jagd: jedes Modul 5× (gleichzeitig, also unter Last) und je Test melden,
+                                     ob er immer rot ist oder nur manchmal (flackert)
 
 Jedes Modul läuft in einem eigenen Prozess (`unittest discover -p <modul>`), so stören sich Module nicht über
-globalen Zustand. Die Laufzeiten des letzten Laufs liegen in ~/.cache/dotfiles-tests/dauer.json; lange Module
+globalen Zustand. Jedes Modul bekommt ein eigenes, leeres $HOME (Caches bleiben die echten, damit nichts neu geladen
+wird): Tests dürfen das echte Home nie anfassen. Was danach in diesem Home liegt, hätte das echte getroffen und wird
+als ⚠ gemeldet (mit --streng als Fehler); --echtes-home schaltet das ab. Die Laufzeiten des letzten Laufs liegen in ~/.cache/dotfiles-tests/dauer.json; lange Module
 starten zuerst, damit der Lauf nicht auf einen Nachzügler wartet.
 
 Exit-Code: 0 = alle grün, 1 = mindestens ein Modul fehlgeschlagen, 2 = falscher Aufruf.
@@ -23,17 +27,21 @@ import os
 import re
 import subprocess
 import sys
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "dotfiles-tests"
+REAL_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+CACHE = REAL_CACHE / "dotfiles-tests"
 DAUER = CACHE / "dauer.json"
 
 RAN = re.compile(r"^Ran (\d+) tests? in", re.M)
 SUMMARY = re.compile(r"^(OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\s*$", re.M)
 DURATIONS = re.compile(r"\nSlowest test durations\n-+\n.*?(?=\n-{20,}\nRan )", re.S)
+FAILED_TEST = re.compile(r"^(?:FAIL|ERROR): \S+ \(([^)]*)\)", re.M)
 SLOW = re.compile(r"^(\d+\.\d+)s\s+(\S+) \(([^)]*)\)", re.M)
 
 
@@ -57,17 +65,52 @@ def parse(out: str, rc: int) -> dict:
                 if k in res:
                     res[k] = int(v)
     res["ok"] = rc == 0 or (rc == 5 and res["tests"] == 0)   # 5: Modul ohne Tests (Python ≥ 3.12)
+    res["rot"] = sorted(set(FAILED_TEST.findall(out)))
+    if not res["ok"] and not res["rot"]:
+        res["rot"] = ["(Modul lässt sich nicht laden oder bricht ab)"]
     res["langsam"] = [{"s": float(s), "test": tid} for s, _name, tid in SLOW.findall(out)]
     return res
 
 
-def run_module(f: str, env: dict) -> dict:
+def isoliert(env: dict, home: Path) -> dict:
+    """Umgebung mit eigenem $HOME; XDG-Ordner folgen ihm, Caches (Downloads der Prüfstände) bleiben echt."""
+    env = dict(env, HOME=str(home), XDG_CACHE_HOME=str(REAL_CACHE))
+    for k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "ZDOTDIR", "GNUPGHOME"):
+        env.pop(k, None)
+    env.setdefault("ARCHPROBE_CACHE", str(REAL_CACHE / "dotfiles-archprobe"))
+    env.setdefault("NVIM_PROBE_CACHE", str(REAL_CACHE / "dotfiles-nvimprobe"))
+    # git ohne ~/.gitconfig: Tests, die committen, brauchen trotzdem eine Identität
+    for k, v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+                 ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
+        env.setdefault(k, v)
+    return env
+
+
+def home_spuren(home: Path, grenze: int = 8) -> list[str]:
+    """Dateien/Links, die ein Modul im eigenen $HOME hinterlassen hat (leere Ordner zählen nicht)."""
+    out = []
+    for p in sorted(home.rglob("*")):
+        if p.is_symlink() or p.is_file():
+            out.append("~/" + str(p.relative_to(home)))
+            if len(out) >= grenze:
+                out.append("…")
+                break
+    return out
+
+
+def run_module(f: str, env: dict, isolieren: bool = True) -> dict:
     t0 = time.monotonic()
+    home = Path(tempfile.mkdtemp(prefix=f"dotfiles-test-home-{f[5:-3]}-")) if isolieren else None
+    if home:
+        env = isoliert(env, home)
     p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", f, "--durations", "0"],
                        cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     out = p.stdout + p.stderr
     res = parse(out, p.returncode)
-    res.update(modul=f, rc=p.returncode, s=round(time.monotonic() - t0, 2), ausgabe=DURATIONS.sub("", out))
+    res.update(modul=f, rc=p.returncode, s=round(time.monotonic() - t0, 2), ausgabe=DURATIONS.sub("", out),
+               home=home_spuren(home) if home else [])
+    if home:
+        shutil.rmtree(home, ignore_errors=True)
     return res
 
 
@@ -94,27 +137,39 @@ def fmt(s: float) -> str:
     return f"{int(s // 60)}m{s % 60:04.1f}s" if s >= 60 else f"{s:.1f}s"
 
 
-def run(files: list[str], jobs: int, report=None) -> list[dict]:
+def run(files: list[str], jobs: int, report=None, isolieren: bool = True) -> list[dict]:
     dauer = load_dauer()
     order = sorted(files, key=lambda f: -dauer.get(f, 1e6))      # Unbekannte zuerst, dann die langsamsten
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     results = []
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
-        futs = [ex.submit(run_module, f, env) for f in order]
+        futs = [ex.submit(run_module, f, env, isolieren) for f in order]
         for fut in cf.as_completed(futs):
             r = fut.result()
             results.append(r)
             if report:
                 report(r)
-    save_dauer(results)
+    save_dauer(results)      # bei Wiederholungen gewinnt der zuletzt fertige Lauf – reicht für die Reihenfolge
     return sorted(results, key=lambda r: r["modul"])
 
 
 def summary(results: list[dict], wall: float, jobs: int) -> dict:
     tot = {k: sum(r[k] for r in results) for k in ("tests", "failures", "errors", "skipped")}
     slow = sorted((t | {"modul": r["modul"]} for r in results for t in r["langsam"]), key=lambda t: -t["s"])
-    return {"ok": all(r["ok"] for r in results), **tot, "module": len(results), "s": round(wall, 2), "jobs": jobs,
+    spuren = {r["modul"]: r["home"] for r in results if r.get("home")}
+    return {"ok": all(r["ok"] for r in results), **tot, "home": spuren, "module": len(results), "s": round(wall, 2), "jobs": jobs,
             "fehlgeschlagen": [r["modul"] for r in results if not r["ok"]], "langsam": slow}
+
+
+def flackern(results: list[dict], n: int) -> dict[str, dict]:
+    """Je Modul und Test zählen, in wie vielen der n Läufe er rot war: n → immer rot, weniger → flackert."""
+    out: dict[str, dict] = {}
+    for r in results:
+        for t in r["rot"]:
+            out.setdefault(r["modul"], {}).setdefault(t, 0)
+            out[r["modul"]][t] += 1
+    return {m: {t: {"rot": c, "von": n, "art": "immer rot" if c >= n else "flackert"} for t, c in ts.items()}
+            for m, ts in sorted(out.items())}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,20 +178,31 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 2, help="parallele Module")
     ap.add_argument("--langsam", type=int, default=0, metavar="N", help="die N langsamsten Tests zeigen")
     ap.add_argument("--json", action="store_true", help="Ergebnis als JSON")
+    ap.add_argument("--echtes-home", action="store_true", help="Module mit dem echten $HOME laufen lassen")
+    ap.add_argument("--streng", action="store_true", help="Spuren im $HOME sind ein Fehler statt ⚠")
+    ap.add_argument("--wiederholen", type=int, default=1, metavar="N", help="jedes Modul N× (Flacker-Jagd)")
     a = ap.parse_args(argv)
     files = module_files(a.muster)
     if not files:
         print(f"keine Test-Module passen zu {' '.join(a.muster)}", file=sys.stderr)
         return 2
+    if a.wiederholen < 1:
+        ap.error("--wiederholen braucht N ≥ 1")
+    files = [f for f in files for _ in range(a.wiederholen)]
     jobs = max(1, min(a.jobs, len(files)))
 
     def report(r: dict) -> None:
-        if not r["ok"] and not a.json:
+        if not r["ok"] and not a.json and a.wiederholen == 1:
             print(f"\n✗ {r['modul']} (Exit {r['rc']}, {fmt(r['s'])})\n{r['ausgabe'].rstrip()}\n", flush=True)
 
     t0 = time.monotonic()
-    results = run(files, jobs, report)
+    results = run(files, jobs, report, not a.echtes_home)
     s = summary(results, time.monotonic() - t0, jobs)
+    if a.streng and s["home"]:
+        s["ok"] = False
+        s["fehlgeschlagen"] = sorted(set(s["fehlgeschlagen"]) | set(s["home"]))
+    if a.wiederholen > 1:
+        return report_flackern(results, a.wiederholen, s, a.json)
     if a.json:
         print(json.dumps(s | {"module_einzeln": [{k: v for k, v in r.items() if k not in ("ausgabe", "langsam")}
                                                  for r in results]}, ensure_ascii=False, indent=1))
@@ -145,12 +211,34 @@ def main(argv: list[str] | None = None) -> int:
         print("Langsamste Tests:")
         for t in s["langsam"][:a.langsam]:
             print(f"  {t['s']:7.2f}s  {t['modul'][:-3]}: {t['test']}")
+    for m, spuren in s["home"].items():
+        print(f"⚠ {m} schreibt ins $HOME (wäre ohne Isolation das echte): {', '.join(spuren)}")
     skipped = f", {s['skipped']} übersprungen" if s["skipped"] else ""
     if s["ok"]:
         print(f"{s['tests']} Tests in {s['module']} Modulen{skipped}, {fmt(s['s'])} mit -j{jobs}")
         return 0
     print(f"{len(s['fehlgeschlagen'])} von {s['module']} Modulen fehlgeschlagen: {' '.join(s['fehlgeschlagen'])} "
           f"({s['tests']} Tests, {s['failures']} Fehlschläge, {s['errors']} Fehler{skipped}, {fmt(s['s'])})")
+    return 1
+
+
+def report_flackern(results: list[dict], n: int, s: dict, as_json: bool) -> int:
+    fl = flackern(results, n)
+    if as_json:
+        print(json.dumps({"ok": not fl, "wiederholungen": n, "s": s["s"], "rot": fl}, ensure_ascii=False, indent=1))
+        return 0 if not fl else 1
+    module = len({r["modul"] for r in results})
+    if not fl:
+        print(f"{module} Module je {n}× grün, nichts flackert ({fmt(s['s'])} mit -j{s['jobs']})")
+        return 0
+    for m, ts in fl.items():
+        for t, v in sorted(ts.items()):
+            zeichen = "✗" if v["art"] == "immer rot" else "≈"
+            print(f"{zeichen} {m[:-3]}: {t} – {v['art']} ({v['rot']} von {n} Läufen rot)")
+    beispiel = next(r for r in results if not r["ok"])
+    print(f"\nAusgabe eines roten Laufs ({beispiel['modul']}):\n{beispiel['ausgabe'].rstrip()}")
+    print(f"\n{sum(len(t) for t in fl.values())} Tests rot in {len(fl)} von {module} Modulen bei je {n} Läufen "
+          f"({fmt(s['s'])} mit -j{s['jobs']})")
     return 1
 
 

@@ -1,5 +1,7 @@
 """tests/lauf.py: Auswertung der unittest-Ausgabe und Auswahl der Module."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import lauf
 
@@ -39,6 +41,41 @@ class Parse(unittest.TestCase):
         self.assertIn("test_lauf.py", lauf.module_files(["lauf"]))
         self.assertEqual(lauf.module_files(["gibtsnichtxyz"]), [])
         self.assertEqual(lauf.main(["gibtsnichtxyz"]), 2)
+
+
+class Flackern(unittest.TestCase):
+    def test_immer_rot_und_flackert(self):
+        res = [{"modul": "test_a.py", "rot": ["test_a.A.x", "test_a.A.y"]}, {"modul": "test_a.py", "rot": ["test_a.A.x"]},
+               {"modul": "test_a.py", "rot": []}, {"modul": "test_b.py", "rot": []}]
+        fl = lauf.flackern(res, 2)
+        self.assertEqual(fl["test_a.py"]["test_a.A.x"]["art"], "immer rot")
+        self.assertEqual(fl["test_a.py"]["test_a.A.y"], {"rot": 1, "von": 2, "art": "flackert"})
+        self.assertNotIn("test_b.py", fl)
+
+    def test_rote_tests_aus_der_ausgabe(self):
+        self.assertEqual(lauf.parse(OUT, 1)["rot"], ["test_a.A.test_x"])
+        self.assertEqual(lauf.parse("ImportError: kaputt\n", 1)["rot"], ["(Modul lässt sich nicht laden oder bricht ab)"])
+
+
+class Isolation(unittest.TestCase):
+    def test_eigenes_home_echte_caches(self):
+        env = lauf.isoliert({"HOME": "/home/echt", "XDG_CONFIG_HOME": "/home/echt/.config", "PATH": "/bin"},
+                            Path("/tmp/h"))
+        self.assertEqual(env["HOME"], "/tmp/h")
+        self.assertNotIn("XDG_CONFIG_HOME", env)                   # folgt dem neuen HOME
+        self.assertEqual(env["XDG_CACHE_HOME"], str(lauf.REAL_CACHE))
+        self.assertIn("GIT_AUTHOR_EMAIL", env)
+
+    def test_spuren(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = Path(d)
+            (h / ".config/leer").mkdir(parents=True)
+            self.assertEqual(lauf.home_spuren(h), [])                  # leere Ordner zählen nicht
+            (h / ".config/a").write_text("x")
+            (h / ".local").mkdir()
+            (h / ".local/link").symlink_to("/gibtsnicht")
+            self.assertEqual(lauf.home_spuren(h), ["~/.config/a", "~/.local/link"])
+            self.assertEqual(lauf.home_spuren(h, grenze=1), ["~/.config/a", "…"])
 
 
 if __name__ == "__main__":
