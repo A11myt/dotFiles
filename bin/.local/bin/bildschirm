@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+"""bildschirm – Monitor-Profile: Anordnung je nach angeschlossenen Bildschirmen (Dock zu Hause, Büro, Beamer).
+
+Die Anschlussnamen externer Monitore wechseln je nach Dock und Port (DP-3, DP-4, HDMI-A-2 …). Profile erkennen
+Monitore deshalb an Hersteller und Modell. Beim Einstecken/Abziehen und beim Hyprland-Start wählt `bildschirm auto`
+das erste Profil, dessen Monitore genau den angeschlossenen entsprechen; passt keins, gilt „automatisch“
+(eingebauter Bildschirm links, externe rechts daneben in bester Auflösung).
+
+  bildschirm                       angeschlossene Monitore, aktives und passende Profile
+  bildschirm status [--json]       dasselbe (--json für die Oberfläche)
+  bildschirm profile [--json]      alle Profile aus der Profil-Datei, passende markiert (geht auch ohne Hyprland)
+  bildschirm auto [--probe]        passendes Profil anwenden (läuft beim Einstecken/Abziehen)
+  bildschirm anwenden PROFIL [--probe]   Profil von Hand anwenden (muss zu den Monitoren passen)
+  bildschirm merken NAME [--ersetzen]    aktuelle Anordnung als Profil in die Profil-Datei schreiben
+  bildschirm modus erweitern|spiegeln|extern|intern [--probe]   Schnellmodus ohne Profil (Beamer, nur Dock …)
+  bildschirm modus weiter          nächster Schnellmodus (Taste XF86Display, beim ThinkPad F7)
+  bildschirm deckel zu|auf         Deckel-Schalter: zu am Dock → eingebauter aus, auf → wieder passendes Profil
+
+Schnellmodi: erweitern = alle an, eingebauter links (wie „automatisch“); spiegeln = alle zeigen das Bild des
+eingebauten (Beamer); extern = nur externe; intern = nur der eingebaute. Ist der Deckel zu und ein externer
+Monitor da, bleibt der eingebaute bei `auto` aus.
+
+--probe zeigt nur, was an Hyprland ginge (Lua), und ändert nichts.
+
+Profil-Datei: ~/.config/hypr/bildschirme.toml (im Repo: hypr/.config/hypr/bildschirme.toml, Aufbau dort erklärt).
+Anwenden heißt: `hyprctl eval` mit hl.monitor(…) je Monitor, danach verteilt Hyprland die Arbeitsflächen neu
+(hypr/monitors.lua). Das Profil merkt sich ~/.local/state/bildschirm/aktiv.lua – hyprland.lua lädt es bei jedem
+Neuladen der Config wieder (sonst setzte jeder Farbwechsel die Anordnung zurück).
+
+Exit-Code: 0 = in Ordnung, 1 = Hyprland nicht erreichbar, Profil passt nicht oder Anwenden fehlgeschlagen,
+  2 = Aufruf falsch (auch: Profil-Datei fehlerhaft).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "hypr/bildschirme.toml"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "bildschirm"
+INTERNAL_CONNECTORS = ("eDP", "LVDS", "DSI")
+AUTOMATISCH = "automatisch"
+MODI = ("erweitern", "spiegeln", "extern", "intern")
+# Deckel-Zustand (Tests: eigener Ordner)
+LID = Path(os.environ.get("BILDSCHIRM_LID", "/proc/acpi/button/lid"))
+FELDER = {"bildschirm", "modus", "position", "skalierung", "drehung", "aus", "spiegeln", "optional"}
+GEHALTEN: list = []
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+class Fehler(Exception):
+    """Profil-Datei fehlerhaft oder Aufruf unpassend (→ Exit 2)."""
+
+
+# ── Hyprland ───────────────────────────────────────────────────────────────
+def hyprctl(*args: str) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+    return r.returncode, (r.stdout or r.stderr).strip()
+
+
+def intern(name: str) -> bool:
+    return name.split("-")[0] in INTERNAL_CONNECTORS
+
+
+def monitore() -> list[dict] | None:
+    """Angeschlossene Monitore (auch abgeschaltete) von Hyprland; None = Hyprland nicht erreichbar."""
+    code, out = hyprctl("monitors", "all", "-j")
+    if code != 0:
+        return None
+    try:
+        roh = json.loads(out)
+    except ValueError:
+        return None
+    liste = []
+    for m in roh if isinstance(roh, list) else []:
+        name = str(m.get("name", ""))
+        if not name:
+            continue
+        liste.append({
+            "name": name,
+            "beschreibung": str(m.get("description") or " ".join(
+                str(m.get(k, "")) for k in ("make", "model", "serial") if m.get(k))).strip(),
+            "modell": " ".join(str(m.get(k, "")) for k in ("make", "model") if m.get(k)).strip(),
+            "intern": intern(name),
+            "breite": int(m.get("width", 0) or 0), "hoehe": int(m.get("height", 0) or 0),
+            "hz": round(float(m.get("refreshRate", 0) or 0)),
+            "x": int(m.get("x", 0) or 0), "y": int(m.get("y", 0) or 0),
+            "skalierung": float(m.get("scale", 1) or 1), "drehung": int(m.get("transform", 0) or 0),
+            "aus": bool(m.get("disabled", False)),
+            "spiegelt": "" if str(m.get("mirrorOf", "none")) in ("none", "") else str(m.get("mirrorOf")),
+        })
+    # eingebauter zuerst, dann von links nach rechts (abgeschaltete haben keine sinnvolle Position)
+    liste.sort(key=lambda m: (not m["intern"], m["aus"], m["x"], m["name"]))
+    return liste
+
+
+# ── Profile ────────────────────────────────────────────────────────────────
+def lade_profile(path: Path | None = None) -> list[dict]:
+    """Profile aus der TOML-Datei, geprüft. Fehlt die Datei: keine Profile."""
+    path = path or CONFIG
+    try:
+        daten = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise Fehler(f"{path}: {e}") from e
+    profile, namen = [], set()
+    for i, p in enumerate(daten.get("profil", [])):
+        wo = f"{path}: [[profil]] Nr. {i + 1}"
+        name = p.get("name")
+        if not isinstance(name, str) or not NAME_RE.match(name) or name in (AUTOMATISCH, *MODI):
+            raise Fehler(f"{wo}: name fehlt oder ungültig (klein, a-z 0-9 - _, nicht „{AUTOMATISCH}“ "
+                         f"oder ein Schnellmodus)")
+        if name in namen:
+            raise Fehler(f"{wo}: Profil „{name}“ doppelt")
+        namen.add(name)
+        eintraege = p.get("monitore")
+        if not isinstance(eintraege, list) or not eintraege:
+            raise Fehler(f"{wo} ({name}): monitore = [ … ] fehlt")
+        for e in eintraege:
+            if not isinstance(e, dict) or not isinstance(e.get("bildschirm"), str) or not e["bildschirm"].strip():
+                raise Fehler(f"{wo} ({name}): jeder Monitor braucht bildschirm = \"intern\" oder Hersteller/Modell")
+            fremd = set(e) - FELDER
+            if fremd:
+                raise Fehler(f"{wo} ({name}): unbekanntes Feld {', '.join(sorted(fremd))} "
+                             f"(bekannt: {', '.join(sorted(FELDER))})")
+            if "drehung" in e and e["drehung"] not in range(8):
+                raise Fehler(f"{wo} ({name}): drehung muss 0–7 sein (wie hyprland transform)")
+            if "skalierung" in e and not (isinstance(e["skalierung"], (int, float)) and 0.25 <= e["skalierung"] <= 4):
+                raise Fehler(f"{wo} ({name}): skalierung muss eine Zahl zwischen 0.25 und 4 sein")
+        if all(e.get("aus") for e in eintraege):
+            raise Fehler(f"{wo} ({name}): alle Monitore aus – das Profil ließe den Bildschirm schwarz")
+        profile.append({"name": name, "beschreibung": str(p.get("beschreibung", "")), "monitore": eintraege})
+    return profile
+
+
+def passt_eintrag(e: dict, m: dict) -> bool:
+    wer = e["bildschirm"].strip()
+    if wer.lower() == "intern":
+        return m["intern"]
+    return wer == m["name"] or wer.lower() in m["beschreibung"].lower()
+
+
+def zuordnen(profil: dict, mons: list[dict]) -> dict[str, dict] | None:
+    """{Anschlussname: Profil-Eintrag}, wenn das Profil genau die angeschlossenen Monitore beschreibt."""
+    frei = list(mons)
+    paare: dict[str, dict] = {}
+    for e in profil["monitore"]:
+        treffer = next((m for m in frei if passt_eintrag(e, m)), None)
+        if treffer is None:
+            if e.get("optional"):
+                continue
+            return None
+        frei.remove(treffer)
+        paare[treffer["name"]] = e
+    return None if frei else paare
+
+
+def automatisch(mons: list[dict]) -> dict:
+    """Rückfall ohne passendes Profil: eingebauter links, externe rechts daneben, alle an."""
+    return {"name": AUTOMATISCH, "beschreibung": "kein Profil passt: eingebauter links, externe rechts daneben",
+            "synthetisch": True,
+            "monitore": [{"bildschirm": m["name"], "position": "0x0" if m["intern"] else "auto-right"}
+                         for m in mons]}
+
+
+def modus_profil(modus: str, mons: list[dict]) -> dict:
+    """Schnellmodus als Profil (Einträge in der Reihenfolge von mons). ValueError mit Grund, wenn er nicht geht."""
+    externe = [m for m in mons if not m["intern"]]
+    if not externe:
+        raise ValueError("kein externer Monitor angeschlossen")
+    if modus == "erweitern":
+        return dict(automatisch(mons), name="erweitern", beschreibung="alle an, eingebauter links")
+    haupt = next((m for m in mons if m["intern"]), mons[0])
+    if modus == "spiegeln":
+        eintraege = [{"bildschirm": m["name"], "position": "0x0"} if m is haupt else
+                     {"bildschirm": m["name"], "position": "auto-right", "spiegeln": haupt["name"]} for m in mons]
+        text = f"alle zeigen das Bild von {haupt['name']}"
+    elif modus == "extern":
+        eintraege = [{"bildschirm": m["name"], "aus": True} if m["intern"] else
+                     {"bildschirm": m["name"], "position": "0x0" if m is externe[0] else "auto-right"} for m in mons]
+        text = "nur externe Monitore"
+    elif modus == "intern":
+        if not any(m["intern"] for m in mons):
+            raise ValueError("kein eingebauter Bildschirm")
+        eintraege = [{"bildschirm": m["name"], "position": "0x0"} if m["intern"] else
+                     {"bildschirm": m["name"], "aus": True} for m in mons]
+        text = "nur der eingebaute Bildschirm"
+    else:
+        raise ValueError(f"unbekannter Modus {modus}")
+    return {"name": modus, "beschreibung": text, "synthetisch": True, "monitore": eintraege}
+
+
+def naechster_modus(jetzt: str) -> str:
+    """Taste XF86Display: erweitern → spiegeln → extern → intern → erweitern; nach einem Profil: spiegeln."""
+    if jetzt not in MODI:
+        return "spiegeln"
+    return MODI[(MODI.index(jetzt) + 1) % len(MODI)]
+
+
+def deckel() -> str:
+    """„zu“, „offen“ oder "" (kein Deckel/unbekannt) aus /proc/acpi/button/lid/*/state."""
+    try:
+        for d in sorted(LID.iterdir()):
+            text = (d / "state").read_text(encoding="utf-8", errors="replace")
+            return "zu" if "closed" in text else "offen"
+    except OSError:
+        pass
+    return ""
+
+
+def deckel_anwenden(rs: list[dict], mons: list[dict]) -> list[dict]:
+    """Deckel zu und ein externer zeigt etwas: eingebauten abschalten (sonst Arbeitsflächen hinter dem Deckel)."""
+    intern = {m["name"] for m in mons if m["intern"]}
+    if not any(r["output"] not in intern and not r.get("disabled") and not r.get("mirror") for r in rs):
+        return rs
+    return [dict(r, disabled=True) if r["output"] in intern else r for r in rs]
+
+
+def passende(profile: list[dict], mons: list[dict]) -> list[dict]:
+    return [p for p in profile if zuordnen(p, mons) is not None]
+
+
+# ── Lua für Hyprland ───────────────────────────────────────────────────────
+def lua_str(s: str) -> str:
+    safe = set(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_.:/()@,+")
+    return '"' + "".join(chr(b) if b in safe else f"\\{b:03d}" for b in s.encode()) + '"'
+
+
+def zahl(x: float) -> str:
+    return str(int(x)) if float(x).is_integer() else f"{x:g}"
+
+
+def regeln(profil: dict, mons: list[dict]) -> list[dict]:
+    """hl.monitor-Argumente je angeschlossenem Monitor (Reihenfolge: eingebauter zuerst)."""
+    paare = zuordnen(profil, mons) if not profil.get("synthetisch") else \
+        {m["name"]: e for m, e in zip(mons, profil["monitore"])}
+    if paare is None:
+        raise ValueError(profil["name"])
+    out = []
+    for m in mons:
+        e = paare[m["name"]]
+        r = {"output": m["name"], "mode": e.get("modus", "preferred"),
+             "position": e.get("position", "auto-right"), "scale": e.get("skalierung", 1)}
+        if e.get("drehung"):
+            r["transform"] = e["drehung"]
+        if e.get("aus"):
+            r["disabled"] = True
+        if e.get("spiegeln"):
+            ziel = next((x["name"] for x in mons if x["name"] != m["name"]
+                         and passt_eintrag({"bildschirm": e["spiegeln"]}, x)), None)
+            if ziel:
+                r["mirror"] = ziel
+        out.append(r)
+    return out
+
+
+def lua_monitor(r: dict) -> str:
+    teile = []
+    for k in ("output", "mode", "position", "scale", "transform", "mirror", "disabled"):
+        if k not in r:
+            continue
+        v = r[k]
+        teile.append(f"{k} = " + ("true" if v is True else zahl(v) if isinstance(v, (int, float)) else lua_str(v)))
+    return "hl.monitor({ " + ", ".join(teile) + " })"
+
+
+def lua_eval(rs: list[dict]) -> str:
+    """Ausdruck für `hyprctl eval`: Monitore setzen, dann Arbeitsflächen neu verteilen (monitors.lua)."""
+    return "; ".join([lua_monitor(r) for r in rs]
+                     + ["if bildschirm_verteilen then bildschirm_verteilen() end"])
+
+
+def lua_datei(profil: str, rs: list[dict]) -> str:
+    """aktiv.lua: gilt nur, solange genau diese Monitore angeschlossen sind (sonst nach Abziehen falsch).
+    Abgeschaltete Monitore meldet hl.get_monitors() evtl. gar nicht – sie dürfen fehlen, alle anderen nicht."""
+    alle = ", ".join(lua_str(r["output"]) for r in rs)
+    an = ", ".join(lua_str(r["output"]) for r in rs if not r.get("disabled"))
+    zeilen = [f"-- von `bildschirm` geschrieben (Profil {profil}) – nicht bearbeiten, Profile: ~/.config/hypr/bildschirme.toml",
+              f"local alle = {{ {alle} }}",
+              f"local an = {{ {an} }}",
+              "local ok, mons = pcall(hl.get_monitors)",
+              "if not ok or type(mons) ~= \"table\" then return end",
+              "local bekannt, da = {}, {}",
+              "for _, n in ipairs(alle) do bekannt[n] = true end",
+              "for _, m in ipairs(mons) do",
+              "    if not bekannt[m.name] then return end   -- anderer Monitor dazugekommen",
+              "    da[m.name] = true",
+              "end",
+              "for _, n in ipairs(an) do if not da[n] then return end end   -- Monitor abgezogen"]
+    zeilen += [lua_monitor(r) for r in rs]
+    return "\n".join(zeilen) + "\n"
+
+
+# ── Zustand ────────────────────────────────────────────────────────────────
+def _schreibe(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def verlauf(zeile: str) -> None:
+    """Kurzer Verlauf der Profilwechsel (letzte 200 Zeilen) – für dotdoctor und die Fehlersuche."""
+    path = STATE / "verlauf.log"
+    try:
+        alt = path.read_text(encoding="utf-8").splitlines()[-199:]
+    except OSError:
+        alt = []
+    _schreibe(path, "\n".join(alt + [time.strftime("%Y-%m-%d %H:%M:%S ") + zeile]) + "\n")
+
+
+def sperre():
+    """Beim Einstecken eines Docks kommen mehrere monitor.added kurz nacheinander – Läufe nacheinander, der letzte
+    sieht alle Monitore und gewinnt."""
+    import fcntl
+    STATE.mkdir(parents=True, exist_ok=True)
+    f = open(STATE / ".sperre", "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def aktiv() -> dict:
+    try:
+        d = json.loads((STATE / "aktiv.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def melden(text: str) -> None:
+    """Kurze Rückmeldung nach einem Tastendruck (ersetzt die vorige, statt zu stapeln)."""
+    try:
+        subprocess.run(["notify-send", "-a", "bildschirm", "-t", "2500", "-h",
+                        "string:x-canonical-private-synchronous:bildschirm", "Bildschirm", text],
+                       capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def anwenden(profil: dict, mons: list[dict], quelle: str, probe: bool, deckel_zu: bool = False) -> int:
+    rs = regeln(profil, mons)
+    if deckel_zu:
+        rs = deckel_anwenden(rs, mons)
+    ausdruck = lua_eval(rs)
+    if probe:
+        print(f"Profil {profil['name']} – an Hyprland ginge:")
+        for r in rs:
+            print("  " + lua_monitor(r))
+        return 0
+    code, out = hyprctl("eval", ausdruck)
+    if code != 0 or out.lower().startswith("error"):
+        print(f"bildschirm: Hyprland lehnt das Profil {profil['name']} ab: {out or f'Exit {code}'}", file=sys.stderr)
+        verlauf(f"✗ {profil['name']} ({quelle}): {out or f'Exit {code}'}")
+        return 1
+    _schreibe(STATE / "aktiv.lua", lua_datei(profil["name"], rs))
+    _schreibe(STATE / "aktiv.json", json.dumps({
+        "profil": profil["name"], "quelle": quelle, "zeit": int(time.time()), "deckel_zu": deckel_zu,
+        "monitore": [m["name"] for m in mons]}, ensure_ascii=False) + "\n")
+    an = sum(1 for r in rs if not r.get("disabled"))
+    verlauf(f"✓ {profil['name']} ({quelle}{', Deckel zu' if deckel_zu else ''}): "
+            + ", ".join(m["name"] for m in mons))
+    print(f"Profil {profil['name']} angewendet ({an} von {len(rs)} Monitoren an).")
+    return 0
+
+
+# ── Merken ─────────────────────────────────────────────────────────────────
+def toml_str(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def profil_aus(name: str, mons: list[dict]) -> str:
+    """TOML-Block der aktuellen Anordnung."""
+    zeilen = ["[[profil]]", f"name = {toml_str(name)}",
+              f"beschreibung = {toml_str('gemerkt am ' + time.strftime('%Y-%m-%d'))}", "monitore = ["]
+    for m in mons:
+        teile = [f"bildschirm = {toml_str('intern' if m['intern'] else (m['modell'] or m['beschreibung'] or m['name']))}"]
+        if m["aus"]:
+            teile.append("aus = true")
+        else:
+            teile.append(f"modus = {toml_str(f'{m['breite']}x{m['hoehe']}@{m['hz']}')}")
+            teile.append(f"position = {toml_str(f'{m['x']}x{m['y']}')}")
+            teile.append(f"skalierung = {zahl(m['skalierung'])}")
+            if m["drehung"]:
+                teile.append(f"drehung = {m['drehung']}")
+            if m["spiegelt"]:
+                quelle = next((x for x in mons if x["name"] == m["spiegelt"]), None)
+                if quelle:
+                    teile.append(f"spiegeln = {toml_str('intern' if quelle['intern'] else quelle['modell'] or quelle['name'])}")
+        zeilen.append("    { " + ", ".join(teile) + " },")
+    zeilen.append("]")
+    return "\n".join(zeilen) + "\n"
+
+
+def ohne_profil(text: str, name: str) -> str:
+    """Text der Profil-Datei ohne den [[profil]]-Block mit diesem Namen (Kommentare davor bleiben)."""
+    zeilen = text.splitlines(keepends=True)
+    starts = [i for i, z in enumerate(zeilen) if z.strip() == "[[profil]]"] + [len(zeilen)]
+    for a, b in zip(starts, starts[1:]):
+        block = "".join(zeilen[a:b])
+        if re.search(r'^name\s*=\s*"' + re.escape(name) + r'"\s*$', block, re.M):
+            # Leer- und Kommentarzeilen am Blockende gehören schon zum nächsten Profil
+            ende = b
+            while ende > a + 1 and (not zeilen[ende - 1].strip() or zeilen[ende - 1].lstrip().startswith("#")):
+                ende -= 1
+            if b == len(zeilen):        # letzter Block: Leerzeilen davor mit entfernen
+                while a > 0 and not zeilen[a - 1].strip():
+                    a -= 1
+            return "".join(zeilen[:a] + zeilen[ende:])
+    return text
+
+
+def merken(name: str, mons: list[dict], ersetzen: bool) -> int:
+    if not NAME_RE.match(name) or name == AUTOMATISCH:
+        print(f"bildschirm: ungültiger Profilname „{name}“ (klein, a-z 0-9 - _)", file=sys.stderr)
+        return 2
+    profile = lade_profile()
+    if any(p["name"] == name for p in profile) and not ersetzen:
+        print(f"bildschirm: Profil „{name}“ gibt es schon (--ersetzen überschreibt es)", file=sys.stderr)
+        return 2
+    try:
+        text = CONFIG.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
+    if ersetzen:
+        text = ohne_profil(text, name)
+    if text and not text.endswith("\n\n"):
+        text += "\n" if text.endswith("\n") else "\n\n"
+    neu = text + profil_aus(name, mons)
+    tomllib.loads(neu)          # nie eine kaputte Datei hinterlassen
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_name(CONFIG.name + ".tmp")
+    tmp.write_text(neu, encoding="utf-8")
+    # stow-Link ins Repo erhalten: Inhalt ersetzen, nicht den Link
+    ziel = CONFIG.resolve() if CONFIG.is_symlink() else CONFIG
+    tmp.replace(ziel)
+    print(f"Profil {name} gemerkt in {CONFIG}" + (" (ersetzt)" if ersetzen else "")
+          + " – im Repo mit git diff prüfen und committen.")
+    return 0
+
+
+# ── Ausgabe ────────────────────────────────────────────────────────────────
+def zustand(profile: list[dict], mons: list[dict]) -> dict:
+    a = aktiv()
+    gleiche = a.get("monitore") == [m["name"] for m in mons]
+    p = passende(profile, mons)
+    return {"monitore": mons,
+            "aktiv": a.get("profil", "") if gleiche else "",
+            "aktiv_seit": a.get("zeit", 0) if gleiche else 0,
+            "quelle": a.get("quelle", "") if gleiche else "",
+            "passend": [x["name"] for x in p],
+            "auto": p[0]["name"] if p else AUTOMATISCH,
+            "profile": [{"name": x["name"], "beschreibung": x["beschreibung"], "passt": x in p,
+                         "monitore": [e["bildschirm"] for e in x["monitore"]]} for x in profile],
+            "datei": str(CONFIG)}
+
+
+def zeige(z: dict) -> None:
+    for m in z["monitore"]:
+        art = "eingebaut" if m["intern"] else (m["modell"] or m["beschreibung"] or "?")
+        if m["aus"]:
+            lage = "aus"
+        elif m["spiegelt"]:
+            lage = f"spiegelt {m['spiegelt']}"
+        else:
+            lage = f"{m['breite']}x{m['hoehe']}@{m['hz']} bei {m['x']}x{m['y']}, Skalierung {zahl(m['skalierung'])}"
+        print(f"{m['name']:<10} {art:<34} {lage}")
+    if not z["monitore"]:
+        print("keine Monitore gemeldet")
+    print()
+    print(f"Aktiv:    {z['aktiv'] or '– (noch nicht angewendet, `bildschirm auto`)'}"
+          + (" (von Hand)" if z["quelle"] == "hand" else ""))
+    print(f"Passend:  {', '.join(z['passend']) or f'keins – es gilt „{AUTOMATISCH}“'}")
+    if not z["passend"] and z["monitore"]:
+        print("          Anordnung so einrichten (hyprctl/nwg-displays), dann: bildschirm merken <name>")
+
+
+def zeige_profile(z: dict) -> None:
+    if not z["profile"]:
+        print(f"keine Profile in {z['datei']}")
+        return
+    for p in z["profile"]:
+        mark = "●" if p["name"] == z["aktiv"] else ("○" if p["passt"] else " ")
+        print(f"{mark} {p['name']:<16} {p['beschreibung'] or ' + '.join(p['monitore'])}")
+    print(f"\n● aktiv  ○ passt zu den angeschlossenen Monitoren  –  Datei: {z['datei']}")
+
+
+def main(argv: list[str]) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    flags = {a for a in argv if a.startswith("-")}
+    args = [a for a in argv if not a.startswith("-")]
+    erlaubt = {"--json", "--probe", "--ersetzen"}
+    if flags - erlaubt:
+        print(f"bildschirm: unbekannte Option {sorted(flags - erlaubt)[0]} (bildschirm --help)", file=sys.stderr)
+        return 2
+    cmd = args[0] if args else "status"
+    passend_flags = {"status": {"--json"}, "profile": {"--json"}, "auto": {"--probe"}, "anwenden": {"--probe"},
+                     "merken": {"--ersetzen"}, "modus": {"--probe"}, "deckel": set()}
+    anzahl = {"status": 1, "profile": 1, "auto": 1, "anwenden": 2, "merken": 2, "modus": 2, "deckel": 2}
+    if cmd not in anzahl or len(args or ["status"]) != anzahl[cmd] or flags - passend_flags[cmd]:
+        print(f"bildschirm: unbekannter Aufruf: {' '.join(argv)} (bildschirm --help)", file=sys.stderr)
+        return 2
+    if cmd == "modus" and args[1] not in (*MODI, "weiter") or cmd == "deckel" and args[1] not in ("zu", "auf"):
+        erlaubt_w = ", ".join((*MODI, "weiter")) if cmd == "modus" else "zu, auf"
+        print(f"bildschirm: unbekannter Wert „{args[1]}“ (erlaubt: {erlaubt_w})", file=sys.stderr)
+        return 2
+    try:
+        profile = lade_profile()
+    except Fehler as e:
+        print(f"bildschirm: {e}", file=sys.stderr)
+        return 2
+    mons = monitore()
+    if mons is None and cmd == "profile":
+        mons = []               # Liste geht auch ohne Hyprland (Tab-Vervollständigung in der TTY)
+    if mons is None:
+        print("bildschirm: Hyprland nicht erreichbar (hyprctl monitors)", file=sys.stderr)
+        return 1
+    if cmd in ("status", "profile"):
+        z = zustand(profile, mons)
+        if "--json" in flags:
+            print(json.dumps(z, ensure_ascii=False, indent=1))
+        else:
+            (zeige if cmd == "status" else zeige_profile)(z)
+        return 0
+    if cmd == "merken":
+        return merken(args[1], mons, "--ersetzen" in flags)
+    if not mons:
+        print("bildschirm: keine Monitore gemeldet – nichts zu tun", file=sys.stderr)
+        return 1
+    probe = "--probe" in flags
+    if cmd in ("auto", "deckel"):
+        if not probe:
+            GEHALTEN.append(sperre())      # Sperre gilt bis Prozessende
+            mons = monitore() or mons      # nach dem Warten neu fragen
+        # Beim Schalter-Ereignis kann /proc noch den alten Stand zeigen – dann zählt das Ereignis
+        zu = deckel() == "zu" if cmd == "auto" else args[1] == "zu"
+        if cmd == "deckel" and not zu and aktiv().get("quelle") == "modus":
+            return 0        # Deckel auf ändert einen gewählten Schnellmodus nicht
+        a = aktiv()
+        if cmd == "deckel" and a.get("quelle") == "modus" and a.get("profil") in MODI \
+                and a.get("monitore") == [m["name"] for m in mons]:
+            try:        # gewählten Schnellmodus behalten, nur den Deckel berücksichtigen
+                return anwenden(modus_profil(a["profil"], mons), mons, "modus", probe, deckel_zu=zu)
+            except ValueError:
+                pass
+        p = passende(profile, mons)
+        return anwenden(p[0] if p else automatisch(mons), mons, "auto", probe, deckel_zu=zu)
+    if cmd == "modus":
+        modus = args[1]
+        if modus == "weiter":
+            a = aktiv()
+            gleiche = a.get("monitore") == [m["name"] for m in mons]
+            modus = naechster_modus(a.get("profil", "") if gleiche else "")
+        try:
+            profil = modus_profil(modus, mons)
+        except ValueError as e:
+            print(f"bildschirm: Modus {modus} geht nicht: {e}", file=sys.stderr)
+            if not probe:
+                melden(f"{modus}: {e}")
+            return 1
+        code = anwenden(profil, mons, "modus", probe)
+        if code == 0 and not probe:
+            melden(f"{modus.capitalize()} – {profil['beschreibung']}")
+        return code
+    wahl = args[1]
+    if wahl == AUTOMATISCH:
+        return anwenden(automatisch(mons), mons, "hand", "--probe" in flags)
+    profil = next((p for p in profile if p["name"] == wahl), None)
+    if profil is None:
+        namen = ", ".join([p["name"] for p in profile] + [AUTOMATISCH])
+        print(f"bildschirm: unbekanntes Profil „{wahl}“ (bekannt: {namen})", file=sys.stderr)
+        return 2
+    if zuordnen(profil, mons) is None:
+        print(f"bildschirm: Profil {wahl} passt nicht zu den angeschlossenen Monitoren "
+              f"({', '.join(m['modell'] or m['name'] for m in mons)})", file=sys.stderr)
+        return 1
+    return anwenden(profil, mons, "hand", "--probe" in flags)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

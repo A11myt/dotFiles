@@ -18,6 +18,7 @@ NAMES = {
     "XF86AudioRaiseVolume": "Lauter-Taste", "XF86AudioLowerVolume": "Leiser-Taste",
     "XF86AudioMute": "Stumm-Taste", "XF86AudioMicMute": "Mikro-Taste",
     "XF86MonBrightnessUp": "Helligkeit +", "XF86MonBrightnessDown": "Helligkeit −",
+    "XF86Display": "Display-Taste (F7)", "switch:on:Lid Switch": "Deckel zu", "switch:off:Lid Switch": "Deckel auf",
     "XF86AudioNext": "⏭", "XF86AudioPrev": "⏮", "XF86AudioPlay": "⏯", "XF86AudioPause": "⏸",
 }
 

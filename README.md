@@ -45,7 +45,7 @@ Alle Tastenkürzel zeigt **SUPER+/** (wird aus `hypr/.config/hypr/keybinds.lua` 
 | Taste | Funktion |
 |---|---|
 | SUPER+R / SUPER+W | Launcher (Apps, `12*3`, `:emoji`, `>befehl` – `>` allein listet die eigenen Befehle, `>dotd` ihre Aufrufe, `g suche`, Aktionen) / Wallpaper wählen |
-| SUPER+S | Quick Settings – Unterseiten WLAN, Bluetooth, Audio, Kacheln Nachtlicht und Hell/Dunkel |
+| SUPER+S | Quick Settings – Unterseiten WLAN, Bluetooth, Audio, Bildschirme (Profile, Schnellmodi), Kacheln Nachtlicht und Hell/Dunkel |
 | SUPER+B | Dashboard rechts – Widgets frei wählbar (Wetter, Nachrichten nach Themen, Termine, E-Mail, Twitch, System, Gesundheit, Akkus …) |
 | SUPER+I | Einstellungen – Farben, Schrift, Dashboard, Nachrichten, Leiste, Fokus, Kalender, Konten |
 | SUPER+K / SUPER+Shift+K | Kalender / große Monatsansicht mit „+ Termin“ |
@@ -57,6 +57,7 @@ Alle Tastenkürzel zeigt **SUPER+/** (wird aus `hypr/.config/hypr/keybinds.lua` 
 | Druck / Shift+Druck / Strg+Druck | Screenshot Bereich / Fenster / Bildschirm (`satty` zum Markieren) |
 | Alt+Druck | Bildschirmaufnahme starten/stoppen (`wf-recorder`) |
 | SUPER+L | Sperren (Quickshell, Rückfall hyprlock) |
+| F7 (Display-Taste) / SUPER+F7 | Bildschirme: erweitern → spiegeln → nur extern → nur Laptop (`bildschirm modus weiter`); Deckel zu am Dock schaltet den Laptop-Bildschirm ab |
 
 Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.json` (versioniert).
 **Private Daten liegen bewusst nicht im Repo:**
@@ -87,6 +88,7 @@ Werte (`dotdoctor --nur <Tab>` → Abschnitte, `abnahme zeige <Tab>` → Prüfun
 | [`abnahme`](docs/WERKZEUGE.md#abnahme) | Prüfungen, die nur auf dem echten Rechner gehen ([docs/abnahme.toml](docs/abnahme.toml)), geführt durchgehen – Anleitung: [docs/ABNAHME.md](docs/ABNAHME.md) |
 | [`zugaenge`](docs/WERKZEUGE.md#zugaenge) | Zugangs-Inventar ohne Werte ([docs/zugaenge.toml](docs/zugaenge.toml)), Abgleich mit GitHub, Notfallkarte „Gerät verloren“, SSH-Schlüsselwechsel |
 | [`fernmeldung`](docs/WERKZEUGE.md#fernmeldung) | Ausfälle aufs Handy (ntfy, Gotify, Webhook) und Totmannschalter – siehe [Fernmeldung](#fernmeldung-ausfälle-aufs-handy) |
+| [`bildschirm`](docs/WERKZEUGE.md#bildschirm) | Monitor-Profile (Dock zu Hause, Büro, Beamer): erkennt Monitore an Hersteller/Modell statt am Anschluss, wendet beim Einstecken das passende Profil an; `merken` speichert die aktuelle Anordnung in `hypr/.config/hypr/bildschirme.toml` |
 | [`hwprofil`](docs/WERKZEUGE.md#hwprofil) | Auf welcher Hardware laufe ich? Merkmale für Pakete, `/etc`, Hyprland und Quickshell |
 | [`quellen`](docs/WERKZEUGE.md#quellen) | Stand der Datenquellen der Oberfläche (Wetter, Nachrichten, Mail, Twitch, Kalender): warum ein Widget leer ist, seit wann alte Daten |
 | [`nvimpflege`](docs/WERKZEUGE.md#nvimpflege) | Neovim auf dem Repo-Stand: Plugins gegen `lazy-lock.json`, Mason-Werkzeuge, Rechtschreibung; `restore` stellt alles her (läuft auch in `bootstrap.sh`) |

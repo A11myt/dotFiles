@@ -13,7 +13,7 @@ import qs.services
 import qs.panels.quick
 
 // Quick Settings (SUPER+S, ⚙): WLAN, Bluetooth, Nicht stören, Energie; Lautstärke, Helligkeit; Medien.
-// Pfeil an den Kacheln → Unterseiten WLAN/Bluetooth/Audio (Panels.page)
+// Pfeil an den Kacheln → Unterseiten WLAN/Bluetooth/Audio/Bildschirme (Panels.page)
 DropPanel {
     id: root
     panel: "quick"
@@ -42,7 +42,13 @@ DropPanel {
     // Nachtlicht und Hell/Dunkel: Zustand über die Werkzeuge
     property var night: ({})
     property var theme: ({})
-    onShownChanged: if (shown) { readBrightness(); nightState.running = true; themeState.running = true }
+    onShownChanged: if (shown) { readBrightness(); nightState.running = true; themeState.running = true; displayState.running = true }
+    // Bildschirme: aktives Profil/Schnellmodus über `bildschirm status --json`
+    property var display: ({})
+    readonly property bool displayExtern: (display.monitore ?? []).some(m => !m.intern)
+    readonly property var displayLabels: ({ erweitern: "Erweitert", spiegeln: "Gespiegelt", extern: "Nur extern", intern: "Nur Laptop", automatisch: "Automatisch" })
+    Process { id: displayState; command: [Quickshell.env("HOME") + "/.local/bin/bildschirm", "status", "--json"]; stdout: StdioCollector { onStreamFinished: { try { root.display = JSON.parse(text) } catch (e) { root.display = {} } } } }
+    Process { id: displayCmd; command: [Quickshell.env("HOME") + "/.local/bin/bildschirm", "modus", "weiter"]; onExited: displayState.running = true }
     Process { id: nightState; command: [Quickshell.env("HOME") + "/.local/bin/nightlight", "state"]; stdout: StdioCollector { onStreamFinished: { try { root.night = JSON.parse(text) } catch (e) {} } } }
     Process { id: themeState; command: [Quickshell.env("HOME") + "/.local/bin/wallthemes", "state"]; stdout: StdioCollector { onStreamFinished: { try { root.theme = JSON.parse(text) } catch (e) {} } } }
     Process { id: nightCmd; onExited: nightState.running = true }
@@ -58,6 +64,7 @@ DropPanel {
     WifiPage { visible: Panels.page === "wifi"; active: root.shown && visible; Layout.fillWidth: true }
     BluetoothPage { visible: Panels.page === "bluetooth"; active: root.shown && visible; Layout.fillWidth: true }
     AudioPage { visible: Panels.page === "audio"; active: root.shown && visible; Layout.fillWidth: true }
+    DisplayPage { visible: Panels.page === "bildschirme"; active: root.shown && visible; Layout.fillWidth: true }
 
     ColumnLayout {
     id: mainPage
@@ -125,6 +132,17 @@ DropPanel {
                 themeCmd.running = true
             }
             onRightClicked: { Panels.close(); Quickshell.execDetached(["qs", "ipc", "call", "settings", "open", "colors"]) }
+        }
+        Tile {
+            Layout.columnSpan: 2
+            icon: root.displayExtern ? "󰍺" : "󰌢"
+            title: "Bildschirme"
+            sub: !root.displayExtern ? "Nur Laptop"
+               : (root.displayLabels[root.display.aktiv] ?? root.display.aktiv ?? "") || "Profil wählen"
+            on: root.displayExtern
+            detail: true
+            onClicked: root.displayExtern ? (displayCmd.running = true) : (Panels.page = "bildschirme")
+            onDetailClicked: Panels.page = "bildschirme"
         }
     }
 

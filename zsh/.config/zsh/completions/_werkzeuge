@@ -1,4 +1,4 @@
-#compdef abnahme akku backup dotdoctor dotdrift dotupdate dropdown fernmeldung fontgen godot-nvim hwprofil hypr-session hyprlog-mirror lock logrun nacharbeit nightlight nvimpflege qs-check quellen session ssh-askpass-keyring.sh sysupdate unit-failed wallthemes werkzeuge zugaenge
+#compdef abnahme akku backup bildschirm dotdoctor dotdrift dotupdate dropdown fernmeldung fontgen godot-nvim hwprofil hypr-session hyprlog-mirror lock logrun nacharbeit nightlight nvimpflege qs-check quellen session ssh-askpass-keyring.sh sysupdate unit-failed wallthemes werkzeuge zugaenge
 # Vervollständigung für die eigenen Befehle in ~/.local/bin. Unterbefehle, Optionen und Werte kommen aus deren
 # --help (über `werkzeuge woerter`) – neue Optionen brauchen hier also keine Pflege. Die Liste in #compdef prüft
 # tests/test_werkzeuge.py gegen bin/.local/bin.

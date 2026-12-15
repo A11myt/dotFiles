@@ -84,6 +84,12 @@ hl.bind("XF86AudioMicMute",     hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_S
 hl.bind("XF86MonBrightnessUp",  hl.dsp.exec_cmd(brightness .. " set +5% && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- heller
 hl.bind("XF86MonBrightnessDown",hl.dsp.exec_cmd(brightness .. " set 5%- && qs ipc call osd brightness"),                          { locked = true, repeating = true })   -- dunkler
 
+-- ── Bildschirme ──
+hl.bind("XF86Display", hl.dsp.exec_cmd("~/.local/bin/bildschirm modus weiter"))   -- Bildschirme: erweitern → spiegeln → nur extern → nur Laptop
+hl.bind(mainMod .. " + F7", hl.dsp.exec_cmd("~/.local/bin/bildschirm modus weiter"))   -- Bildschirm-Modus wechseln (wie Display-Taste)
+hl.bind("switch:on:Lid Switch",  hl.dsp.exec_cmd("~/.local/bin/bildschirm deckel zu"),  { locked = true })   -- Deckel zu am Dock: Laptop-Bildschirm aus
+hl.bind("switch:off:Lid Switch", hl.dsp.exec_cmd("~/.local/bin/bildschirm deckel auf"), { locked = true })   -- Deckel auf: passendes Profil
+
 -- ── Medien ──
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = true })   -- nächster Titel
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })   -- Pause
