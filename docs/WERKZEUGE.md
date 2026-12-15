@@ -124,6 +124,13 @@ das erste Profil, dessen Monitore genau den angeschlossenen entsprechen; passt k
   bildschirm auto [--probe]        passendes Profil anwenden (läuft beim Einstecken/Abziehen)
   bildschirm anwenden PROFIL [--probe]   Profil von Hand anwenden (muss zu den Monitoren passen)
   bildschirm merken NAME [--ersetzen]    aktuelle Anordnung als Profil in die Profil-Datei schreiben
+  bildschirm modus erweitern|spiegeln|extern|intern [--probe]   Schnellmodus ohne Profil (Beamer, nur Dock …)
+  bildschirm modus weiter          nächster Schnellmodus (Taste XF86Display, beim ThinkPad F7)
+  bildschirm deckel zu|auf         Deckel-Schalter: zu am Dock → eingebauter aus, auf → wieder passendes Profil
+
+Schnellmodi: erweitern = alle an, eingebauter links (wie „automatisch“); spiegeln = alle zeigen das Bild des
+eingebauten (Beamer); extern = nur externe; intern = nur der eingebaute. Ist der Deckel zu und ein externer
+Monitor da, bleibt der eingebaute bei `auto` aus.
 
 --probe zeigt nur, was an Hyprland ginge (Lua), und ändert nichts.
 

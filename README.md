@@ -57,6 +57,7 @@ Alle Tastenkürzel zeigt **SUPER+/** (wird aus `hypr/.config/hypr/keybinds.lua` 
 | Druck / Shift+Druck / Strg+Druck | Screenshot Bereich / Fenster / Bildschirm (`satty` zum Markieren) |
 | Alt+Druck | Bildschirmaufnahme starten/stoppen (`wf-recorder`) |
 | SUPER+L | Sperren (Quickshell, Rückfall hyprlock) |
+| F7 (Display-Taste) / SUPER+F7 | Bildschirme: erweitern → spiegeln → nur extern → nur Laptop (`bildschirm modus weiter`); Deckel zu am Dock schaltet den Laptop-Bildschirm ab |
 
 Einstellungen der Oberfläche stehen in `quickshell/.config/quickshell/config.json` (versioniert).
 **Private Daten liegen bewusst nicht im Repo:**

@@ -130,6 +130,37 @@ class Logik(unittest.TestCase):
                     B.lade_profile(self.datei)
                 self.assertIn(wort, str(cm.exception))
 
+    def test_schnellmodi(self):
+        mons = self._wandle([LAPTOP, DELL, LG])
+        def an(modus):
+            rs = B.regeln(B.modus_profil(modus, mons), mons)
+            return [(r["output"], "aus" if r.get("disabled") else r.get("mirror", "an")) for r in rs]
+        self.assertEqual(an("erweitern"), [("eDP-1", "an"), ("DP-3", "an"), ("HDMI-A-2", "an")])
+        self.assertEqual(an("spiegeln"), [("eDP-1", "an"), ("DP-3", "eDP-1"), ("HDMI-A-2", "eDP-1")])
+        self.assertEqual(an("extern"), [("eDP-1", "aus"), ("DP-3", "an"), ("HDMI-A-2", "an")])
+        self.assertEqual(an("intern"), [("eDP-1", "an"), ("DP-3", "aus"), ("HDMI-A-2", "aus")])
+        for modus in B.MODI:     # nur Laptop: kein Modus ergibt Sinn, nie alles aus
+            with self.assertRaises(ValueError):
+                B.modus_profil(modus, self._wandle([LAPTOP]))
+        self.assertEqual([B.naechster_modus(m) for m in ("", "schreibtisch", *B.MODI)],
+                         ["spiegeln", "spiegeln", "spiegeln", "extern", "intern", "erweitern"])
+
+    def test_deckel_zu(self):
+        mons = self._wandle([LAPTOP, DELL])
+        rs = B.regeln(B.automatisch(mons), mons)
+        self.assertEqual([r.get("disabled", False) for r in B.deckel_anwenden(rs, mons)], [True, False])
+        # nur gespiegelt oder nur Laptop: eingebauter bleibt an (sonst schwarz)
+        sp = B.regeln(B.modus_profil("spiegeln", mons), mons)
+        self.assertEqual(B.deckel_anwenden(sp, mons), sp)
+        allein = self._wandle([LAPTOP])
+        rs = B.regeln(B.automatisch(allein), allein)
+        self.assertEqual(B.deckel_anwenden(rs, allein), rs)
+
+    def test_modusnamen_als_profil_verboten(self):
+        self.datei.write_text('[[profil]]\nname = "spiegeln"\nmonitore = [ { bildschirm = "intern" } ]\n')
+        with self.assertRaises(B.Fehler):
+            B.lade_profile(self.datei)
+
     def test_aktiv_lua_hat_waechter(self):
         lua = B.lua_datei("x", [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1}])
         self.assertIn('local alle = { "eDP-1" }', lua)
@@ -145,13 +176,19 @@ class Cli(unittest.TestCase):
         fake.mkdir()
         (fake / "hyprctl").write_text(HYPRCTL)
         (fake / "hyprctl").chmod(0o755)
+        (fake / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/notify.log"\n')
+        (fake / "notify-send").chmod(0o755)
+        self.lid = self.home / "lid/LID0"
+        self.lid.mkdir(parents=True)
+        (self.lid / "state").write_text("state:      open\n")
         # Profil-Datei wie mit stow: Link ins „Repo“
         self.repo = self.home / "repo/hypr/.config/hypr/bildschirme.toml"
         self.repo.parent.mkdir(parents=True)
         self.repo.write_text(PROFILE)
         (self.home / ".config/hypr").mkdir(parents=True)
         (self.home / ".config/hypr/bildschirme.toml").symlink_to(self.repo)
-        self.env = {"HOME": str(self.home), "PATH": f"{fake}:{os.environ['PATH']}", "LANG": "C.UTF-8"}
+        self.env = {"HOME": str(self.home), "PATH": f"{fake}:{os.environ['PATH']}", "LANG": "C.UTF-8",
+                    "BILDSCHIRM_LID": str(self.lid.parent)}
         self.setze(LAPTOP, DELL)
 
     def setze(self, *mons):
@@ -232,8 +269,55 @@ class Cli(unittest.TestCase):
         profile = [p["name"] for p in B.lade_profile(self.repo)]
         self.assertEqual(profile, ["unterwegs", "beamer", "buero", "schreibtisch"])
 
+    def aktiv(self):
+        return json.loads((self.home / ".local/state/bildschirm/aktiv.json").read_text())
+
+    def test_modus_weiter_schaltet_durch(self):
+        self.assertEqual(self.run_("auto").returncode, 0)
+        gesehen = []
+        for _ in range(5):
+            r = self.run_("modus", "weiter")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            gesehen.append(self.aktiv()["profil"])
+        self.assertEqual(gesehen, ["spiegeln", "extern", "intern", "erweitern", "spiegeln"])
+        self.assertEqual(self.aktiv()["quelle"], "modus")
+        self.assertIn("Spiegeln", (self.home / "notify.log").read_text())
+        self.assertIn('mirror = "eDP-1"', self.evals()[-1])
+
+    def test_modus_ohne_externe(self):
+        self.setze(LAPTOP)
+        r = self.run_("modus", "extern")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("kein externer Monitor", r.stderr)
+        self.assertEqual(self.evals(), [])
+
+    def test_deckel(self):
+        self.datei_ohne_schreibtisch()
+        r = self.run_("deckel", "zu")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('output = "eDP-1", mode = "preferred", position = "0x0", scale = 1, disabled = true',
+                      self.evals()[-1])
+        self.assertTrue(self.aktiv()["deckel_zu"])
+        # Hotplug bei geschlossenem Deckel: auto liest /proc
+        (self.lid / "state").write_text("state:      closed\n")
+        self.assertEqual(self.run_("auto").returncode, 0)
+        self.assertIn("disabled = true", self.evals()[-1])
+        r = self.run_("deckel", "auf")
+        self.assertNotIn("disabled", self.evals()[-1])
+        # gewählter Schnellmodus bleibt beim Deckel-Öffnen
+        self.run_("modus", "spiegeln")
+        n = len(self.evals())
+        self.assertEqual(self.run_("deckel", "auf").returncode, 0)
+        self.assertEqual(len(self.evals()), n)
+
+    def datei_ohne_schreibtisch(self):
+        # „schreibtisch“ schaltet den Laptop schon selbst ab – für den Deckel-Test nur automatisch
+        self.repo.write_text(PROFILE.replace('name = "schreibtisch"', 'name = "anderswo"').replace(
+            'bildschirm = "DELL U2419H"', 'bildschirm = "GIBTS NICHT"'))
+
     def test_aufruf_falsch(self):
-        for args in (["--gibts"], ["auto", "--json"], ["anwenden"], ["merken", "A B"], ["quatsch"]):
+        for args in (["--gibts"], ["auto", "--json"], ["anwenden"], ["merken", "A B"], ["quatsch"],
+                     ["modus", "kino"], ["deckel", "halb"], ["modus"], ["deckel", "zu", "--probe"]):
             with self.subTest(args=args):
                 self.assertEqual(self.run_(*args).returncode, 2)
 

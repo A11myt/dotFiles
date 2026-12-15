@@ -12,6 +12,13 @@ das erste Profil, dessen Monitore genau den angeschlossenen entsprechen; passt k
   bildschirm auto [--probe]        passendes Profil anwenden (läuft beim Einstecken/Abziehen)
   bildschirm anwenden PROFIL [--probe]   Profil von Hand anwenden (muss zu den Monitoren passen)
   bildschirm merken NAME [--ersetzen]    aktuelle Anordnung als Profil in die Profil-Datei schreiben
+  bildschirm modus erweitern|spiegeln|extern|intern [--probe]   Schnellmodus ohne Profil (Beamer, nur Dock …)
+  bildschirm modus weiter          nächster Schnellmodus (Taste XF86Display, beim ThinkPad F7)
+  bildschirm deckel zu|auf         Deckel-Schalter: zu am Dock → eingebauter aus, auf → wieder passendes Profil
+
+Schnellmodi: erweitern = alle an, eingebauter links (wie „automatisch“); spiegeln = alle zeigen das Bild des
+eingebauten (Beamer); extern = nur externe; intern = nur der eingebaute. Ist der Deckel zu und ein externer
+Monitor da, bleibt der eingebaute bei `auto` aus.
 
 --probe zeigt nur, was an Hyprland ginge (Lua), und ändert nichts.
 
@@ -37,6 +44,9 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "hypr/bil
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "bildschirm"
 INTERNAL_CONNECTORS = ("eDP", "LVDS", "DSI")
 AUTOMATISCH = "automatisch"
+MODI = ("erweitern", "spiegeln", "extern", "intern")
+# Deckel-Zustand (Tests: eigener Ordner)
+LID = Path(os.environ.get("BILDSCHIRM_LID", "/proc/acpi/button/lid"))
 FELDER = {"bildschirm", "modus", "position", "skalierung", "drehung", "aus", "spiegeln", "optional"}
 GEHALTEN: list = []
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -106,8 +116,9 @@ def lade_profile(path: Path | None = None) -> list[dict]:
     for i, p in enumerate(daten.get("profil", [])):
         wo = f"{path}: [[profil]] Nr. {i + 1}"
         name = p.get("name")
-        if not isinstance(name, str) or not NAME_RE.match(name) or name == AUTOMATISCH:
-            raise Fehler(f"{wo}: name fehlt oder ungültig (klein, a-z 0-9 - _, nicht „{AUTOMATISCH}“)")
+        if not isinstance(name, str) or not NAME_RE.match(name) or name in (AUTOMATISCH, *MODI):
+            raise Fehler(f"{wo}: name fehlt oder ungültig (klein, a-z 0-9 - _, nicht „{AUTOMATISCH}“ "
+                         f"oder ein Schnellmodus)")
         if name in namen:
             raise Fehler(f"{wo}: Profil „{name}“ doppelt")
         namen.add(name)
@@ -156,8 +167,62 @@ def zuordnen(profil: dict, mons: list[dict]) -> dict[str, dict] | None:
 def automatisch(mons: list[dict]) -> dict:
     """Rückfall ohne passendes Profil: eingebauter links, externe rechts daneben, alle an."""
     return {"name": AUTOMATISCH, "beschreibung": "kein Profil passt: eingebauter links, externe rechts daneben",
+            "synthetisch": True,
             "monitore": [{"bildschirm": m["name"], "position": "0x0" if m["intern"] else "auto-right"}
                          for m in mons]}
+
+
+def modus_profil(modus: str, mons: list[dict]) -> dict:
+    """Schnellmodus als Profil (Einträge in der Reihenfolge von mons). ValueError mit Grund, wenn er nicht geht."""
+    externe = [m for m in mons if not m["intern"]]
+    if not externe:
+        raise ValueError("kein externer Monitor angeschlossen")
+    if modus == "erweitern":
+        return dict(automatisch(mons), name="erweitern", beschreibung="alle an, eingebauter links")
+    haupt = next((m for m in mons if m["intern"]), mons[0])
+    if modus == "spiegeln":
+        eintraege = [{"bildschirm": m["name"], "position": "0x0"} if m is haupt else
+                     {"bildschirm": m["name"], "position": "auto-right", "spiegeln": haupt["name"]} for m in mons]
+        text = f"alle zeigen das Bild von {haupt['name']}"
+    elif modus == "extern":
+        eintraege = [{"bildschirm": m["name"], "aus": True} if m["intern"] else
+                     {"bildschirm": m["name"], "position": "0x0" if m is externe[0] else "auto-right"} for m in mons]
+        text = "nur externe Monitore"
+    elif modus == "intern":
+        if not any(m["intern"] for m in mons):
+            raise ValueError("kein eingebauter Bildschirm")
+        eintraege = [{"bildschirm": m["name"], "position": "0x0"} if m["intern"] else
+                     {"bildschirm": m["name"], "aus": True} for m in mons]
+        text = "nur der eingebaute Bildschirm"
+    else:
+        raise ValueError(f"unbekannter Modus {modus}")
+    return {"name": modus, "beschreibung": text, "synthetisch": True, "monitore": eintraege}
+
+
+def naechster_modus(jetzt: str) -> str:
+    """Taste XF86Display: erweitern → spiegeln → extern → intern → erweitern; nach einem Profil: spiegeln."""
+    if jetzt not in MODI:
+        return "spiegeln"
+    return MODI[(MODI.index(jetzt) + 1) % len(MODI)]
+
+
+def deckel() -> str:
+    """„zu“, „offen“ oder "" (kein Deckel/unbekannt) aus /proc/acpi/button/lid/*/state."""
+    try:
+        for d in sorted(LID.iterdir()):
+            text = (d / "state").read_text(encoding="utf-8", errors="replace")
+            return "zu" if "closed" in text else "offen"
+    except OSError:
+        pass
+    return ""
+
+
+def deckel_anwenden(rs: list[dict], mons: list[dict]) -> list[dict]:
+    """Deckel zu und ein externer zeigt etwas: eingebauten abschalten (sonst Arbeitsflächen hinter dem Deckel)."""
+    intern = {m["name"] for m in mons if m["intern"]}
+    if not any(r["output"] not in intern and not r.get("disabled") and not r.get("mirror") for r in rs):
+        return rs
+    return [dict(r, disabled=True) if r["output"] in intern else r for r in rs]
 
 
 def passende(profile: list[dict], mons: list[dict]) -> list[dict]:
@@ -176,7 +241,7 @@ def zahl(x: float) -> str:
 
 def regeln(profil: dict, mons: list[dict]) -> list[dict]:
     """hl.monitor-Argumente je angeschlossenem Monitor (Reihenfolge: eingebauter zuerst)."""
-    paare = zuordnen(profil, mons) if profil["name"] != AUTOMATISCH else \
+    paare = zuordnen(profil, mons) if not profil.get("synthetisch") else \
         {m["name"]: e for m, e in zip(mons, profil["monitore"])}
     if paare is None:
         raise ValueError(profil["name"])
@@ -271,8 +336,20 @@ def aktiv() -> dict:
         return {}
 
 
-def anwenden(profil: dict, mons: list[dict], quelle: str, probe: bool) -> int:
+def melden(text: str) -> None:
+    """Kurze Rückmeldung nach einem Tastendruck (ersetzt die vorige, statt zu stapeln)."""
+    try:
+        subprocess.run(["notify-send", "-a", "bildschirm", "-t", "2500", "-h",
+                        "string:x-canonical-private-synchronous:bildschirm", "Bildschirm", text],
+                       capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def anwenden(profil: dict, mons: list[dict], quelle: str, probe: bool, deckel_zu: bool = False) -> int:
     rs = regeln(profil, mons)
+    if deckel_zu:
+        rs = deckel_anwenden(rs, mons)
     ausdruck = lua_eval(rs)
     if probe:
         print(f"Profil {profil['name']} – an Hyprland ginge:")
@@ -286,10 +363,11 @@ def anwenden(profil: dict, mons: list[dict], quelle: str, probe: bool) -> int:
         return 1
     _schreibe(STATE / "aktiv.lua", lua_datei(profil["name"], rs))
     _schreibe(STATE / "aktiv.json", json.dumps({
-        "profil": profil["name"], "quelle": quelle, "zeit": int(time.time()),
+        "profil": profil["name"], "quelle": quelle, "zeit": int(time.time()), "deckel_zu": deckel_zu,
         "monitore": [m["name"] for m in mons]}, ensure_ascii=False) + "\n")
     an = sum(1 for r in rs if not r.get("disabled"))
-    verlauf(f"✓ {profil['name']} ({quelle}): " + ", ".join(m["name"] for m in mons))
+    verlauf(f"✓ {profil['name']} ({quelle}{', Deckel zu' if deckel_zu else ''}): "
+            + ", ".join(m["name"] for m in mons))
     print(f"Profil {profil['name']} angewendet ({an} von {len(rs)} Monitoren an).")
     return 0
 
@@ -427,10 +505,14 @@ def main(argv: list[str]) -> int:
         return 2
     cmd = args[0] if args else "status"
     passend_flags = {"status": {"--json"}, "profile": {"--json"}, "auto": {"--probe"}, "anwenden": {"--probe"},
-                     "merken": {"--ersetzen"}}
-    anzahl = {"status": 1, "profile": 1, "auto": 1, "anwenden": 2, "merken": 2}
+                     "merken": {"--ersetzen"}, "modus": {"--probe"}, "deckel": set()}
+    anzahl = {"status": 1, "profile": 1, "auto": 1, "anwenden": 2, "merken": 2, "modus": 2, "deckel": 2}
     if cmd not in anzahl or len(args or ["status"]) != anzahl[cmd] or flags - passend_flags[cmd]:
         print(f"bildschirm: unbekannter Aufruf: {' '.join(argv)} (bildschirm --help)", file=sys.stderr)
+        return 2
+    if cmd == "modus" and args[1] not in (*MODI, "weiter") or cmd == "deckel" and args[1] not in ("zu", "auf"):
+        erlaubt_w = ", ".join((*MODI, "weiter")) if cmd == "modus" else "zu, auf"
+        print(f"bildschirm: unbekannter Wert „{args[1]}“ (erlaubt: {erlaubt_w})", file=sys.stderr)
         return 2
     try:
         profile = lade_profile()
@@ -455,12 +537,41 @@ def main(argv: list[str]) -> int:
     if not mons:
         print("bildschirm: keine Monitore gemeldet – nichts zu tun", file=sys.stderr)
         return 1
-    if cmd == "auto":
-        if "--probe" not in flags:
+    probe = "--probe" in flags
+    if cmd in ("auto", "deckel"):
+        if not probe:
             GEHALTEN.append(sperre())      # Sperre gilt bis Prozessende
             mons = monitore() or mons      # nach dem Warten neu fragen
+        # Beim Schalter-Ereignis kann /proc noch den alten Stand zeigen – dann zählt das Ereignis
+        zu = deckel() == "zu" if cmd == "auto" else args[1] == "zu"
+        if cmd == "deckel" and not zu and aktiv().get("quelle") == "modus":
+            return 0        # Deckel auf ändert einen gewählten Schnellmodus nicht
+        a = aktiv()
+        if cmd == "deckel" and a.get("quelle") == "modus" and a.get("profil") in MODI \
+                and a.get("monitore") == [m["name"] for m in mons]:
+            try:        # gewählten Schnellmodus behalten, nur den Deckel berücksichtigen
+                return anwenden(modus_profil(a["profil"], mons), mons, "modus", probe, deckel_zu=zu)
+            except ValueError:
+                pass
         p = passende(profile, mons)
-        return anwenden(p[0] if p else automatisch(mons), mons, "auto", "--probe" in flags)
+        return anwenden(p[0] if p else automatisch(mons), mons, "auto", probe, deckel_zu=zu)
+    if cmd == "modus":
+        modus = args[1]
+        if modus == "weiter":
+            a = aktiv()
+            gleiche = a.get("monitore") == [m["name"] for m in mons]
+            modus = naechster_modus(a.get("profil", "") if gleiche else "")
+        try:
+            profil = modus_profil(modus, mons)
+        except ValueError as e:
+            print(f"bildschirm: Modus {modus} geht nicht: {e}", file=sys.stderr)
+            if not probe:
+                melden(f"{modus}: {e}")
+            return 1
+        code = anwenden(profil, mons, "modus", probe)
+        if code == 0 and not probe:
+            melden(f"{modus.capitalize()} – {profil['beschreibung']}")
+        return code
     wahl = args[1]
     if wahl == AUTOMATISCH:
         return anwenden(automatisch(mons), mons, "hand", "--probe" in flags)
