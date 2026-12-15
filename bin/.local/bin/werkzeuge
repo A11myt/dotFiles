@@ -42,6 +42,7 @@ DYNAMISCH = {
     ("nacharbeit", "setze"): (["nacharbeit", "liste", "--json"], "nacharbeit"),
     ("nacharbeit", "lauf"): (["nacharbeit", "liste", "--json"], "nacharbeit"),
     ("fontgen", "use"): (["fontgen", "list"], "fontgen"),
+    ("bildschirm", "anwenden"): (["bildschirm", "profile", "--json"], "bildschirm"),
 }
 
 
@@ -224,6 +225,9 @@ def dynamisch(name: str, vorige: str) -> list[tuple[str, str]]:
             return [(x["id"], x.get("name", "")) for x in json.loads(out).get("zugaenge", [])]
         if art == "nacharbeit":
             return [(x["id"], x.get("titel", "")) for x in json.loads(out).get("nacharbeiten", [])]
+        if art == "bildschirm":
+            d = json.loads(out)
+            return [(x["name"], x.get("beschreibung", "")) for x in d.get("profile", [])] + [("automatisch", "Rückfall")]
         if art == "fontgen":
             return [(m.group(1), "Profil") for m in re.finditer(r"^\s*[*●○ ]*\s*([\w-]+)", out, re.M)]
     except (ValueError, KeyError, AttributeError, TypeError):

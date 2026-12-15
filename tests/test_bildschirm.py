@@ -1,0 +1,252 @@
+"""bildschirm: Profile wählen und anwenden gegen eine hyprctl-Attrappe (Monitore aus JSON, eval wird mitgeschrieben).
+
+Risiko, das hier abgesichert wird: ein Profil, das nach dem Abziehen weiter gilt oder alle Monitore abschaltet,
+lässt den Laptop schwarz – und `bildschirm merken` schreibt in die Profil-Datei im Repo (stow-Link).
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+import _env
+
+TOOL = _env.ROOT / "bin/.local/bin/bildschirm"
+_loader = importlib.machinery.SourceFileLoader("bildschirm", str(TOOL))
+_spec = importlib.util.spec_from_loader("bildschirm", _loader)
+B = importlib.util.module_from_spec(_spec)
+_loader.exec_module(B)
+
+HYPRCTL = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$HOME/hyprctl.log"
+case "$1" in
+    monitors) cat "$HOME/monitore.json" ;;
+    eval) [ -f "$HOME/eval-fehler" ] && { echo "error: $(cat "$HOME/eval-fehler")"; exit 0; }; echo ok ;;
+    *) exit 1 ;;
+esac
+"""
+
+
+def mon(name, desc="", x=0, w=1920, h=1080, **kw):
+    make, _, model = desc.partition(" | ")
+    return {"name": name, "description": f"{make} {model} SN123".strip() if desc else "", "make": make,
+            "model": model, "serial": "SN123", "width": w, "height": h, "refreshRate": 60.0, "x": x, "y": 0,
+            "scale": 1.0, "transform": 0, "disabled": False, "mirrorOf": "none", **kw}
+
+
+LAPTOP = mon("eDP-1", "Chimei Innolux | 0x14D4")
+DELL = mon("DP-3", "Dell Inc. | DELL U2419H", x=1920)
+LG = mon("HDMI-A-2", "LG Electronics | LG HDR 4K", x=3840, w=3840, h=2160)
+
+PROFILE = """\
+# Kopfkommentar bleibt
+[[profil]]
+name = "unterwegs"
+monitore = [ { bildschirm = "intern", position = "0x0" } ]
+
+# Schreibtisch
+[[profil]]
+name = "schreibtisch"
+beschreibung = "Dock"
+monitore = [
+    { bildschirm = "intern", aus = true },
+    { bildschirm = "DELL U2419H", modus = "1920x1080@60", position = "0x0" },
+    { bildschirm = "LG HDR 4K", position = "1920x0", skalierung = 1.5, optional = true },
+]
+
+[[profil]]
+name = "beamer"
+monitore = [ { bildschirm = "intern" }, { bildschirm = "LG", spiegeln = "intern" } ]
+"""
+
+
+class Logik(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.datei = Path(d.name) / "bildschirme.toml"
+        self.datei.write_text(PROFILE)
+
+    def _wandle(self, roh):
+        old = B.hyprctl
+        B.hyprctl = lambda *a: (0, json.dumps(list(roh)))
+        try:
+            return B.monitore()
+        finally:
+            B.hyprctl = old
+
+    def namen(self, mons):
+        return [p["name"] for p in B.passende(B.lade_profile(self.datei), mons)]
+
+    def test_erkennung_nach_modell_nicht_anschluss(self):
+        self.assertEqual(self.namen(self._wandle([LAPTOP])), ["unterwegs"])
+        self.assertEqual(self.namen(self._wandle([LAPTOP, DELL])), ["schreibtisch"])   # LG optional
+        # Dock an anderem Port: gleicher Monitor heißt jetzt DP-5
+        self.assertEqual(self.namen(self._wandle([LAPTOP, dict(DELL, name="DP-5"), LG])), ["schreibtisch"])
+        # unbekannter Monitor dazu → kein Profil passt, Rückfall automatisch
+        fremd = mon("DP-4", "Acme | X1", x=5000)
+        self.assertEqual(self.namen(self._wandle([LAPTOP, DELL, fremd])), [])
+
+    def test_regeln_und_lua(self):
+        mons = self._wandle([LAPTOP, DELL, LG])
+        p = next(x for x in B.lade_profile(self.datei) if x["name"] == "schreibtisch")
+        rs = B.regeln(p, mons)
+        self.assertEqual([r["output"] for r in rs], ["eDP-1", "DP-3", "HDMI-A-2"])
+        self.assertTrue(rs[0]["disabled"])
+        self.assertEqual(B.lua_monitor(rs[2]),
+                         'hl.monitor({ output = "HDMI-A-2", mode = "preferred", position = "1920x0", scale = 1.5 })')
+        self.assertTrue(B.lua_eval(rs).endswith("if bildschirm_verteilen then bildschirm_verteilen() end"))
+
+    def test_spiegeln_loest_anschluss_auf(self):
+        mons = self._wandle([LAPTOP, LG])
+        p = next(x for x in B.lade_profile(self.datei) if x["name"] == "beamer")
+        self.assertEqual(B.regeln(p, mons)[1]["mirror"], "eDP-1")
+
+    def test_automatisch_alle_an(self):
+        mons = self._wandle([dict(LAPTOP, disabled=True), DELL])
+        rs = B.regeln(B.automatisch(mons), mons)
+        self.assertEqual([(r["output"], r["position"], "disabled" in r) for r in rs],
+                         [("eDP-1", "0x0", False), ("DP-3", "auto-right", False)])
+
+    def test_fehlerhafte_profile(self):
+        faelle = {
+            '[[profil]]\nname = "x"\nmonitore = [ { bildschirm = "intern", aus = true } ]\n': "schwarz",
+            '[[profil]]\nname = "x"\nmonitore = [ { bildschirm = "intern", farbe = 1 } ]\n': "unbekanntes Feld",
+            '[[profil]]\nname = "Gross"\nmonitore = [ { bildschirm = "intern" } ]\n': "name",
+            '[[profil]]\nname = "automatisch"\nmonitore = [ { bildschirm = "intern" } ]\n': "name",
+            '[[profil]]\nname = "x"\nmonitore = []\n': "monitore",
+            '[[profil]]\nname = "x"\nmonitore = [ { bildschirm = "intern", drehung = 9 } ]\n': "drehung",
+            "[[profil]\n": "",
+        }
+        for text, wort in faelle.items():
+            with self.subTest(text=text):
+                self.datei.write_text(text)
+                with self.assertRaises(B.Fehler) as cm:
+                    B.lade_profile(self.datei)
+                self.assertIn(wort, str(cm.exception))
+
+    def test_aktiv_lua_hat_waechter(self):
+        lua = B.lua_datei("x", [{"output": "eDP-1", "mode": "preferred", "position": "0x0", "scale": 1}])
+        self.assertIn('local erwartet = { "eDP-1" }', lua)
+        self.assertIn("#mons ~= #erwartet then return end", lua)
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+        fake = self.home / "fakebin"
+        fake.mkdir()
+        (fake / "hyprctl").write_text(HYPRCTL)
+        (fake / "hyprctl").chmod(0o755)
+        # Profil-Datei wie mit stow: Link ins „Repo“
+        self.repo = self.home / "repo/hypr/.config/hypr/bildschirme.toml"
+        self.repo.parent.mkdir(parents=True)
+        self.repo.write_text(PROFILE)
+        (self.home / ".config/hypr").mkdir(parents=True)
+        (self.home / ".config/hypr/bildschirme.toml").symlink_to(self.repo)
+        self.env = {"HOME": str(self.home), "PATH": f"{fake}:{os.environ['PATH']}", "LANG": "C.UTF-8"}
+        self.setze(LAPTOP, DELL)
+
+    def setze(self, *mons):
+        (self.home / "monitore.json").write_text(json.dumps(list(mons)))
+
+    def run_(self, *args):
+        return subprocess.run([str(TOOL), *args], capture_output=True, text=True, env=self.env, timeout=30)
+
+    def evals(self):
+        log = self.home / "hyprctl.log"
+        return [z for z in log.read_text().splitlines() if z.startswith("eval ")] if log.exists() else []
+
+    def test_auto_wendet_an_und_merkt(self):
+        r = self.run_("auto")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Profil schreibtisch angewendet (1 von 2", r.stdout)
+        self.assertEqual(len(self.evals()), 1)
+        self.assertIn('output = "eDP-1"', self.evals()[0])
+        state = self.home / ".local/state/bildschirm"
+        self.assertEqual(json.loads((state / "aktiv.json").read_text())["profil"], "schreibtisch")
+        self.assertIn("disabled = true", (state / "aktiv.lua").read_text())
+        z = json.loads(self.run_("status", "--json").stdout)
+        self.assertEqual((z["aktiv"], z["auto"], z["passend"]), ("schreibtisch", "schreibtisch", ["schreibtisch"]))
+        # Dock ab: aktives Profil gilt nicht mehr für diese Monitore
+        self.setze(LAPTOP)
+        z = json.loads(self.run_("status", "--json").stdout)
+        self.assertEqual((z["aktiv"], z["auto"]), ("", "unterwegs"))
+
+    def test_probe_aendert_nichts(self):
+        r = self.run_("auto", "--probe")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hl.monitor(", r.stdout)
+        self.assertEqual(self.evals(), [])
+        self.assertFalse((self.home / ".local/state/bildschirm").exists())
+
+    def test_anwenden_von_hand(self):
+        self.assertEqual(self.run_("anwenden", "beamer").returncode, 1)           # LG fehlt
+        self.assertEqual(self.run_("anwenden", "gibtsnicht").returncode, 2)
+        r = self.run_("anwenden", "automatisch")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads((self.home / ".local/state/bildschirm/aktiv.json").read_text())["quelle"], "hand")
+
+    def test_hyprland_lehnt_ab(self):
+        (self.home / "eval-fehler").write_text("unknown key disabled")
+        r = self.run_("auto")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("unknown key disabled", r.stderr)
+        self.assertFalse((self.home / ".local/state/bildschirm/aktiv.lua").exists())
+
+    def test_ohne_hyprland(self):
+        env = dict(self.env, PATH="/usr/bin:/bin")
+        r = subprocess.run([str(TOOL), "auto"], capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("nicht erreichbar", r.stderr)
+
+    def test_merken_schreibt_ins_repo_und_ersetzt(self):
+        self.setze(LAPTOP, dict(DELL, x=0), dict(LG, x=1920, scale=1.5, transform=1))
+        self.assertEqual(self.run_("merken", "unterwegs").returncode, 2)          # gibt es schon
+        r = self.run_("merken", "buero")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        link = self.home / ".config/hypr/bildschirme.toml"
+        self.assertTrue(link.is_symlink())
+        text = self.repo.read_text()
+        self.assertTrue(text.startswith("# Kopfkommentar bleibt"))
+        self.assertIn('{ bildschirm = "LG Electronics LG HDR 4K", modus = "3840x2160@60", position = "1920x0", '
+                      'skalierung = 1.5, drehung = 1 }', text)
+        # gemerktes Profil passt (steht hinter „schreibtisch“, das auch passt – erstes gewinnt)
+        z = json.loads(self.run_("status", "--json").stdout)
+        self.assertEqual(z["passend"], ["schreibtisch", "buero"])
+        # ersetzen: Block weg, Kommentar des folgenden Profils bleibt, Datei gültig
+        self.setze(LAPTOP)
+        r = self.run_("merken", "schreibtisch", "--ersetzen")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.repo.read_text()
+        self.assertIn("# Schreibtisch", text)
+        self.assertEqual(text.count('name = "schreibtisch"'), 1)
+        self.assertNotIn("DELL U2419H", text.split('name = "beamer"')[0])
+        profile = [p["name"] for p in B.lade_profile(self.repo)]
+        self.assertEqual(profile, ["unterwegs", "beamer", "buero", "schreibtisch"])
+
+    def test_aufruf_falsch(self):
+        for args in (["--gibts"], ["auto", "--json"], ["anwenden"], ["merken", "A B"], ["quatsch"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_(*args).returncode, 2)
+
+
+class Beispieldatei(unittest.TestCase):
+    def test_repo_profile_gueltig(self):
+        profile = B.lade_profile(_env.ROOT / "hypr/.config/hypr/bildschirme.toml")
+        self.assertIn("unterwegs", [p["name"] for p in profile])
+
+    def test_hilfe_nennt_alle_unterbefehle(self):
+        hilfe = textwrap.dedent(B.__doc__)
+        for cmd in ("status", "profile", "auto", "anwenden", "merken"):
+            self.assertIn(f"bildschirm {cmd}", hilfe)
+
+
+if __name__ == "__main__":
+    unittest.main()

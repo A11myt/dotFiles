@@ -12,6 +12,7 @@ vervollständigt Tab Unterbefehle, Optionen und Werte daraus, `werkzeuge` listet
 | [`abnahme`](#abnahme) | geführte Abnahme der Dotfiles auf dem echten Rechner. |
 | [`akku`](#akku) | Akku-Ladegrenzen (ThinkPad) |
 | [`backup`](#backup) | Verschlüsseltes Backup von ~ mit restic (läuft täglich über backup.timer). |
+| [`bildschirm`](#bildschirm) | Monitor-Profile: Anordnung je nach angeschlossenen Bildschirmen (Dock zu Hause, Büro, Beamer). |
 | [`dotdoctor`](#dotdoctor) | findet stille Brüche im Setup (nach Updates oder Config-Umbauten). |
 | [`dotdrift`](#dotdrift) | was weicht zwischen diesem Rechner und dem Dotfiles-Repo ab? |
 | [`dotupdate`](#dotupdate) | Dotfiles-Repo sicher auf den Stand von origin bringen und neu verlinken. |
@@ -105,6 +106,34 @@ Geheimnisse:   im GNOME-Schlüsselbund (secret-tool), nie in Dateien
 
 Exit-Code: 0 = in Ordnung (auch „noch nicht eingerichtet“), 1 = Fehler (Meldung auf stderr; unter systemd per
            Benachrichtigung/fernmeldung), 2 = Aufruf falsch.
+```
+
+## bildschirm
+
+```text
+bildschirm – Monitor-Profile: Anordnung je nach angeschlossenen Bildschirmen (Dock zu Hause, Büro, Beamer).
+
+Die Anschlussnamen externer Monitore wechseln je nach Dock und Port (DP-3, DP-4, HDMI-A-2 …). Profile erkennen
+Monitore deshalb an Hersteller und Modell. Beim Einstecken/Abziehen und beim Hyprland-Start wählt `bildschirm auto`
+das erste Profil, dessen Monitore genau den angeschlossenen entsprechen; passt keins, gilt „automatisch“
+(eingebauter Bildschirm links, externe rechts daneben in bester Auflösung).
+
+  bildschirm                       angeschlossene Monitore, aktives und passende Profile
+  bildschirm status [--json]       dasselbe (--json für die Oberfläche)
+  bildschirm profile [--json]      alle Profile aus der Profil-Datei, passende markiert (geht auch ohne Hyprland)
+  bildschirm auto [--probe]        passendes Profil anwenden (läuft beim Einstecken/Abziehen)
+  bildschirm anwenden PROFIL [--probe]   Profil von Hand anwenden (muss zu den Monitoren passen)
+  bildschirm merken NAME [--ersetzen]    aktuelle Anordnung als Profil in die Profil-Datei schreiben
+
+--probe zeigt nur, was an Hyprland ginge (Lua), und ändert nichts.
+
+Profil-Datei: ~/.config/hypr/bildschirme.toml (im Repo: hypr/.config/hypr/bildschirme.toml, Aufbau dort erklärt).
+Anwenden heißt: `hyprctl eval` mit hl.monitor(…) je Monitor, danach verteilt Hyprland die Arbeitsflächen neu
+(hypr/monitors.lua). Das Profil merkt sich ~/.local/state/bildschirm/aktiv.lua – hyprland.lua lädt es bei jedem
+Neuladen der Config wieder (sonst setzte jeder Farbwechsel die Anordnung zurück).
+
+Exit-Code: 0 = in Ordnung, 1 = Hyprland nicht erreichbar, Profil passt nicht oder Anwenden fehlgeschlagen,
+  2 = Aufruf falsch (auch: Profil-Datei fehlerhaft).
 ```
 
 ## dotdoctor

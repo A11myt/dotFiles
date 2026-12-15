@@ -87,6 +87,7 @@ Werte (`dotdoctor --nur <Tab>` → Abschnitte, `abnahme zeige <Tab>` → Prüfun
 | [`abnahme`](docs/WERKZEUGE.md#abnahme) | Prüfungen, die nur auf dem echten Rechner gehen ([docs/abnahme.toml](docs/abnahme.toml)), geführt durchgehen – Anleitung: [docs/ABNAHME.md](docs/ABNAHME.md) |
 | [`zugaenge`](docs/WERKZEUGE.md#zugaenge) | Zugangs-Inventar ohne Werte ([docs/zugaenge.toml](docs/zugaenge.toml)), Abgleich mit GitHub, Notfallkarte „Gerät verloren“, SSH-Schlüsselwechsel |
 | [`fernmeldung`](docs/WERKZEUGE.md#fernmeldung) | Ausfälle aufs Handy (ntfy, Gotify, Webhook) und Totmannschalter – siehe [Fernmeldung](#fernmeldung-ausfälle-aufs-handy) |
+| [`bildschirm`](docs/WERKZEUGE.md#bildschirm) | Monitor-Profile (Dock zu Hause, Büro, Beamer): erkennt Monitore an Hersteller/Modell statt am Anschluss, wendet beim Einstecken das passende Profil an; `merken` speichert die aktuelle Anordnung in `hypr/.config/hypr/bildschirme.toml` |
 | [`hwprofil`](docs/WERKZEUGE.md#hwprofil) | Auf welcher Hardware laufe ich? Merkmale für Pakete, `/etc`, Hyprland und Quickshell |
 | [`quellen`](docs/WERKZEUGE.md#quellen) | Stand der Datenquellen der Oberfläche (Wetter, Nachrichten, Mail, Twitch, Kalender): warum ein Widget leer ist, seit wann alte Daten |
 | [`nvimpflege`](docs/WERKZEUGE.md#nvimpflege) | Neovim auf dem Repo-Stand: Plugins gegen `lazy-lock.json`, Mason-Werkzeuge, Rechtschreibung; `restore` stellt alles her (läuft auch in `bootstrap.sh`) |

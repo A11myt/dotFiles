@@ -1,0 +1,37 @@
+# Monitor-Profile für `bildschirm` (bildschirm --help).
+#
+# Beim Einstecken/Abziehen gilt das ERSTE Profil, dessen Monitore genau den angeschlossenen entsprechen.
+# Passt keins, gilt „automatisch“: eingebauter Bildschirm links, externe rechts daneben in bester Auflösung.
+# Neues Profil am einfachsten: Anordnung einrichten (z. B. nwg-displays), dann `bildschirm merken <name>` –
+# das schreibt hier einen Block dazu (danach im Repo git diff prüfen und committen).
+#
+# Je Monitor:
+#   bildschirm  "intern" (eingebauter Bildschirm) oder ein Stück der Beschreibung aus `bildschirm`
+#               (Hersteller + Modell, z. B. "Dell Inc. DELL U2419H") – Anschlussnamen wie DP-3 gehen auch,
+#               wechseln aber je nach Dock/Port
+#   modus       "1920x1080@60", "preferred" (Vorgabe) oder "highres"/"highrr"
+#   position    "1920x0" oder "auto-right" (Vorgabe), "auto-left" …
+#   skalierung  1 (Vorgabe), 1.25, 1.5, 2 …
+#   drehung     0–7 wie Hyprlands transform (1 = 90°, 3 = 270°)
+#   aus         true = Monitor abschalten (z. B. Deckel zu am Schreibtisch)
+#   spiegeln    "intern" oder Beschreibung eines anderen Monitors: dessen Bild zeigen (Beamer)
+#   optional    true = Profil passt auch, wenn dieser Monitor fehlt
+# Namen: klein, a-z 0-9 - _.
+
+[[profil]]
+name = "unterwegs"
+beschreibung = "nur der eingebaute Bildschirm"
+monitore = [
+    { bildschirm = "intern", modus = "preferred", position = "0x0", skalierung = 1 },
+]
+
+# Beispiel Schreibtisch (Anschlussnamen von früher: DP-3 rechts neben dem Laptop, HDMI-A-2 ganz rechts).
+# Am Dock einmal `bildschirm` aufrufen, Hersteller/Modell eintragen und die Raute entfernen – oder `bildschirm merken`.
+# [[profil]]
+# name = "schreibtisch"
+# beschreibung = "Dock zu Hause: zwei Monitore rechts neben dem Laptop"
+# monitore = [
+#     { bildschirm = "intern", modus = "1920x1080@60", position = "0x0" },
+#     { bildschirm = "Dell Inc. DELL P2419H", modus = "1920x1080@60", position = "1920x0" },
+#     { bildschirm = "Dell Inc. DELL P2419H", modus = "1920x1080@60", position = "3840x0" },
+# ]
