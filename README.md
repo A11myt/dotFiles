@@ -198,6 +198,8 @@ fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
 ./check.sh                    # alle Bereiche: Shell-/Python-/Lua-Syntax, shellcheck, luacheck, JSON/TOML, QML (qmllint + Prüfstand + Bild-Prüfstand), Neovim, STOW_PKGS, system/MANIFEST + UNITS, Selbsttest des Secret-Hooks, Unit-Tests
 ./check.sh --liste            # Bereiche mit Beschreibung
 ./check.sh --nur unit,qml     # gezielt; --ohne bilder,neovim lässt Bereiche weg
+./check.sh --schnell          # nur die leichten Bereiche (Syntax, Lint, Daten, Manifest, Hook; ~6 s)
+./check.sh --json             # Ergebnis als JSON; der letzte Lauf liegt immer in ~/.cache/dotfiles-check/letzter.json
 ```
 
 Die schweren Bereiche (Unit-Tests, QML-Prüfstand, Bild-Prüfstand, Neovim) laufen gleichzeitig im Hintergrund, die

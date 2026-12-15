@@ -25,7 +25,8 @@ Jeder Top-Level-Ordner außer `system/`, `packages/`, `hooks/`, `docs/`, `tests/
 ./check.sh
 ```
 
-Muss mit „Alles grün.“ enden. Auf der claude-box fehlen `shellcheck`, `pyflakes` und `python-dateutil` (für die
+Muss mit „Alles grün.“ enden (~1–2 min; `./check.sh --schnell` in Sekunden für Zwischenstände, `--nur unit,qml` gezielt,
+`--liste` zeigt die Bereiche). Auf der claude-box fehlen `shellcheck`, `pyflakes` und `python-dateutil` (für die
 Unit-Tests in `tests/`) systemweit; nachrüsten mit
 `python3 -m venv /tmp/sc && /tmp/sc/bin/pip install shellcheck-py pyflakes python-dateutil PySide6-Essentials && PATH=/tmp/sc/bin:$PATH ./check.sh`
 (PySide6 bringt `pyside6-qmllint` für den QML-Teil mit; die Quickshell-Typen lädt `tests/qs_lint.py` beim ersten Lauf aus dem Arch-Archiv).

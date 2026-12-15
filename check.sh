@@ -33,19 +33,25 @@ Aufruf:
   ./check.sh --ohne bilder,neovim   alle außer diesen
   ./check.sh --arch                 zusätzlich die Arch-Probe (tests/archprobe.py: Paketlisten, befehle.txt,
                                     install.sh --system, frisches $HOME, bootstrap.sh; Netz, ~3 min)
+  ./check.sh --schnell              nur die leichten Bereiche (Syntax, Lint, Daten, Manifest, Hook; wenige Sekunden)
+  ./check.sh --json                 Ergebnis als JSON (Bereiche mit ok, Dauer, Ausgabe); der letzte Lauf liegt immer in
+                                    ~/.cache/dotfiles-check/letzter.json
   ./check.sh --nacheinander         nichts gleichzeitig (zum Vergleich, wenn parallel etwas klemmt)
   ./check.sh --liste                Bereiche mit Beschreibung
 Exit-Code: 0 = alles grün, 1 = mindestens ein Bereich rot, 2 = falscher Aufruf
 EOF
 }
 
-nur=() ohne=() ARCH=0 PARALLEL=1
+AUFRUF="$*"
+nur=() ohne=() ARCH=0 PARALLEL=1 SCHNELL=0 JSON=0
 while (( $# )); do
     case $1 in
         -h|--help) usage; exit 0 ;;
         --liste) for b in "${BEREICHE[@]}"; do printf '  %-11s %s\n' "$b" "${INFO[$b]}"; done; exit 0 ;;
         --arch) ARCH=1 ;;
         --nacheinander) PARALLEL=0 ;;
+        --schnell) SCHNELL=1 ;;
+        --json) JSON=1 ;;
         --nur|--ohne)
             [[ -n ${2:-} ]] || { echo "check.sh: $1 braucht Bereiche (./check.sh --liste)" >&2; exit 2; }
             IFS=, read -ra l <<<"$2"
@@ -65,6 +71,7 @@ for b in "${BEREICHE[@]}"; do
     else [[ $b != arch ]] || (( ARCH )) || continue
     fi
     [[ " ${ohne[*]} " == *" $b "* ]] && continue
+    (( SCHNELL )) && [[ $SCHWER == *" $b "* ]] && continue
     gewaehlt+=("$b")
 done
 
@@ -305,7 +312,7 @@ run_one() {
     echo "$t0 $EPOCHREALTIME" >"$tmp_lauf/$1.t"
 }
 show() {
-    cat "$tmp_lauf/$1.out"
+    (( JSON )) || cat "$tmp_lauf/$1.out"
     [[ $(cat "$tmp_lauf/$1.rc" 2>/dev/null) == 0 ]] || fail=1
 }
 
@@ -325,11 +332,36 @@ for b in "${gewaehlt[@]}"; do
     wait "${pid[$b]}"; show "$b"
 done
 
+# Bericht: ~/.cache/dotfiles-check/letzter.json (Bereiche mit ok, Dauer, Ausgabe ohne Farben), mit --json auch hier
+ende=$EPOCHREALTIME
+bericht=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-check/letzter.json
+json=$(python3 - "$tmp_lauf" "$start" "$ende" "$(git rev-parse --short HEAD 2>/dev/null)" "$AUFRUF" "${gewaehlt[@]}" <<'PYEOF'
+import json, re, sys, time
+from pathlib import Path
+tmp, start, ende, commit, aufruf, *namen = sys.argv[1:]
+bereiche = {}
+for n in namen:
+    a, e = (Path(tmp) / f"{n}.t").read_text().split()
+    out = re.sub(r"\x1b\[[0-9;]*m", "", (Path(tmp) / f"{n}.out").read_text(errors="replace"))
+    bereiche[n] = {"ok": (Path(tmp) / f"{n}.rc").read_text().strip() == "0", "s": round(float(e) - float(a), 1),
+                   "uebersprungen": [z[2:].removesuffix(" (übersprungen)") for z in out.splitlines() if z.startswith("– ")],
+                   "ausgabe": out.rstrip()}
+print(json.dumps({"format": 1, "zeit": int(time.time()), "commit": commit, "aufruf": aufruf,
+                  "ok": all(b["ok"] for b in bereiche.values()), "s": round(float(ende) - float(start), 1),
+                  "bereiche": bereiche}, ensure_ascii=False, indent=1))
+PYEOF
+)
+mkdir -p "${bericht%/*}" && printf '%s\n' "$json" >"$bericht.tmp" && mv "$bericht.tmp" "$bericht"
+if (( JSON )); then
+    printf '%s\n' "$json"
+    exit "$fail"
+fi
+
 # Dauer: gesamt und die langsamsten Bereiche (gleichzeitige überlappen, Summe > Gesamtzeit)
 zeiten=$(for b in "${gewaehlt[@]}"; do
     read -r a e <"$tmp_lauf/$b.t" && awk -v b="$b" -v a="$a" -v e="$e" 'BEGIN { printf "%.0f %s\n", e - a, b }'
 done | sort -rn | awk '$1 >= 5 { printf "%s%s %ss", (n++ ? ", " : ""), $2, $1 }')
-gesamt=$(awk -v a="$start" -v e="$EPOCHREALTIME" 'BEGIN { s = e - a; if (s >= 60) printf "%dm%02ds", s / 60, s % 60; else printf "%ds", s }')
+gesamt=$(awk -v a="$start" -v e="$ende" 'BEGIN { s = e - a; if (s >= 60) printf "%dm%02ds", s / 60, s % 60; else printf "%ds", s }')
 echo
 echo "${#gewaehlt[@]} Bereiche in $gesamt${zeiten:+ (langsam: $zeiten)}"
 if (( fail )); then echo "Prüfung fehlgeschlagen."; exit 1; fi

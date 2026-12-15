@@ -43,7 +43,12 @@ jobs:
           sudo apt-get install -y -qq shellcheck lua-check lua5.1 stow pyflakes3 python3-dateutil zstd libegl1 libgl1 libxkbcommon0 libfontconfig1
       - name: PySide6 für QML-Lint und Quickshell-Prüfstand
         run: python3 -m pip install --user --break-system-packages PySide6-Essentials && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: User-Namespaces erlauben (Unit-Tests ohne Netz per unshare; Ubuntu 24.04 sperrt sie per AppArmor)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: ./check.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: check-bericht, path: ~/.cache/dotfiles-check/letzter.json}
   # Arch-Probe (tests/archprobe.py): Paketlisten, befehle.txt, /etc und bootstrap.sh gegen ein echtes Arch – wöchentlich,
   # weil sich die Arch-Repos/das AUR ändern, ohne dass sich hier etwas ändert. Dafür oben unter `on:` ergänzen:
   #   schedule: [{cron: "17 5 * * 1"}]
