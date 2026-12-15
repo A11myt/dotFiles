@@ -39,7 +39,7 @@ ersetzen und als `<ziel>/bin/stow`, `<ziel>/lib/…` ablegen; dann `STOW=<ziel>/
 zsh fehlt ebenfalls (sonst wird der zsh-Teil von `tests/test_werkzeuge.py` übersprungen):
 `mkdir -p /tmp/zshdl/deb && cd /tmp/zshdl/deb && apt-get download zsh zsh-common && for f in *.deb; do dpkg -x $f /tmp/zshdl/root; done`,
 dann `ZSH_BIN=/tmp/zshdl/root/usr/bin/zsh ZSH_MODULE_PATH=/tmp/zshdl/root/usr/lib/x86_64-linux-gnu/zsh/5.9` setzen.
-Einzelne Tests: `python3 -m unittest discover -s tests -v`. Die Tests laufen fest in `Europe/Berlin` (Sommerzeit-Fälle).
+Einzelne Tests: `tests/lauf.py [muster]` (parallel je Modul, `--langsam 10` zeigt Bremsen) oder `python3 -m unittest discover -s tests -p 'test_x.py' -v`. Die Tests laufen fest in `Europe/Berlin` (Sommerzeit-Fälle).
 
 Aussehen der Quickshell-Oberfläche: `python3 tests/qs_sim.py --zustand belebt --klicken --bilder /tmp/qs-bilder`
 fotografiert jede Ansicht (Bilder mit dem Read-Tool ansehen) und prüft Layout/Kontrast; alle Größen und Farbschemata:

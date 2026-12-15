@@ -68,7 +68,8 @@ sys.exit(bad)' 2>&1); then ok "JSON/TOML gültig"; else echo "$out"; bad "JSON/T
 
 # ── Unit-Tests (tests/, Python-Skripte der Oberfläche) ───────────
 if python3 -c 'import dateutil' 2>/dev/null; then
-    if out=$(python3 -m unittest discover -s tests 2>&1); then ok "Unit-Tests ($(grep -oE '^Ran [0-9]+' <<<"$out" | cut -d' ' -f2) Tests)"
+    # tests/lauf.py: Module parallel, fehlgeschlagene mit voller Ausgabe (einzeln: tests/lauf.py <muster>)
+    if out=$(python3 tests/lauf.py 2>&1); then ok "Unit-Tests: ${out##*$'\n'}"
     else echo "$out"; bad "Unit-Tests"; fi
 else skip "Unit-Tests: python-dateutil fehlt"; fi
 

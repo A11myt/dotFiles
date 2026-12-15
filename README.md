@@ -200,6 +200,10 @@ fernmeldung status         # Warteschlange, letzter Erfolg/Fehler, letzte Pulse
 
 Fehlt ein optionales Werkzeug (`shellcheck`, `luacheck`, `pyflakes`, `qmllint`, `stow`), wird der Teil übersprungen.
 
+Unit-Tests einzeln: `tests/lauf.py [muster …]` startet die Module aus `tests/test_*.py` parallel (je Modul ein
+Prozess, lange Module zuerst nach den Zeiten des letzten Laufs in `~/.cache/dotfiles-tests/dauer.json`), zeigt nur
+fehlgeschlagene Module mit voller Ausgabe und mit `--langsam N` die langsamsten Tests; `--json` für Auswertungen.
+
 **Arch-Probe** (`./check.sh --arch`, braucht Netz): `tests/archprobe.py` holt das offizielle Arch-Bootstrap-Archiv
 (sha256 gegen die Prüfsummen des Spiegels) nach `~/.cache/dotfiles-archprobe` und betritt es per `unshare` – ohne
 root, VM oder Docker, also auch auf der claude-box oder einem anderen Linux. Dort läuft echtes pacman mit Arch-Schlüsselbund und

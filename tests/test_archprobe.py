@@ -141,7 +141,6 @@ class ArchprobeAuswertung(unittest.TestCase):
             ap.expected_sha("abc  andere.iso\n")
 
 
-@unittest.skipUnless(os.environ.get("ARCHPROBE") == "1", "echter Arch-Lauf nur mit ARCHPROBE=1 (./check.sh --arch)")
 class ArchprobeHw(unittest.TestCase):
     def test_hw_listen_einzeln_und_zusammen(self):
         calls = []
@@ -159,12 +158,22 @@ class ArchprobeHw(unittest.TestCase):
         self.assertEqual(res["hw/gpu-nvidia.txt"]["fehlt"], ["gibtsnicht"])
         self.assertEqual(res["hw/gpu-nvidia.txt"]["konflikt"], ["nvidia-utils und x"])   # nur, was neu ist
         self.assertFalse(res["hw/ alle zusammen"]["ok"])
-        self.assertIn(["git", "gibtsnicht", "intel-ucode", "nvidia-utils"], calls)    # git nicht doppelt
+        self.assertIn(["gibtsnicht", "git", "intel-ucode", "nvidia-utils"], calls)    # git nicht doppelt
 
     def test_repo_hat_hw_listen(self):
         self.assertIn("gpu-intel", ap.hw_lists())
 
 
+class Schalter(unittest.TestCase):
+    def test_nur_der_echte_lauf_haengt_an_archprobe(self):
+        """Der Schalter stand nach einer Einfügung über der falschen Klasse: Der echte Lauf (Netz, ~2 min) lief in
+        jedem Unit-Test-Lauf und flackerte bei Netzfehlern, die reinen Auswertungs-Tests wurden übersprungen."""
+        self.assertFalse(getattr(ArchprobeHw, "__unittest_skip__", False))
+        if os.environ.get("ARCHPROBE") != "1":
+            self.assertTrue(getattr(ArchprobeEcht, "__unittest_skip__", False))
+
+
+@unittest.skipUnless(os.environ.get("ARCHPROBE") == "1", "echter Arch-Lauf nur mit ARCHPROBE=1 (./check.sh --arch)")
 class ArchprobeEcht(unittest.TestCase):
     def test_pakete(self):
         self.assertEqual(ap.main(["pakete"]), 0)
