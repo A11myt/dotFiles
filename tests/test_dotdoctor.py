@@ -558,6 +558,33 @@ class System(SysFake):
         p.start()
         self.addCleanup(p.stop)
         self.answers["pacman -Qdtq"] = (1, "")        # pacman: keine Waisen → rc 1, keine Ausgabe
+        # check_failed_units ruft systemctl direkt (nicht über sh) – ohne Attrappe sähe der Test den echten Rechner
+        self.failed_units: dict[str, tuple[int, str]] = {"system": (0, ""), "user": (0, "")}
+        real_run = subprocess.run
+
+        def fake_run(cmd, *a, **kw):
+            if isinstance(cmd, list) and cmd[:1] == ["systemctl"] and "--failed" in cmd:
+                rc, out = self.failed_units["user" if "--user" in cmd else "system"]
+                return subprocess.CompletedProcess(cmd, rc, out, "")
+            return real_run(cmd, *a, **kw)
+        p = mock.patch.object(dotdoctor.subprocess, "run", fake_run)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_fehlgeschlagene_dienste(self):
+        self.failed_units["system"] = (0, "reflector.service loaded failed failed Refresh mirrorlist\n")
+        self.failed_units["user"] = (0, "backup.service loaded failed failed Backup\n")
+        dotdoctor.check_failed_units()
+        r = self.find("fehlgeschlagene Dienste")
+        self.assertEqual(r["state"], "warn")
+        detail = "\n".join(r["detail"]) if isinstance(r["detail"], list) else r["detail"]
+        self.assertIn("reflector.service", detail)
+        self.assertIn("backup.service loaded failed failed Backup (Benutzer)", detail)
+
+    def test_systemd_nicht_erreichbar(self):
+        self.failed_units["user"] = (1, "")
+        dotdoctor.check_failed_units()
+        self.assertEqual(self.found(), [("warn", "systemd (user) nicht erreichbar – fehlgeschlagene Dienste nicht geprüft")])
 
     def kernel(self, *versions: str) -> None:
         for v in versions:
