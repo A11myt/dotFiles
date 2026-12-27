@@ -44,6 +44,16 @@ class ModuleTreeTest(unittest.TestCase):
             self.assertIn("Theme 1.0 Theme.qml", (Path(tmp) / "qs/qmldir").read_text())
             self.assertIn("module qs.panels.quick", (Path(tmp) / "qs/panels/quick/qmldir").read_text())
 
+    def test_known_false_needs_matching_line(self):
+        # Fehlalarme von qmllint 6.12 gelten nur an der passenden Stelle – Tippfehler bleiben Fehler
+        kf = qs_lint.known_false
+        self.assertTrue(kf("missing-property", 'Could not find property "top".', "    margins { top: 6 }"))
+        self.assertTrue(kf("missing-property", 'Could not find property "item".', "    anchor.item: target"))
+        self.assertIsNone(kf("missing-property", 'Could not find property "top".', "    foo.top: 6"))
+        self.assertIsNone(kf("missing-property", 'Could not find property "topp".', "    margins { topp: 6 }"))
+        self.assertTrue(kf("missing-property", 'Member "values" not found on type "UntypedObjectModel"'))
+        self.assertIsNone(kf("missing-property", 'Member "valeus" not found on type "UntypedObjectModel"'))
+
     def test_patch_qmldirs_folds_submodules(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

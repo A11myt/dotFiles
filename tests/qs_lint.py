@@ -48,8 +48,9 @@ ERROR_IDS = {
     "attached-property-reuse", "recursion-depth-errors", "type",
 }
 
-# Bekannte Fehlalarme: (id, Regex auf die Meldung, Begründung). Nur eintragen, was nachweislich kein
-# Fehler ist – sonst lieber das QML korrigieren.
+# Bekannte Fehlalarme: (id, Regex auf die Meldung, Begründung[, Regex auf die Quellzeile]). Nur eintragen, was
+# nachweislich kein Fehler ist – sonst lieber das QML korrigieren. Mit dem vierten Feld gilt der Eintrag nur, wenn
+# die gemeldete Zeile passt (so bleiben Tippfehler an anderer Stelle sichtbar).
 KNOWN_FALSE = [
     ("uncreatable-type", r"^Type PanelWindow is not creatable",
      "PanelWindow ist in den Typdateien nur eine Schnittstelle, Quickshell wählt die Umsetzung (Layer-Shell) zur Laufzeit"),
@@ -63,6 +64,19 @@ KNOWN_FALSE = [
      "Zugriff über parent/drag.source o. Ä.: qmllint kennt nur den Basistyp, nicht die eigene Komponente"),
     ("missing-property", r'Member "toLowerCase" not found on type "QJSPrimitiveValue"',
      "Ergebnis von ?? / || auf Strings – qmllint kennt den JS-Typ nicht"),
+    # qmllint 6.12 löst manche Quickshell-Typen nicht mehr auf, die nur per C++-Namen in einer anderen Typbeschreibung
+    # stehen (UntypedObjectModel aus Diensten wie Mpris/Pipewire, Margins/PopupAnchor an Fenstern) – trotz depends,
+    # zusammengeführter Typdateien und ohne Platzhalter. Zur Laufzeit funktioniert alles (Quickshell 0.3.2, Qt 6.12).
+    ("missing-property", r'^Member "values" not found on type "UntypedObjectModel"$',
+     "qmllint 6.12: ObjectModel.values aus Dienst-Modulen unbekannt (Laufzeit ok)"),
+    ("missing-property", r'^Could not find property "(left|right|top|bottom)"\.$',
+     "qmllint 6.12: Fenster-margins (Typ Margins) unbekannt (Laufzeit ok)", r"\bmargins\b"),
+    ("missing-property", r'^Could not find property "(item|window|rect|edges|gravity|adjustment)"\.$',
+     "qmllint 6.12: PopupWindow.anchor (Typ PopupAnchor) unbekannt (Laufzeit ok)", r"\banchor\."),
+    ("unknown-name", r'^Unbekannter Name "margins"',
+     "qmllint 6.12: anchor.margins (PopupAnchor) unbekannt (Laufzeit ok)", r"\banchor\.margins\."),
+    ("unresolved-type", r"^Type margins is used but it is not resolved$",
+     "qmllint 6.12: anchor.margins (PopupAnchor) unbekannt (Laufzeit ok)", r"\banchor\.margins\."),
 ]
 
 
@@ -232,9 +246,9 @@ def module_tree(src: Path, dst: Path) -> dict:
     return mapping
 
 
-def known_false(wid: str, msg: str) -> str | None:
-    for kid, rx, why in KNOWN_FALSE:
-        if kid == wid and re.search(rx, msg):
+def known_false(wid: str, msg: str, line: str = "") -> str | None:
+    for kid, rx, why, *src in KNOWN_FALSE:
+        if kid == wid and re.search(rx, msg) and (not src or re.search(src[0], line)):
             return why
     return None
 
@@ -331,7 +345,8 @@ def lint(src: Path = QS, qmllint: str | None = None, types: Path | None = None) 
                 wid, msg, is_error = "unknown-name", f'Unbekannter Name "{name}" (ReferenceError zur Laufzeit)', True
             if wid == "property-override" and "final member" in msg:
                 is_error = True  # Qt ignoriert die eigene Eigenschaft/Funktion still (z. B. function focus())
-            why = known_false(wid, msg)
+            ln = (w.get("line") or 0) - 1
+            why = known_false(wid, msg, src_lines[ln] if 0 <= ln < len(src_lines) else "")
             found.append({"file": rel, "line": w.get("line") or 0, "col": w.get("column") or 0, "id": wid,
                           "type": w.get("type", ""), "msg": msg, "why": why, "error": why is None and is_error})
     found += js_findings(src)
