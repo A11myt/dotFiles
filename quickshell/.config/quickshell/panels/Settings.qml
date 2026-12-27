@@ -723,7 +723,7 @@ PanelWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Field { id: twitchName; Layout.fillWidth: true; placeholder: "Kanalname (z. B. aus twitch.tv/kanalname)"; onAccepted: addTwitch.clicked() }
+                            Field { id: twitchName; Layout.fillWidth: true; placeholder: "Kanalname oder twitch.tv/…-Adresse"; onAccepted: addTwitch.clicked() }
                             Chip {
                                 id: addTwitch
                                 text: "󰐕  Hinzufügen"

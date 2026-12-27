@@ -969,18 +969,6 @@ PanelWindow {
 
     // ═════════════════════════ Bausteine ═════════════════════════
     component Small: Text { color: Theme.fgMuted; font.family: Theme.fontUi; font.pixelSize: 11 }
-    // Stand der Datenquelle (services/Quellen.qml) – nur sichtbar, wenn sie gestört oder offline ist
-    component QuellenHinweis: Small {
-        property string quelle
-        text: Quellen.hinweis(quelle)
-        visible: text !== ""
-        color: Theme.error
-        wrapMode: Text.WordWrap
-        maximumLineCount: 3
-        elide: Text.ElideRight
-        Layout.fillWidth: true
-    }
-
     component Card: Rectangle {
         default property alias content: inner.data
         Layout.fillWidth: true

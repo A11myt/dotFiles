@@ -108,11 +108,15 @@ PanelWindow {
     }
 
     Rectangle {
-        anchors.fill: parent
+        // Sollbreite statt anchors.fill: Wird das Fenster nach einem breiten Hinweis wieder schmal, kommt die echte
+        // Größe erst nach der Rückmeldung vom Compositor – bis dahin ragte der Balken sonst über den Rand
+        anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+        width: Math.min(parent.width, win.implicitWidth)
         radius: 18
         color: Qt.alpha(Theme.surfaceContainerHigh, 0.95)
         border.width: 1
         border.color: Theme.outlineVariant
+        clip: true
         RowLayout {
             anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
             spacing: 12
@@ -121,6 +125,7 @@ PanelWindow {
                 id: labelText
                 visible: win.label !== ""
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1      // Breite kommt vom Fenster, nicht vom Text (sonst bleibt der Balken danach zu breit)
                 text: win.label
                 color: Theme.fg
                 font.family: Theme.fontUi; font.pixelSize: Theme.fontPx + 1; font.bold: true
@@ -129,6 +134,7 @@ PanelWindow {
             Rectangle {
                 visible: win.label === ""
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1
                 implicitHeight: 8
                 radius: 4
                 color: Theme.surfaceContainerHighest
